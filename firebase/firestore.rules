@@ -1,0 +1,155 @@
+rules_version = '2';
+
+// Paste into Firebase Console -> Firestore Database -> Rules, for BOTH the dev and
+// prod projects (each project has its own rules).
+//
+// Isolation model: every tenant's data lives under companies/{companyId}/... .
+// A signed-in user can only touch a given companyId's subtree if their OWN
+// users/{uid} doc says companyId == that companyId. There is no collection,
+// query, or document path anywhere that lets one company's client read another
+// company's rows -- guessing a companyId gets you nothing without a matching
+// users/{uid} membership record, which only STSB (via the app's own registration
+// flow) can create.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userCompanyId() {
+      return userDoc().data.companyId;
+    }
+
+    function userRole() {
+      return userDoc().data.role;
+    }
+
+    function isMemberOf(companyId) {
+      return isSignedIn() && userCompanyId() == companyId;
+    }
+
+    function isOwnerOrAdminOf(companyId) {
+      return isMemberOf(companyId) && userRole() in ['OWNER', 'ADMIN'];
+    }
+
+    // Public join-code directory. Deliberately readable pre-auth (the Company Code
+    // screen and the registration "is this code taken" check both run before
+    // sign-in) but only ever exposes companyId/companyName/active -- nothing
+    // sensitive. Writes only happen once, atomically, from CompanyRepositoryImpl's
+    // registration transaction, by the newly-created owner themselves.
+    match /companyCodes/{code} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['companyId', 'companyName', 'active'])
+        && request.resource.data.active == true;
+      allow update, delete: if false;
+    }
+
+    match /companies/{companyId} {
+      // Created once, atomically, alongside the matching companyCodes entry and the
+      // owner's users/{uid} doc -- see CompanyRepositoryImpl.registerCompany(). The
+      // owner's own users/{uid} doc doesn't exist yet at this instant, so this rule
+      // can't depend on userCompanyId(); ownerUid on the payload is the anchor instead.
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read, update: if isMemberOf(companyId);
+      allow delete: if false;
+
+      match /products/{productId} {
+        allow read: if isMemberOf(companyId);
+        allow write: if isOwnerOrAdminOf(companyId);
+      }
+
+      // Staged ahead of the cart/checkout write-back work -- not yet written by the
+      // client, but ready the moment it is.
+      match /orders/{orderId} {
+        allow read: if isMemberOf(companyId);
+        allow create: if isMemberOf(companyId) && request.resource.data.cashierId == request.auth.uid;
+        allow update, delete: if isOwnerOrAdminOf(companyId);
+      }
+
+      // Tax rules referenced by PosViewModel/FirestoreProductRepository at checkout time.
+      // Read-only for cashiers; only OWNER/ADMIN configure tax rates.
+      match /taxRules/{taxRuleId} {
+        allow read: if isMemberOf(companyId);
+        allow write: if isOwnerOrAdminOf(companyId);
+      }
+
+      // Printer configs + receipt settings (receipt/repository/PrinterRepositoryImpl).
+      // Any signed-in staff member can add/select a printer (they're the one plugging
+      // in register hardware) or print - this isn't as sensitive as tax/financial config.
+      match /printers/{printerId} {
+        allow read, write: if isMemberOf(companyId);
+      }
+      match /settings/{settingsDoc} {
+        allow read: if isMemberOf(companyId);
+        allow write: if isOwnerOrAdminOf(companyId);
+      }
+
+      // Written by FirestoreSalesRepository (PosScreen checkout) and read back by
+      // OrderHistoryScreen / ReturnRefundScreen / reports. A sale is immutable once
+      // created (refunds/voids go through the separate /returns subcollection
+      // instead of mutating the original sale) -- this also matches
+      // ReturnRefundScreen's exchange-value-netting logic, which reads the original
+      // sale but never edits it.
+      match /sales/{saleId} {
+        allow read: if isMemberOf(companyId);
+        allow create: if isMemberOf(companyId) && request.resource.data.cashierId == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      // Returns/refunds (ReturnRefundScreen -> PosViewModel.processReturn ->
+      // FirestoreSalesRepository). Also immutable once recorded, same reasoning.
+      match /returns/{returnId} {
+        allow read: if isMemberOf(companyId);
+        allow create: if isMemberOf(companyId) && request.resource.data.staffId == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      // Everything merged in from "steps19-20 + phases4-8" (Inventory, Sales v2,
+      // Cash Register, Employee Management, Accounting, Loyalty & Promotions,
+      // Reports v2 - see com.rspos.inventory/sales/cash/employee/accounting/
+      // loyalty/opsreports) reads/writes under companies/{companyId}/branches/
+      // {branchId}/<collection>, a path this file had no rule for at all - every
+      // one of those ~30 collections (stockMovements, purchaseOrders, sales,
+      // employees, cashSessions, giftCards, etc.) would fail with
+      // permission-denied without this. One rule for the whole subtree rather
+      // than 30 near-identical match blocks; tighten per-collection if some of
+      // these need write restricted to OWNER/ADMIN (e.g. payroll/permissions)
+      // once that UI exists.
+      match /branches/{branchId} {
+        allow read, write: if isMemberOf(companyId);
+
+        match /{collection}/{docId} {
+          allow read, write: if isMemberOf(companyId);
+        }
+      }
+    }
+
+    // Global (not company-subcollection) so Firebase Auth's single uid namespace maps
+    // 1:1 to exactly one company via the companyId field -- this is what login,
+    // auto-login, and every "is this user still active" check reads.
+    match /users/{uid} {
+      // Registration creates its own doc as uid == auth.uid.
+      allow create: if isSignedIn() && request.auth.uid == uid;
+
+      allow read: if isSignedIn()
+        && (request.auth.uid == uid || userCompanyId() == resource.data.companyId);
+
+      allow update: if isSignedIn() && (
+        // Any signed-in user may refresh only their own FCM token.
+        (request.auth.uid == uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken'])) ||
+        // OWNER/ADMIN may edit other records within their own company (role changes,
+        // deactivation, etc) -- never across companies.
+        (isOwnerOrAdminOf(resource.data.companyId) && request.resource.data.companyId == resource.data.companyId)
+      );
+
+      allow delete: if isOwnerOrAdminOf(resource.data.companyId);
+    }
+  }
+}

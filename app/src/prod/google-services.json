@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "233959612743",
+    "project_id": "rs-pos-sls",
+    "storage_bucket": "rs-pos-sls.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:233959612743:android:d7fece9df6be5372c2ec62",
+        "android_client_info": {
+          "package_name": "com.rspos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcqT1Ey8djNPyOKa8EJpHi7fZveF4F5Oc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

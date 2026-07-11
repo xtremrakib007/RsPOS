@@ -1,0 +1,62 @@
+name: Build APK
+
+# This project can't be compiled inside the assistant's sandbox (no Android SDK,
+# no network access to Google's Maven repo). GitHub-hosted runners have both, so
+# this workflow does the actual build. Trigger it manually from the Actions tab
+# ("Run workflow") or just push to main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Provides a working `gradle` command and generates/uses the wrapper -
+      # this repo doesn't ship gradle-wrapper.jar (binary, wasn't part of the
+      # source merge), so we let this action supply Gradle directly instead of
+      # relying on ./gradlew.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The "prod" flavor's google-services.json is committed (app/src/prod/).
+      # The "dev" flavor's is gitignored on purpose (see app/src/dev/README.md)
+      # - if you've added one as a repo secret, this step restores it; otherwise
+      # dev builds are skipped below and only prod is built.
+      - name: Restore dev google-services.json (optional)
+        if: ${{ secrets.GOOGLE_SERVICES_JSON_DEV != '' }}
+        run: echo '${{ secrets.GOOGLE_SERVICES_JSON_DEV }}' > app/src/dev/google-services.json
+
+      - name: Check whether dev flavor is configured
+        id: devcheck
+        run: |
+          if [ -f app/src/dev/google-services.json ]; then
+            echo "has_dev=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_dev=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build prod debug APK
+        run: gradle assembleProdDebug --stacktrace
+
+      - name: Build dev debug APK
+        if: steps.devcheck.outputs.has_dev == 'true'
+        run: gradle assembleDevDebug --stacktrace
+
+      - name: Upload APK(s)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RsPos-debug-apks
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

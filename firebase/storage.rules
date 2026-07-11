@@ -1,0 +1,37 @@
+rules_version = '2';
+
+// Paste into Firebase Console -> Storage -> Rules (dev and prod separately).
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userCompanyId() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.companyId;
+    }
+
+    function userRole() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isMemberOf(companyId) {
+      return isSignedIn() && userCompanyId() == companyId;
+    }
+
+    function isOwnerOrAdminOf(companyId) {
+      return isMemberOf(companyId) && userRole() in ['OWNER', 'ADMIN'];
+    }
+
+    // Every tenant's product photos live under their own companyId prefix -- same
+    // isolation invariant as Firestore: knowing another company's ID grants nothing
+    // without a matching users/{uid} membership doc.
+    match /companies/{companyId}/products/{allPaths=**} {
+      allow read: if isMemberOf(companyId);
+      allow write: if isOwnerOrAdminOf(companyId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}
