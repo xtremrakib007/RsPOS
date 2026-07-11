@@ -1,2 +1,0 @@
-# RsPOS
-POS SYSTEM 
