@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cash Book — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">Cash book</h2>
+          <div class="spacer"></div>
+          <input id="cb-from" type="date" />
+          <input id="cb-to" type="date" />
+          <button class="btn btn-sm" id="cb-export" type="button">Export CSV</button>
+        </div>
+        <p class="hint">Cash-only movements: cash sales, cash purchase payments, cash expenses, and petty cash top-ups (cash moved into the tin). Card, e-wallet, DuitNow, credit, and bank-paid items aren't cash and are excluded.</p>
+        <div id="cb-summary"></div>
+        <div id="cb-body"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/accounting/cash-book.js"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sign in — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div class="auth-page">
+    <aside class="auth-visual">
+      <div class="auth-visual-top">
+        <div class="mark">
+          <img src="/public/icons/icon-192.png" alt="RsPos" />
+        </div>
+        <div class="name">RsPos</div>
+      </div>
+    </aside>
+
+    <main class="auth-form-pane">
+      <div class="auth-form-card">
+        <div class="auth-form-eyebrow">Welcome back</div>
+        <h1>Sign in to RsPos</h1>
+        <p class="auth-form-sub">Enter the username and password provided by your admin.</p>
+
+        <form id="login-form">
+          <div class="field-icon">
+            <label for="li-username">Username</label>
+            <div class="input-wrap">
+              <svg class="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Z" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M4.5 20c1.2-3.6 4.3-5.6 7.5-5.6s6.3 2 7.5 5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+              <input id="li-username" placeholder="Provided by your admin" autocomplete="username" required />
+            </div>
+          </div>
+
+          <div class="field-icon">
+            <label for="li-password">Password</label>
+            <div class="input-wrap">
+              <svg class="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+              <input id="li-password" type="password" autocomplete="current-password" required />
+              <button type="button" class="input-toggle" id="toggle-password" aria-label="Show password">
+                <svg id="eye-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                  <circle cx="12" cy="12" r="2.6" stroke="currentColor" stroke-width="1.5"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <button id="login-submit" class="btn-primary btn-block" type="submit">Sign in</button>
+          <div id="login-error" class="error-banner" hidden></div>
+        </form>
+
+        <div class="auth-links">
+          <a href="/src/pages/password-reset.html">Forgot password?</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const toggleBtn = document.getElementById("toggle-password");
+    const pwInput = document.getElementById("li-password");
+    const eyeOpenPath = document.querySelector("#eye-icon path").getAttribute("d");
+    const eyeOffPath = "M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2M6.2 6.5C4 8 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.8 0 3.4-.5 4.7-1.3M14.5 6.2c-.8-.2-1.6-.3-2.5-.3-6 0-9.5 6.1-9.5 6.1M21.5 12s-1 1.9-2.8 3.6";
+    toggleBtn.addEventListener("click", () => {
+      const showing = pwInput.type === "text";
+      pwInput.type = showing ? "password" : "text";
+      toggleBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+      document.querySelector("#eye-icon path").setAttribute("d", showing ? eyeOpenPath : eyeOffPath);
+      document.querySelector("#eye-icon circle").style.display = showing ? "" : "none";
+    });
+  </script>
+  <script type="module" src="/src/js/auth/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Supplier Ledger — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">Supplier ledger</h2>
+          <div class="spacer"></div>
+          <select id="sl-supplier" style="max-width:260px"><option value="">— Choose a supplier —</option></select>
+          <button class="btn btn-sm" id="sl-export" type="button">Export CSV</button>
+        </div>
+        <div id="sl-summary"></div>
+        <div id="sl-body"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/accounting/supplier-ledger.js"></script>
+</body>
+</html>

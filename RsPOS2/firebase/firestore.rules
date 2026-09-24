@@ -1,0 +1,539 @@
+rules_version = '2';
+
+// ============================================================================
+// RsPos Firestore rules.
+//
+// Account hierarchy (no self-registration anywhere in this file):
+//   superAdmins/{uid}     — platform operator; creates companies + their
+//                           first admin via the superadmin console.
+//   companies/{id}/members/{uid} role:'owner' — the company admin the
+//                           superadmin created; creates all other staff.
+//   companies/{id}/members/{uid} role:<other> — staff created by the owner,
+//                           with page-level access via rolePermissions +
+//                           per-member permissionOverrides (see permissions.js).
+//
+// See MERGE_AND_UPGRADE_STATUS.md for the prior changelog (role model
+// 4 -> 10 roles, the members self-creation fix) and the account-model notes
+// added alongside the admin-hierarchy rework.
+// ============================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/superAdmins/$(request.auth.uid));
+    }
+
+    function memberDoc(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid));
+    }
+
+    function isMember(companyId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)) &&
+        memberDoc(companyId).data.active == true;
+    }
+
+    function role(companyId) {
+      return memberDoc(companyId).data.role;
+    }
+
+    function hasRole(companyId, roles) {
+      return isMember(companyId) && (role(companyId) in roles) || isSuperAdmin();
+    }
+
+    function isOwnerOrManager(companyId) {
+      return hasRole(companyId, ['owner', 'manager']);
+    }
+
+    function isOwner(companyId) {
+      return hasRole(companyId, ['owner']) || isSuperAdmin();
+    }
+
+    // Stamped fields (createdAt/createdBy/companyId) must be present and correct
+    // on create; mutable fields are left to per-collection rules.
+    function stampedOnCreate(companyId) {
+      return request.resource.data.companyId == companyId &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdAt is timestamp;
+    }
+
+    // For updates: the audit-trail fields set at creation (who created it,
+    // when, which company) must not be rewritten by an update — but,
+    // unlike stampedOnCreate, this does NOT require the person doing the
+    // update to be the same uid that created the doc. A session opened by
+    // one cashier is routinely closed by a different cashier or a manager
+    // at shift handover; a rule that (accidentally) required
+    // createdBy == request.auth.uid on update would reject exactly that,
+    // the normal case, not an edge case.
+    function preservesAuditFields() {
+      return request.resource.data.companyId == resource.data.companyId &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // A field-scoped update: caller may only be touching the given keys.
+    // Used for the handful of cases where a transaction started by a
+    // lower-privileged role (completing a sale, receiving a PO) needs to
+    // patch one or two specific fields on a doc it can't otherwise edit —
+    // e.g. a cashier's checkout transaction decrementing product stockQty.
+    // This is intentionally narrow: it grants nothing beyond those exact
+    // fields, never a general write.
+    function onlyTouches(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---------- platform-level ----------
+    match /superAdmins/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false; // managed out-of-band only
+    }
+
+    // Login is by username now (companies/company codes are gone from the
+    // login flow entirely — usernames are unique platform-wide). Firebase
+    // Auth still needs an email under the hood, so this doc is the
+    // pre-auth pointer from a chosen username to the real (or synthetic)
+    // email + companyId used to sign in, exactly like companyDirectory
+    // used to resolve a company code. Only ever written by whoever created
+    // the account (a superadmin creating a company's first admin, or a
+    // company owner creating staff) — never by the account holder
+    // themselves, since there's no self-registration anymore.
+    match /usernames/{username} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn() && isOwner(request.resource.data.companyId) &&
+        request.resource.data.keys().hasOnly(['email', 'uid', 'companyId', 'createdAt', 'createdBy']) &&
+        request.resource.data.createdBy == request.auth.uid;
+      // Deactivating a person is done via members/{uid}.active = false, not
+      // by touching this pointer — keeps the username->uid mapping stable
+      // and auditable.
+      allow update, delete: if false;
+    }
+
+    // App-wide crash log (window.onerror / unhandledrejection / React
+    // error-boundary catches — see src/lib/crashReporter.js). Deliberately
+    // NOT nested under companies/{companyId}: a crash can happen before a
+    // company session even exists (e.g. on the login screen), and this is
+    // a platform-operations surface, not a per-tenant one — an owner
+    // shouldn't see it even for their own company's crashes, since a
+    // stack trace can leak internal file paths/variable names that aren't
+    // meant for company staff. Create is open to any signed-in client
+    // (that's the whole point — it's the client reporting on itself, so it
+    // can't first prove itself trustworthy) but every other operation is
+    // superadmin-only, and crashReporter.js caps writes per session so a
+    // crash loop can't turn into a Firestore-write loop.
+    match /crashLogs/{logId} {
+      allow read: if isSuperAdmin();
+      allow create: if isSignedIn() &&
+        request.resource.data.createdAt is timestamp &&
+        request.resource.data.resolved == false;
+      allow update: if isSuperAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // ---------- company ----------
+    match /companies/{companyId} {
+      allow read: if isMember(companyId) || isSuperAdmin();
+      allow create: if isSuperAdmin(); // only the superadmin console creates new companies
+      // Company-wide profile (name/currency/taxRate/address/logo) affects
+      // every sale and every member — kept owner-only, same as before.
+      // settings.html additionally hides/disables this tab in the UI for
+      // non-owners so a manager never sees a save button that would 403.
+      allow update: if isOwner(companyId);
+      allow delete: if isOwner(companyId); // UI additionally restricts to owner-only, per 3.1
+
+      // Anything a Cloud Function needs to keep out of reach of every
+      // signed-in company member — currently just the MyInvois (LHDN
+      // e-Invoice) client secret, written to private/einvoice by the
+      // saveEinvoiceCredentials callable (functions/einvoice.js) and read
+      // back only by submitEInvoice, both via the Admin SDK, which
+      // bypasses these rules entirely. The deny-all below is what stops a
+      // company owner from reading their own secret back out through the
+      // normal client SDK — Admin SDK access doesn't need a rules
+      // allowance to work, so this can (and should) stay `if false` on
+      // every operation. If a future feature needs a second private doc,
+      // it lands under this same match, not a new top-level collection.
+      match /private/{docId} {
+        allow read, write: if false;
+      }
+
+      match /members/{uid} {
+        allow read: if isMember(companyId) || isSuperAdmin();
+
+        // There's no self-registration anymore — every account (a
+        // company's first admin, or later staff) is created BY an owner
+        // (or, for a brand-new company, by the superadmin — isOwner()
+        // already includes isSuperAdmin()) using admin-create-account.js,
+        // which creates the Firebase Auth account on a throwaway secondary
+        // app instance and then writes this member doc from the primary,
+        // still-signed-in-as-the-admin session. So request.auth.uid here
+        // is the ADMIN doing the creating, never the new hire themselves —
+        // deliberately different from the old self-write model.
+        allow create: if isOwner(companyId) && stampedOnCreate(companyId);
+        // Role changes / deactivation / permission overrides are owner-only
+        // (employees.js hides these controls in the UI for managers to
+        // match).
+        allow update: if isOwner(companyId) &&
+          !(uid == request.auth.uid && request.resource.data.role != 'owner'); // can't demote the acting owner via self-write path
+        allow delete: if isOwner(companyId) && uid != request.auth.uid; // last-owner protection enforced in app + only owner can remove others
+      }
+
+      match /rolePermissions/{role} {
+        // Defines, per role, which pages that role sees by default —
+        // editable by the owner from Settings > Role Permissions. Can only
+        // narrow what a role's Firestore rules already allow, never widen
+        // it (enforced client-side in permissions.js), so member-read /
+        // owner-write is a safe scope for this doc.
+        allow read: if isMember(companyId) || isSuperAdmin();
+        allow write: if isOwner(companyId);
+      }
+
+      match /products/{productId} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        // Full edits (price/name/etc, via the Products page) stay limited
+        // to owner/manager/storekeeper/supervisor. A stock-only patch is
+        // additionally allowed for cashier/sales_rep, because checkout.js's
+        // own transaction decrements stockQty/variants as part of
+        // completing a sale — without this, a cashier could never actually
+        // finish a checkout.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) ||
+          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['stockQty', 'variants', 'updatedAt', 'updatedBy']));
+        allow delete: if isOwnerOrManager(companyId);
+      }
+
+      // Batch/lot tracking + expiry dates (PRD "Inventory: Batch/Lot
+      // tracking, Expiry dates"). Same role set as receiving/adjusting
+      // stock generally — whoever can stock-in a product can log the batch
+      // it came in as.
+      match /stockBatches/{batchId} {
+        allow read: if isMember(companyId);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+      }
+
+      // Individually tracked serial numbers (PRD "Inventory: Serial number
+      // tracking"), for products with trackSerials:true. Not yet consumed
+      // by checkout.js (see inventory.js's Serials tab for the scoped-out
+      // note) — a serial's status is set manually here for now.
+      match /productSerials/{serialId} {
+        allow read: if isMember(companyId);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+      }
+
+      // Branch-to-branch stock transfer log (PRD "Inventory: Stock
+      // transfers"). IMPORTANT LIMITATION, see inventory.js's Transfers tab
+      // comment: stockQty on a product is a single company-wide number, not
+      // split per branch, so a transfer here is a paperwork/audit record of
+      // stock moving custody between branches — it does not (and, given the
+      // current data model, cannot yet) move a number from one branch's
+      // bucket to another's, because there are no separate per-branch
+      // buckets to move between.
+      match /stockTransfers/{transferId} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && preservesAuditFields();
+        allow delete: if false;
+      }
+
+      match /categories/{categoryId} {
+        allow read: if isMember(companyId);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper']);
+      }
+
+      match /customers/{customerId} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        // Same shape as products: full edits stay manager+; a checkout
+        // transaction (any role that can sell) may only patch loyalty
+        // points / credit balance on the customer it just sold to. A
+        // supervisor additionally gets creditLimit in that same
+        // field-scoped list — not general customer-edit rights, just the
+        // one field approveCreditRequest() needs to write when a
+        // supervisor (per creditLimitRequests' own approver-role list,
+        // above) approves a cashier/sales_rep's limit-increase request.
+        allow update: if isOwnerOrManager(companyId) ||
+          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['loyaltyPoints', 'creditBalance', 'updatedAt', 'updatedBy'])) ||
+          (hasRole(companyId, ['supervisor']) && onlyTouches(['loyaltyPoints', 'creditBalance', 'creditLimit', 'updatedAt', 'updatedBy']));
+        allow delete: if isOwnerOrManager(companyId);
+      }
+
+      // Customer Groups (Individual/Business tiering — replaces the old
+      // free-text tier field with a managed list an owner/manager curates
+      // from the Customers page, same "small admin-owned lookup list"
+      // shape as rolePermissions). Read by anyone who can see customers.
+      match /customerGroups/{groupId} {
+        allow read: if isMember(companyId);
+        allow create, update, delete: if isOwnerOrManager(companyId);
+      }
+
+      // Promotions (Phase B — coupon codes / automatic discounts, see
+      // src/lib/promotions.js). Read by every member — an automatic
+      // promotion has to be visible to a cashier's POS screen for it to
+      // apply itself, and a cashier needs to be able to look up a code a
+      // customer mentions — but only owner/manager can create, edit, or
+      // delete one, same tier as Products.jsx pricing.
+      match /promotions/{promoId} {
+        allow read: if isMember(companyId);
+        allow create: if isOwnerOrManager(companyId) && stampedOnCreate(companyId);
+        allow update, delete: if isOwnerOrManager(companyId);
+      }
+
+      // Loyalty reward catalogue (Phase B — Loyalty.jsx manages this,
+      // CheckoutModal.jsx redeems from it). Same read/write split as
+      // promotions above, for the same reason: every role that can sell
+      // needs to see what's redeemable, only owner/manager curate it.
+      match /loyaltyRewards/{rewardId} {
+        allow read: if isMember(companyId);
+        allow create: if isOwnerOrManager(companyId) && stampedOnCreate(companyId);
+        allow update, delete: if isOwnerOrManager(companyId);
+      }
+
+      // Append-only credit ledger — one entry per manual credit-limit
+      // adjustment or payment collection against a credit customer,
+      // mirroring supplierPayments' shape exactly (see suppliers.js
+      // "Record payment"). The customer doc's own creditBalance is the
+      // live running total; this collection is the audit trail behind it.
+      // Not written by checkout.js (that's the field-scoped customers
+      // update above, for a credit *sale*) — only by customers.js's manual
+      // "Record payment" / "Adjust credit" actions.
+      //
+      // Read scope is the union of two groups, same shape as
+      // supplierPayments combining storekeeper (operational) with
+      // accountant (reporting) rather than picking one: (1) the roles
+      // whose ROLE_BASELINE includes `customers` (owner/manager/
+      // supervisor/cashier/sales_rep, from permissions.js) who see this
+      // via the Customer Profile's credit tab, and (2) the roles whose
+      // baseline includes `reports` but not `customers` (accountant/
+      // auditor) who read it via the Reports > Customers tab instead of
+      // ever seeing the Customers page itself.
+      match /creditTransactions/{txId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep', 'accountant', 'auditor']);
+        allow create: if isOwnerOrManager(companyId) && stampedOnCreate(companyId);
+        allow update, delete: if false; // append-only, same as supplierPayments
+      }
+
+      // A cashier/sales_rep hitting a customer's credit limit at the till
+      // can't raise their own creditLimit (customers' full-edit update stays
+      // owner/manager-only, above) — this is the request they raise instead,
+      // for an owner/manager/supervisor to approve or decline from
+      // Notifications. Same "status-only field-scoped update" shape as
+      // quotations' Mark Sent / Convert to Sale: the requester can create
+      // and read their own requests, but only an approver role can move
+      // status out of 'pending', and even then only status/decision fields
+      // — never the requested amount itself, so an approval can't be used
+      // to silently rewrite what was actually asked for.
+      match /creditLimitRequests/{requestId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId) &&
+          request.resource.data.status == 'pending';
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']) &&
+          onlyTouches(['status', 'decidedBy', 'decidedByName', 'decidedAt', 'decisionNote', 'updatedAt', 'updatedBy']);
+        allow delete: if false; // decline is a status, not a delete — keeps the request visible in history
+      }
+
+      match /suppliers/{supplierId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant']);
+        allow create, delete: if isOwnerOrManager(companyId);
+        // supplier-invoices.js (accountant, raising AP) and
+        // purchase-returns.js (storekeeper, sending goods back) both need
+        // to move the outstanding balance without full supplier-edit
+        // rights.
+        allow update: if isOwnerOrManager(companyId) ||
+          (hasRole(companyId, ['storekeeper', 'accountant']) && onlyTouches(['outstanding', 'updatedAt']));
+      }
+
+      match /supplierPayments/{paymentId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
+        allow update, delete: if false; // append-only payment ledger
+      }
+
+      match /sales/{saleId} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        // voids/refunds must go through update, restricted to owner|manager|supervisor
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']);
+        allow delete: if false; // sales are never hard-deleted, only refunded
+      }
+
+      // Small counter docs (currently just counters/sales) used to hand out
+      // short, sequential, human-typeable receipt numbers atomically inside
+      // checkout.js's transaction — not stamped like a normal doc (it's a
+      // running tally, not a record with an author), so it needs its own
+      // rule rather than relying on stampedOnCreate. Anyone who can
+      // complete a sale must be able to bump this counter in the same
+      // transaction that writes the sale.
+      match /counters/{counterId} {
+        allow read: if isMember(companyId);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']);
+      }
+
+      match /quotations/{quoteId} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        // Full edits (line items, customer, validity, notes) stay
+        // owner/manager, same as before. But status transitions (Mark
+        // Sent / Convert to Sale) are made by whoever is allowed to
+        // create a quotation in the first place — the original
+        // owner/manager-only rule would have let a sales_rep raise a
+        // quote but never advance it, which isn't a real workflow.
+        // Field-scoped, same onlyTouches shape as the customers/suppliers
+        // exceptions above: grants nothing beyond these exact fields.
+        allow update: if isOwnerOrManager(companyId) ||
+          (hasRole(companyId, ['supervisor', 'cashier', 'sales_rep']) && onlyTouches(['status', 'convertedAt', 'updatedAt', 'updatedBy']));
+        allow delete: if isOwnerOrManager(companyId);
+      }
+
+      match /inventoryMovements/{movementId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'auditor', 'viewer']);
+        // Anyone who can complete a sale, receive goods, or adjust stock
+        // needs to be able to write this append-only ledger — checkout.js,
+        // purchase-orders.js and inventory.js all write here from inside
+        // their own transactions.
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        allow update, delete: if false; // append-only ledger
+      }
+
+      match /heldSales/{holdId} {
+        allow read, create, update, delete: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']);
+      }
+
+      // "No Sale" quick action (open the drawer with no sale attached) —
+      // append-only so the event can't be edited/hidden after the fact;
+      // owner/manager/supervisor can review who opened the drawer and when.
+      match /noSaleEvents/{eventId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+
+      match /cashRegisterSessions/{sessionId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']);
+        // Opening float must equal exactly the company's configured target
+        // (Settings > Company profile > Opening float target, defaulting to
+        // RM200 for companies that haven't set one) — enforced here too,
+        // not just in cash-register.js's own form validation, so a modified
+        // client can't write a different float straight to Firestore. This
+        // used to hardcode 200 directly in the rule; now that
+        // openingFloatTarget is a real per-company settings field, the rule
+        // has to read it via get() rather than compare against a constant,
+        // or a company that configured, say, RM300 would have every Open
+        // Day rejected by this exact rule even though the client-side form
+        // was correctly validating against RM300.
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && stampedOnCreate(companyId) &&
+          (request.resource.data.status != 'open' ||
+            request.resource.data.openingFloat == (
+              get(/databases/$(database)/documents/companies/$(companyId)).data.openingFloatTarget != null
+                ? get(/databases/$(database)/documents/companies/$(companyId)).data.openingFloatTarget
+                : 200
+            ));
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && preservesAuditFields();
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
+        allow update, delete: if isOwnerOrManager(companyId);
+      }
+
+      match /purchaseOrders/{poId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor', 'viewer']);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper']);
+      }
+
+      // Goods Received Note — written by purchase-orders.js's receiveOrder()
+      // transaction (same roles as the PO itself). The only update it ever
+      // gets afterwards is supplier-invoices.js stamping which invoice
+      // matched it, so a completed GRN can't otherwise be edited.
+      match /goodsReceivedNotes/{grnId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor', 'viewer']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper']) && stampedOnCreate(companyId);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']) && onlyTouches(['invoiced', 'supplierInvoiceId', 'updatedAt', 'updatedBy']);
+        allow delete: if false;
+      }
+
+      // Supplier Invoice — the actual AP charge (3-way match against a PO +
+      // GRN). Raising one is what moves suppliers.{outstanding}, not the
+      // GRN itself.
+      match /supplierInvoices/{invoiceId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']);
+        allow delete: if isOwnerOrManager(companyId);
+      }
+
+      // Purchase Return (debit note back to the supplier) — append-only,
+      // same shape as supplierPayments/creditTransactions: it's a financial
+      // event, not something to be edited after the fact.
+      match /purchaseReturns/{returnId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+
+      // Petty cash tin — top-ups (cash moved in from the main register/bank)
+      // and expenses paid out of the tin. Append-only; the running balance
+      // is derived client-side from this ledger rather than a separately
+      // mutable balance doc.
+      match /pettyCashTransactions/{txId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+
+      match /employees/{employeeId} {
+        allow read: if isOwnerOrManager(companyId) ||
+          (isMember(companyId) && request.auth.uid == resource.data.uid); // self read
+        allow write: if isOwnerOrManager(companyId);
+      }
+
+      match /activityLogs/{logId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'auditor']);
+        allow create: if isMember(companyId) && stampedOnCreate(companyId);
+        allow update, delete: if false; // append-only audit trail
+      }
+
+      match /branches/{branchId} {
+        allow read: if isMember(companyId);
+        allow write: if isOwnerOrManager(companyId);
+      }
+
+      // Named physical tills within a branch (PRD "Register assignment").
+      // Same read/write shape as branches: any member can see the list (a
+      // cashier needs it to pick their register at Open Day), only an
+      // owner/manager can add, rename, or retire one.
+      match /registers/{registerId} {
+        allow read: if isMember(companyId);
+        allow write: if isOwnerOrManager(companyId);
+      }
+
+      match /accounting/{document=**} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer']);
+        allow write: if hasRole(companyId, ['owner', 'manager', 'accountant']);
+      }
+
+      match /loyalty/{document=**} {
+        allow read: if isMember(companyId);
+        allow write: if isOwnerOrManager(companyId);
+      }
+
+      match /settings/{doc} {
+        allow read: if isMember(companyId);
+        allow write: if isOwnerOrManager(companyId);
+      }
+    }
+
+    // Fail-safe default: any unlisted/forgotten collection defaults to
+    // member-read / owner-manager-write rather than open access (2.6).
+    match /{path=**}/companies/{companyId}/{collection}/{docId} {
+      allow read: if isMember(companyId);
+      allow write: if isOwnerOrManager(companyId);
+    }
+  }
+}

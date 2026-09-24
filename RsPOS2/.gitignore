@@ -1,0 +1,27 @@
+node_modules/
+dist/
+.DS_Store
+
+# env / secrets
+.env
+.env.local
+.env.*.local
+
+# firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+*-debug.log
+
+# build/log noise
+*.log
+npm-debug.log*
+.vite/
+
+# editor
+.vscode/
+.idea/
+
+# large binary build artifacts — don't commit APK builds to the web repo
+*.apk

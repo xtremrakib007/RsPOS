@@ -1,0 +1,195 @@
+// PurchaseReturns.jsx — ported from src/pages/purchase-returns.html +
+// src/js/purchasing/purchase-returns.js. Sending goods back to a supplier
+// after they were already received. Only POs with status:'received' are
+// eligible; a return is capped per line at (received qty - already
+// returned qty), computed from prior purchaseReturns docs. On save it
+// atomically: decrements stock, writes an inventoryMovements entry per
+// line, and reduces the supplier's outstanding balance (a debit note is
+// the mirror image of the AP entry SupplierInvoices raises).
+import React, { useEffect, useState } from "react";
+import { RequireAuth } from "../components/RequireAuth.jsx";
+import { Shell } from "../components/Shell.jsx";
+import { Session } from "../lib/session.jsx";
+import { TenantDB } from "../lib/tenantDb.js";
+import { db } from "../firebase.js";
+import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
+
+function ViewReturnModal({ r, onClose }) {
+  return (
+    <Modal title={`Return ${r.id.slice(0, 8)} — ${r.supplierName}`} onClose={onClose}>
+      <table><thead><tr><th>Product</th><th className="num">Qty returned</th><th className="num">Unit cost</th><th className="num">Line total</th></tr></thead>
+        <tbody>
+          {r.lines.map((l, i) => (
+            <tr key={i}><td>{l.name}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ textAlign: "right", marginTop: 10, fontWeight: 700 }}>Total: <span className="money">-{fmtMoney(r.total)}</span></div>
+      <p className="hint" style={{ marginTop: 10 }}>Reason: {r.reason || "—"}</p>
+    </Modal>
+  );
+}
+
+/** Qty already returned per productId for a given PO, across all prior
+ * purchaseReturns docs — so a second return against the same PO can't
+ * exceed what's left after the first one. */
+function alreadyReturnedFor(returns, poId) {
+  const totals = {};
+  returns.filter((r) => r.poId === poId).forEach((r) => {
+    r.lines.forEach((l) => { totals[l.productId] = (totals[l.productId] || 0) + l.qty; });
+  });
+  return totals;
+}
+
+function NewReturnModal({ receivedOrders, returns, onClose }) {
+  const toast = useToast();
+  const [poId, setPoId] = useState("");
+  const [lineQtys, setLineQtys] = useState([]); // parallel to computed lines
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+
+  const selectedPo = receivedOrders.find((o) => o.id === poId) || null;
+  const returnedSoFar = selectedPo ? alreadyReturnedFor(returns, selectedPo.id) : {};
+  const lines = selectedPo
+    ? selectedPo.lines.map((l) => ({ ...l, max: l.qty - (returnedSoFar[l.productId] || 0) })).filter((l) => l.max > 0)
+    : [];
+  const total = lines.reduce((s, l, i) => s + (Number(lineQtys[i]) || 0) * l.unitCost, 0);
+
+  function onPoChange(id) {
+    setPoId(id);
+    setLineQtys([]);
+  }
+  function setQty(i, v, max) {
+    const q = Math.max(0, Math.min(max, parseInt(v) || 0));
+    const next = [...lineQtys];
+    next[i] = q;
+    setLineQtys(next);
+  }
+
+  async function save() {
+    if (!selectedPo) { setError("Choose a purchase order."); return; }
+    const returnLines = lines.map((l, i) => ({ ...l, qty: Number(lineQtys[i]) || 0 })).filter((l) => l.qty > 0);
+    if (!returnLines.length) { setError("Enter a return quantity for at least one line."); return; }
+    const returnTotal = returnLines.reduce((s, l) => s + l.qty * l.unitCost, 0);
+    const session = Session.get();
+    try {
+      await TenantDB.runTransaction(db, async (tx) => {
+        const productRefs = returnLines.map((l) => TenantDB.doc(db, "companies", session.companyId, "products", l.productId));
+        const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
+        const supplierRef = TenantDB.doc(db, "companies", session.companyId, "suppliers", selectedPo.supplierId);
+        const supplierSnap = await tx.get(supplierRef);
+
+        productSnaps.forEach((snap, i) => {
+          if (!snap.exists()) return;
+          const l = returnLines[i];
+          const newStock = Math.max(0, Number(snap.data().stockQty || 0) - l.qty);
+          tx.update(productRefs[i], { stockQty: newStock, updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
+          tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
+            companyId: session.companyId, branchId: session.branchId || null, productId: l.productId, variantId: null,
+            productName: l.name, type: "purchase_return", qtyChange: -l.qty, resultingStock: newStock,
+            purchaseOrderId: selectedPo.id, createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
+          });
+        });
+
+        if (supplierSnap.exists()) {
+          tx.update(supplierRef, { outstanding: Math.max(0, Number(supplierSnap.data().outstanding || 0) - returnTotal), updatedAt: TenantDB.serverTimestamp() });
+        }
+        tx.set(TenantDB.doc(TenantDB.companyCollection("purchaseReturns")), {
+          companyId: session.companyId, poId: selectedPo.id, supplierId: selectedPo.supplierId, supplierName: selectedPo.supplierName,
+          lines: returnLines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, unitCost: l.unitCost })),
+          total: returnTotal, reason: reason.trim(),
+          createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
+        });
+      });
+      toast.ok("Purchase return recorded — stock and supplier balance updated");
+      onClose();
+    } catch (err) {
+      setError("Failed: " + err.message);
+    }
+  }
+
+  return (
+    <Modal title="New purchase return" wide onClose={onClose}>
+      <div className="field"><label>Purchase order (received)</label>
+        <select value={poId} onChange={(e) => onPoChange(e.target.value)}>
+          <option value="">— Choose a received PO —</option>
+          {receivedOrders.map((o) => <option key={o.id} value={o.id}>{o.id.slice(0, 8)} &middot; {o.supplierName} &middot; {fmtMoney(o.total)}</option>)}
+        </select>
+      </div>
+      {selectedPo && (
+        lines.length ? (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Product</th><th className="num">Received</th><th className="num">Available to return</th><th className="num">Return qty</th></tr></thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={l.productId}>
+                  <td>{l.name}</td><td className="num mono">{l.qty}</td>
+                  <td className="num mono">{l.max}</td>
+                  <td className="num"><input type="number" min="0" max={l.max} value={lineQtys[i] || 0} onChange={(e) => setQty(i, e.target.value, l.max)} style={{ width: 80 }} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        ) : <p className="hint">Every line on this PO has already been fully returned.</p>
+      )}
+      {selectedPo && <div style={{ textAlign: "right", marginTop: 10, fontWeight: 700 }}>Return total: <span className="money">{fmtMoney(total)}</span></div>}
+      <div className="field"><label>Reason</label><input placeholder="e.g. Damaged in transit" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+      {error && <div className="error-banner">{error}</div>}
+      <button className="btn btn-primary btn-block" type="button" onClick={save}>Record return</button>
+    </Modal>
+  );
+}
+
+function PurchaseReturnsInner() {
+  const [returns, setReturns] = useState([]);
+  const [receivedOrders, setReceivedOrders] = useState([]);
+  const [viewing, setViewing] = useState(null);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    TenantDB.listDocs("purchaseOrders", [TenantDB.where("status", "==", "received"), TenantDB.orderBy("receivedAt", "desc")]).then(setReceivedOrders);
+  }, []);
+  useEffect(() => TenantDB.watchDocs("purchaseReturns", [TenantDB.orderBy("createdAt", "desc")], setReturns), []);
+
+  return (
+    <Shell title="Purchase Returns">
+      <div className="content">
+        <div className="toolbar">
+          <h1 style={{ margin: 0 }}>Purchase Returns</h1>
+          <div className="spacer"></div>
+          <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}>+ New return</button>
+        </div>
+        {!returns.length ? (
+          <div className="empty-state"><h3>No purchase returns yet</h3></div>
+        ) : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Return #</th><th>Supplier</th><th>PO #</th><th>Date</th><th>Reason</th><th className="num">Total</th><th></th></tr></thead>
+            <tbody>
+              {returns.map((r) => (
+                <tr key={r.id}>
+                  <td className="mono">{r.id.slice(0, 8)}</td>
+                  <td>{r.supplierName}</td>
+                  <td className="mono">{(r.poId || "").slice(0, 8)}</td>
+                  <td>{fmtDate(r.createdAt)}</td>
+                  <td>{r.reason || "—"}</td>
+                  <td className="num money text-danger">-{fmtMoney(r.total)}</td>
+                  <td style={{ textAlign: "right" }}><button className="btn btn-sm" type="button" onClick={() => setViewing(r)}>View</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+      {viewing && <ViewReturnModal r={viewing} onClose={() => setViewing(null)} />}
+      {creating && <NewReturnModal receivedOrders={receivedOrders} returns={returns} onClose={() => setCreating(false)} />}
+    </Shell>
+  );
+}
+
+export default function PurchaseReturns() {
+  return (
+    <RequireAuth roles={["owner", "manager", "storekeeper", "accountant"]} page="purchase-returns">
+      <PurchaseReturnsInner />
+    </RequireAuth>
+  );
+}

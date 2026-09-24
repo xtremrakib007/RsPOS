@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Inventory — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="tabs">
+        <button class="tab active" data-tab="levels" type="button">Stock levels</button>
+        <button class="tab" data-tab="history" type="button">Movement history</button>
+        <button class="tab" data-tab="batches" type="button">Batches &amp; Expiry</button>
+        <button class="tab" data-tab="serials" type="button">Serial numbers</button>
+        <button class="tab" data-tab="transfers" type="button">Stock transfers</button>
+      </div>
+      <div class="card">
+        <div class="toolbar" id="inv-toolbar">
+          <input class="search-input" id="inv-search" placeholder="Search products…" />
+          <div class="spacer"></div>
+          <button class="btn" id="inv-export" type="button">Export CSV</button>
+        </div>
+        <div id="inv-body"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/inventory/inventory.js"></script>
+</body>
+</html>

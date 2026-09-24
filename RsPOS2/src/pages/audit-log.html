@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Audit Log — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">Audit log</h2>
+          <div class="spacer"></div>
+          <select id="al-collection"><option value="">All collections</option></select>
+          <button class="btn" id="al-export" type="button">Export CSV</button>
+        </div>
+        <div id="al-list"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/audit/audit-log.js"></script>
+</body>
+</html>

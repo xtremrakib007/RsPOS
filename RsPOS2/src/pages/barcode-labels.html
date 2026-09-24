@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Barcode Labels — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <h2>Barcode &amp; price labels</h2>
+        <input class="search-input" id="bl-search" placeholder="Search products…" style="margin-bottom:14px" />
+        <div class="table-wrap"><table>
+          <thead><tr><th>Product</th><th>Barcode</th><th class="num">Price</th><th class="num">Copies</th><th></th></tr></thead>
+          <tbody id="bl-tbody"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/labels/barcode-labels.js"></script>
+</body>
+</html>

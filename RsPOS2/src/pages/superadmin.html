@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Superadmin — RsPos</title>
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div class="auth-shell">
+    <div class="auth-card" style="max-width:520px">
+      <div class="auth-brand"><div class="mark"><img src="/public/icons/icon-192.png" alt="RsPos" /></div><div><div class="name">RsPos</div><div class="tag">Superadmin console</div></div></div>
+      <h1>Create a company</h1>
+      <p class="hint">This creates the company and its first admin account. The admin can then sign in with the username/password below and create the rest of their team.</p>
+      <form id="sa-form">
+        <label for="sa-company-name">Company name</label>
+        <input id="sa-company-name" required />
+
+        <label for="sa-currency">Currency</label>
+        <select id="sa-currency">
+          <option value="MYR">MYR</option>
+          <option value="USD">USD</option>
+          <option value="SGD">SGD</option>
+          <option value="IDR">IDR</option>
+        </select>
+
+        <h3 style="margin-top:20px">First admin (owner) account</h3>
+        <label for="sa-owner-name">Admin's full name</label>
+        <input id="sa-owner-name" required />
+
+        <label for="sa-username">Username</label>
+        <input id="sa-username" placeholder="e.g. jdoe" autocomplete="off" required />
+
+        <label for="sa-email">Recovery email (optional)</label>
+        <input id="sa-email" type="email" placeholder="Leave blank if none — enables password reset" />
+
+        <label for="sa-password">Temporary password (min. 8 characters)</label>
+        <input id="sa-password" type="password" minlength="8" required />
+
+        <button id="sa-submit" class="btn-primary" type="submit">Create company &amp; admin</button>
+        <div id="sa-error" class="error-banner" hidden></div>
+        <div id="sa-success" class="info-banner" hidden style="margin-top:12px"></div>
+      </form>
+    </div>
+  </div>
+  <script type="module" src="/src/js/auth/superadmin.js"></script>
+</body>
+</html>

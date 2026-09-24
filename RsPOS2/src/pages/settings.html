@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Settings — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="tabs" id="settings-tabs">
+        <button class="tab active" data-tab="company" type="button">Company profile</button>
+        <button class="tab" data-tab="printer" type="button">Receipt &amp; printer</button>
+        <button class="tab" data-tab="roles" type="button">Role Permissions</button>
+      </div>
+      <div id="settings-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/settings/settings.js"></script>
+</body>
+</html>

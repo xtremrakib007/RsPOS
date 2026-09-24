@@ -1,0 +1,118 @@
+// Login.jsx — ported from src/pages/login.html + src/js/auth/login.js.
+// Username + password sign-in. There is no self-service registration: the
+// superadmin creates a company and its first admin, and that admin creates
+// everyone else (ported in a later phase — see superadmin.js/employees.js).
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { signInWithEmailAndPassword } from "firebase/auth";
+import { auth } from "../firebase.js";
+import { Session, landingPageFor } from "../lib/session.jsx";
+
+export default function Login() {
+  const navigate = useNavigate();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError("");
+    const uname = username.trim().toLowerCase();
+    if (!uname || !password) {
+      setError("Username and password are both required.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const pointer = await Session.resolveUsername(uname);
+      if (!pointer) {
+        setError("We couldn't find that username.");
+        return;
+      }
+      const cred = await signInWithEmailAndPassword(auth, pointer.email, password);
+      if (!pointer.companyId) {
+        // Superadmin accounts are provisioned out-of-band and have no
+        // company to activate — see RequireSuperAdmin.
+        navigate("/superadmin");
+        return;
+      }
+      const session = await Session.activateCompany(cred.user.uid, pointer.companyId);
+      navigate(landingPageFor(session.role));
+    } catch (err) {
+      console.error(err);
+      if (err.message === "Not an active member of this company") {
+        setError("Your account has been deactivated. Contact your admin.");
+      } else if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found"].includes(err.code)) {
+        setError("Incorrect username or password.");
+      } else if (err.code === "auth/too-many-requests") {
+        setError("Too many attempts. Please wait a moment and try again.");
+      } else {
+        setError("Sign-in failed. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="auth-page">
+      <aside className="auth-visual">
+        <div className="auth-visual-top">
+          <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
+          <div className="name">RsPos</div>
+        </div>
+      </aside>
+
+      <main className="auth-form-pane">
+        <div className="auth-form-card">
+          <div className="auth-form-eyebrow">Welcome back</div>
+          <h1>Sign in to RsPos</h1>
+          <p className="auth-form-sub">Enter the username and password provided by your admin.</p>
+
+          <form onSubmit={handleSubmit}>
+            <div className="field-icon">
+              <label htmlFor="li-username">Username</label>
+              <div className="input-wrap">
+                <svg className="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Z" stroke="currentColor" strokeWidth="1.5"/>
+                  <path d="M4.5 20c1.2-3.6 4.3-5.6 7.5-5.6s6.3 2 7.5 5.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                </svg>
+                <input id="li-username" placeholder="Provided by your admin" autoComplete="username" required
+                  value={username} onChange={(e) => setUsername(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="field-icon">
+              <label htmlFor="li-password">Password</label>
+              <div className="input-wrap">
+                <svg className="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" strokeWidth="1.5"/>
+                  <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                </svg>
+                <input id="li-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required
+                  value={password} onChange={(e) => setPassword(e.target.value)} />
+                <button type="button" className="input-toggle" aria-label="Show password" onClick={() => setShowPassword((v) => !v)}>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
+                    <circle cx="12" cy="12" r="2.6" stroke="currentColor" strokeWidth="1.5"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button className="btn-primary btn-block" type="submit" disabled={submitting}>
+              {submitting ? "Signing in\u2026" : "Sign in"}
+            </button>
+            {error && <div className="error-banner">{error}</div>}
+          </form>
+
+          <p className="auth-form-sub" style={{ marginTop: 16 }}>
+            <a href="/password-reset">Forgot your password?</a>
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
