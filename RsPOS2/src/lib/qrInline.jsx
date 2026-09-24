@@ -1,53 +1,32 @@
 // qrInline.jsx — renders a QR code directly into a page element (not a
-// print popup). Ported from src/js/lib/qr-inline.js, used by
-// Checkout.jsx's DuitNow QR payment step. Same davidshimjs/qrcodejs CDN
-// script as print.js's printCustomerLabels, loaded lazily and cached on
-// window so repeat renders (e.g. the amount changing) don't re-fetch it.
-//
-// The original took a containerEl and imperatively drew into it; here
-// that's a small <QrInline> component wrapping the same lazy-load +
-// draw logic around a ref, since a React component can't return raw DOM
-// nodes from an external library without a mount point of its own.
+// printout). Used by CheckoutModal's DuitNow QR payment step. Draws with
+// the bundled `qrcode` npm package, so it works offline — no CDN script.
 import React, { useEffect, useRef } from "react";
+import QRCode from "qrcode";
 
-let loadPromise = null;
-
-function loadQrLib() {
-  if (window.QRCode) return Promise.resolve();
-  if (loadPromise) return loadPromise;
-  loadPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Could not load QR library — check your internet connection"));
-    document.head.appendChild(script);
-  });
-  return loadPromise;
-}
-
-/** Draws a fresh QR code for `text` into its own container, re-drawing
- * whenever `text` changes. Shows a plain-text fallback if the CDN script
- * fails to load (offline device, first use). */
+/** Draws a fresh QR code for `text` into a canvas, re-drawing whenever
+ * `text` changes. Shows the text itself if it can't be encoded. */
 export function QrInline({ text, size = 180 }) {
-  const ref = useRef(null);
+  const canvasRef = useRef(null);
+  const errRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
-    const el = ref.current;
-    if (!el) return;
-    el.innerHTML = "";
-    loadQrLib()
-      .then(() => {
-        if (cancelled || !el) return;
-        // eslint-disable-next-line no-new
-        new window.QRCode(el, { text, width: size, height: size, correctLevel: window.QRCode.CorrectLevel.M });
-      })
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (errRef.current) errRef.current.textContent = "";
+    QRCode.toCanvas(canvas, String(text ?? ""), { width: size, margin: 0, errorCorrectionLevel: "M" })
       .catch((e) => {
-        if (cancelled || !el) return;
-        el.innerHTML = `<p class="hint">Couldn't load the QR code (${e.message}). Reference text: <span class="mono">${text}</span></p>`;
+        if (cancelled || !errRef.current) return;
+        errRef.current.textContent = `Couldn't draw the QR code (${e.message}). Reference text: ${text}`;
       });
     return () => { cancelled = true; };
   }, [text, size]);
 
-  return <div ref={ref} style={{ display: "flex", justifyContent: "center", padding: "12px 0" }} />;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "12px 0" }}>
+      <canvas ref={canvasRef} width={size} height={size} />
+      <p ref={errRef} className="hint mono"></p>
+    </div>
+  );
 }

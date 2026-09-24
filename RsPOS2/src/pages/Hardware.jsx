@@ -9,10 +9,13 @@ import { Shell } from "../components/Shell.jsx";
 import { Modal, useToast, fmtDate } from "../lib/ui.jsx";
 import { useSession } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
-import { HardwareManager, useHardware, DEVICE_TYPES, DEVICE_META } from "../lib/hardwareManager.js";
+import { HardwareManager, useHardware, DEVICE_TYPES, DEVICE_META, CONNECTION_LABELS } from "../lib/hardwareManager.js";
 import * as CashDrawer from "../lib/cashDrawer.js";
 import * as Scale from "../lib/scale.js";
 import * as Bluetooth from "../lib/bluetooth.js";
+import * as RawPrinter from "../lib/rawPrinter.js";
+import * as SerialPorts from "../lib/serialPorts.js";
+import * as Qz from "../lib/qzTray.js";
 import { printTestReceipt, printTestLabel } from "../lib/print.js";
 import { WEIGHT_BARCODE_PRESETS, looksLikeWeightBarcode, decodeWeightBarcode } from "../lib/weightBarcode.js";
 import "../styles/hardware.css";
@@ -55,14 +58,7 @@ function ScannerConfigModal({ cfg, onClose }) {
 
   return (
     <Modal title="Configure — Barcode Scanner" onClose={onClose}>
-      <div className="field"><label>Connection type</label>
-        <select value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
-          <option value="keyboard-wedge">USB / Bluetooth (keyboard-emulation)</option>
-          <option value="usb">USB (dedicated)</option>
-          <option value="bluetooth">Bluetooth</option>
-        </select>
-      </div>
-      <p className="hint">USB and Bluetooth barcode scanners almost always work as keyboard-emulation ("wedge") devices — pair or plug them in at the OS level (Settings → Bluetooth, or Windows/macOS device pairing), then they just type into whatever field is focused. There's deliberately no "Scan for scanner" button here: keyboard-wedge scanners pair as classic Bluetooth HID devices, which browsers have no API to detect — once paired at the OS level, though, the scan test below will pick it up immediately.</p>
+      <p className="hint">USB and Bluetooth barcode scanners work in keyboard mode: plug them in, or pair them in Windows/macOS/Android Bluetooth settings, and they type the code followed by Enter. On the POS screen a scan is picked up wherever the cursor is — the till recognises scanner-speed typing and sends it to the cart. Set the scanner to send Enter (CR) after each code; that's the factory default on almost all models. Browsers can't list keyboard-mode scanners, so there's no "scan for devices" button — use the scan test below.</p>
       <div className="field"><label>Label <span className="hint">(for your reference)</span></label>
         <input value={form.label} placeholder="e.g. Counter 1 scanner" onChange={(e) => setForm({ ...form, label: e.target.value })} />
       </div>
@@ -127,39 +123,242 @@ function ScannerConfigModal({ cfg, onClose }) {
   );
 }
 
+// ---- Shared pieces for the printer / drawer / scale modals ---------------
+
+const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+
+/** Serial line settings (baud / data bits / parity / stop bits). */
+function SerialSettings({ value, onChange }) {
+  const v = value || {};
+  const set = (patch) => onChange({ ...v, ...patch });
+  return (
+    <div className="field-row" style={{ flexWrap: "wrap" }}>
+      <div className="field"><label>Baud rate</label>
+        <select value={v.baudRate || 9600} onChange={(e) => set({ baudRate: Number(e.target.value) })}>
+          {BAUD_RATES.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+      </div>
+      <div className="field"><label>Data bits</label>
+        <select value={v.dataBits || 8} onChange={(e) => set({ dataBits: Number(e.target.value) })}>
+          <option value={8}>8</option><option value={7}>7</option>
+        </select>
+      </div>
+      <div className="field"><label>Parity</label>
+        <select value={v.parity || "none"} onChange={(e) => set({ parity: e.target.value })}>
+          <option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option>
+        </select>
+      </div>
+      <div className="field"><label>Stop bits</label>
+        <select value={v.stopBits || 1} onChange={(e) => set({ stopBits: Number(e.target.value) })}>
+          <option value={1}>1</option><option value={2}>2</option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** Lists the OS printers QZ Tray can see and lets the admin pick one. */
+function QzPrinterPicker({ value, onChange }) {
+  const [printers, setPrinters] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await Qz.listPrinters();
+      setPrinters(list);
+      if (!value && list.length) onChange(await Qz.getDefaultPrinter().catch(() => list[0]) || list[0]);
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <>
+      {printers && printers.length > 0 ? (
+        <div className="field"><label>Printer (as installed on this computer)</label>
+          <select value={value || ""} onChange={(e) => onChange(e.target.value)}>
+            {!value && <option value="">Choose a printer…</option>}
+            {printers.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </div>
+      ) : null}
+      {error && <p className="hint" style={{ color: "var(--bad, #b42318)" }}>{error}</p>}
+      <button className="btn btn-sm" type="button" disabled={loading} onClick={load}>{loading ? "Looking for QZ Tray…" : "Refresh printer list"}</button>
+      <p className="hint" style={{ marginTop: 6 }}>QZ Tray is a free helper app from qz.io. Install it on this till and keep it running — it prints silently through the printer's normal Windows/macOS driver and can open the cash drawer on the same printer.</p>
+    </>
+  );
+}
+
+/** USB device list + "Connect" for one rawPrinter role. */
+function UsbDevicePicker({ role, note }) {
+  const toast = useToast();
+  const [found, setFound] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const supported = RawPrinter.usbSupported();
+
+  async function refresh() { if (supported) setFound(await RawPrinter.listUsbDevices(role)); }
+  useEffect(() => {
+    refresh();
+    return RawPrinter.onUsbChange(() => refresh());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function connect() {
+    setBusy(true);
+    try {
+      const device = await RawPrinter.requestUsbDevice(role);
+      toast.ok(`Connected: ${device.productName || "USB printer"}`);
+      await refresh();
+    } catch (e) {
+      if (e.name !== "NotFoundError") toast.err("Connect failed: " + e.message);
+    }
+    setBusy(false);
+  }
+
+  function choose(entry) {
+    RawPrinter.rememberUsbDevice(role, entry.device);
+    refresh();
+    toast.ok(`Now using ${entry.name}`);
+  }
+
+  if (!supported) return <p className="hint">Direct USB needs Chrome or Edge (WebUSB) — not available in this browser.</p>;
+  return (
+    <>
+      {found.length > 0 && (
+        <div className="hw-found-list">
+          <div className="hint" style={{ marginBottom: 6 }}>Found on this till:</div>
+          {found.map((entry) => (
+            <div key={`${entry.vendorId}-${entry.productId}-${entry.device.serialNumber || ""}`} className="hw-found-row">
+              <span>{entry.name}{entry.isRemembered ? " — in use" : ""}</span>
+              {!entry.isRemembered && <button className="btn btn-sm" type="button" onClick={() => choose(entry)}>Use this device</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      <button className="btn btn-block" type="button" disabled={busy} onClick={connect} style={{ marginTop: found.length ? 8 : 0 }}>
+        {busy ? "Waiting for device picker…" : found.length ? "Connect a different USB printer" : "Connect USB printer"}
+      </button>
+      {note && <p className="hint" style={{ marginTop: 6 }}>{note}</p>}
+    </>
+  );
+}
+
+/** Serial port list + "Connect" for one serialPorts role. */
+function SerialPortPicker({ role }) {
+  const toast = useToast();
+  const [found, setFound] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const supported = SerialPorts.isSupported();
+
+  async function refresh() {
+    if (!supported) return;
+    const ports = await SerialPorts.listPorts();
+    const current = await SerialPorts.findPort(role);
+    setFound(ports.map((port) => ({ port, name: SerialPorts.describePort(port), inUse: port === current })));
+  }
+  useEffect(() => {
+    refresh();
+    return SerialPorts.onPortChange(() => refresh());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function connect() {
+    setBusy(true);
+    try {
+      await SerialPorts.requestPort(role);
+      toast.ok("Serial port connected");
+      await refresh();
+    } catch (e) {
+      if (e.name !== "NotFoundError") toast.err("Connect failed: " + e.message);
+    }
+    setBusy(false);
+  }
+
+  async function choose(entry) {
+    await SerialPorts.rememberPort(role, entry.port);
+    await refresh();
+    toast.ok(`Now using ${entry.name}`);
+  }
+
+  if (!supported) return <p className="hint">Serial connections need Chrome or Edge (Web Serial) — not available in this browser.</p>;
+  return (
+    <>
+      {found.length > 0 && (
+        <div className="hw-found-list">
+          <div className="hint" style={{ marginBottom: 6 }}>Serial ports this till has allowed:</div>
+          {found.map((entry, i) => (
+            <div key={i} className="hw-found-row">
+              <span>{entry.name}{entry.inUse ? " — in use" : ""}</span>
+              {!entry.inUse && <button className="btn btn-sm" type="button" onClick={() => choose(entry)}>Use this port</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      <button className="btn btn-block" type="button" disabled={busy} onClick={connect} style={{ marginTop: found.length ? 8 : 0 }}>
+        {busy ? "Waiting for port picker…" : found.length ? "Connect a different serial port" : "Connect serial port"}
+      </button>
+      <p className="hint" style={{ marginTop: 6 }}>Bluetooth printers/scales paired in Windows or macOS settings appear here as serial (COM) ports.</p>
+    </>
+  );
+}
+
 function ReceiptPrinterConfigModal({ cfg, onClose }) {
   const toast = useToast();
   const [form, setForm] = useState(cfg);
   const [paperWidth, setPaperWidth] = useState("80mm");
   const [loaded, setLoaded] = useState(false);
+  const type = form.connectionType;
 
   useEffect(() => {
     TenantDB.getDocById("settings", "company").then((s) => setPaperWidth(s?.paperWidth || "80mm")).catch(() => {}).finally(() => setLoaded(true));
   }, []);
 
   async function save() {
+    if (type === "qz" && !form.qzPrinter) { toast.err("Choose a printer for QZ Tray first."); return; }
     HardwareManager.setConfig("receiptPrinter", form);
-    HardwareManager.setStatus("receiptPrinter", form.label ? "connected" : "config-required");
     try {
       const exists = await TenantDB.getDocById("settings", "company");
       if (exists) await TenantDB.updateDocById("settings", "company", { paperWidth });
       else await TenantDB.createDoc("settings", { paperWidth }, "company");
     } catch (e) { toast.err("Paper width save failed: " + e.message); }
+    await HardwareManager.testDevice("receiptPrinter");
     toast.ok("Receipt printer settings saved");
     onClose();
   }
 
   return (
     <Modal title="Configure — Receipt Printer" onClose={onClose}>
-      <p className="hint">Printing goes through your browser/OS print dialog, which already works with any USB, Bluetooth-paired, or network (LAN) printer that's set up on this device — there's no separate pairing step here regardless of connection type.</p>
-      <div className="field"><label>Connection type <span className="hint">(for your reference)</span></label>
-        <select value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
-          <option value="usb">USB</option>
-          <option value="bluetooth">Bluetooth</option>
-          <option value="lan">LAN / Network</option>
+      <div className="field"><label>How this till prints receipts</label>
+        <select value={type} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
+          <option value="browser">Browser print (any installed printer)</option>
+          <option value="qz">QZ Tray — silent, through the printer driver (recommended on Windows)</option>
+          <option value="escpos-usb">Direct USB, ESC/POS (macOS / Linux / ChromeOS / Android)</option>
+          <option value="escpos-serial">Serial / COM / Bluetooth, ESC/POS</option>
         </select>
       </div>
-      <div className="field"><label>Printer label</label><input value={form.label} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
+      {type === "browser" && (
+        <p className="hint">Prints through the browser to any printer installed on this device (USB, Bluetooth or network). The print dialog appears for each receipt unless Chrome/Edge is started with <span className="mono">--kiosk-printing</span>, which prints straight to the default printer — see HARDWARE_SETUP.md. Set the thermal printer as the default printer and its paper to the roll width.</p>
+      )}
+      {type === "qz" && <QzPrinterPicker value={form.qzPrinter} onChange={(qzPrinter) => setForm((f) => ({ ...f, qzPrinter }))} />}
+      {type === "escpos-usb" && (
+        <UsbDevicePicker role="receipt" note="Sends receipts straight to the printer with no dialog. Not for Windows: there the printer driver holds the USB port — use QZ Tray instead." />
+      )}
+      {type === "escpos-serial" && (
+        <>
+          <SerialPortPicker role="receipt" />
+          <SerialSettings value={form.serial} onChange={(serial) => setForm({ ...form, serial })} />
+        </>
+      )}
+      <div className="field" style={{ marginTop: 10 }}><label>Printer label <span className="hint">(for your reference)</span></label><input value={form.label} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
       {loaded && (
         <div className="field"><label>Paper size</label>
           <select value={paperWidth} onChange={(e) => setPaperWidth(e.target.value)}>
@@ -181,24 +380,10 @@ function CashDrawerConfigModal({ cfg, onClose }) {
   const toast = useToast();
   const [form, setForm] = useState(cfg);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [found, setFound] = useState([]); // already-authorized USB devices on this till
-  const supported = CashDrawer.isSupported();
+  const type = form.connectionType;
+  const receiptCfg = HardwareManager.getConfig("receiptPrinter");
   const ALL_METHODS = ["cash", "card", "ewallet", "duitnow", "credit", "split"];
   const ROLE_OPTIONS = ["owner", "manager", "supervisor", "cashier", "sales_rep", "storekeeper", "accountant", "auditor", "viewer"];
-
-  async function refreshFound() {
-    if (!supported) return;
-    setFound(await CashDrawer.getAuthorizedDevices());
-  }
-
-  useEffect(() => {
-    refreshFound();
-    // Live plug/unplug — a wired drawer printer that's plugged back in
-    // shows up here without the cashier needing to press Test again.
-    return CashDrawer.onDeviceChange(() => refreshFound());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   function toggleMethod(m) {
     const set = new Set(form.openOnPaymentMethods);
@@ -211,60 +396,58 @@ function CashDrawerConfigModal({ cfg, onClose }) {
     setForm({ ...form, restrictManualOpenToRoles: ROLE_OPTIONS.filter((x) => set.has(x)) });
   }
 
-  async function connect() {
+  async function testOpen() {
     setBusy(true);
-    try {
-      const info = await CashDrawer.connectDrawer();
-      HardwareManager.setStatus("cashDrawer", "connected");
-      setNote(`Connected: ${info.name}`);
-      toast.ok("Drawer printer connected");
-      await refreshFound();
-    } catch (e) {
-      setNote(e.message);
-      toast.err("Connect failed: " + e.message);
-    }
+    const res = await CashDrawer.kickDrawer(form, receiptCfg);
     setBusy(false);
+    if (res.ok) toast.ok("Drawer kick sent — did the drawer open?");
+    else toast.err(res.message);
   }
 
-  function useFoundDevice(entry) {
-    CashDrawer.useDevice(entry.device);
-    HardwareManager.setStatus("cashDrawer", "connected");
-    setNote(`Using: ${entry.name}`);
-    toast.ok(`Now using ${entry.name} for the drawer kick`);
-  }
-
-  function save() {
+  async function save() {
+    if (type === "qz" && !form.qzPrinter) { toast.err("Choose the printer the drawer is wired to."); return; }
     HardwareManager.setConfig("cashDrawer", form);
+    await HardwareManager.testDevice("cashDrawer");
     toast.ok("Cash drawer settings saved");
     onClose();
   }
 
+  const receiptIsDirect = !!RawPrinter.receiptTarget(receiptCfg);
+
   return (
     <Modal title="Configure — Cash Drawer" onClose={onClose}>
-      {supported ? (
+      <p className="hint">The drawer plugs into the receipt printer's drawer (DK / RJ11) port. The till opens it by sending the printer an ESC/POS "kick" pulse.</p>
+      <div className="field"><label>How to reach the printer the drawer is wired to</label>
+        <select value={type} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
+          <option value="same-as-receipt">Same connection as the receipt printer</option>
+          <option value="qz">QZ Tray (recommended on Windows)</option>
+          <option value="usb">Direct USB (WebUSB — macOS / Linux / ChromeOS / Android)</option>
+          <option value="serial">Serial / COM port</option>
+        </select>
+      </div>
+      {type === "same-as-receipt" && !receiptIsDirect && (
+        <p className="hint" style={{ color: "var(--bad, #b42318)" }}>The receipt printer is set to browser printing, which can't send the drawer pulse. Set the receipt printer to QZ Tray or a direct connection, or pick a connection here.</p>
+      )}
+      {type === "qz" && <QzPrinterPicker value={form.qzPrinter} onChange={(qzPrinter) => setForm((f) => ({ ...f, qzPrinter }))} />}
+      {type === "usb" && (
+        <UsbDevicePicker role={CashDrawer.DRAWER_ROLE} note="On Windows, direct USB only works if the printer uses the WinUSB driver, which stops normal Windows printing to it. Use QZ Tray on Windows." />
+      )}
+      {type === "serial" && (
         <>
-          <p className="hint">The drawer is kicked open through the receipt printer it's wired to (ESC/POS pulse over USB).</p>
-          {found.length > 0 && (
-            <div className="hw-found-list">
-              <div className="hint" style={{ marginBottom: 6 }}>Found on this till:</div>
-              {found.map((entry) => (
-                <div key={`${entry.vendorId}-${entry.productId}`} className="hw-found-row">
-                  <span>{entry.name}{entry.isRemembered ? " — in use" : ""}</span>
-                  {!entry.isRemembered && <button className="btn btn-sm" type="button" onClick={() => useFoundDevice(entry)}>Use this device</button>}
-                </div>
-              ))}
-            </div>
-          )}
-          <button className="btn btn-block" type="button" disabled={busy} onClick={connect} style={{ marginTop: found.length ? 8 : 0 }}>
-            {busy ? "Waiting for device picker…" : found.length ? "Connect a different USB device" : "Connect drawer printer"}
-          </button>
-          <p className="hint" style={{ marginTop: 6 }}>"Connect" opens Chrome's own device picker, which lists every USB device plugged into this computer right now — that picker is the actual wired-device scan; a webpage can't silently enumerate USB hardware without it for privacy reasons.</p>
-          {note && <p className="hint" style={{ marginTop: 6 }}>{note}</p>}
+          <SerialPortPicker role={CashDrawer.DRAWER_ROLE} />
+          <SerialSettings value={form.serial} onChange={(serial) => setForm({ ...form, serial })} />
         </>
-      ) : <p className="hint">Automatic drawer opening needs Chrome or Edge (WebUSB) — not available in this browser. The drawer can still be opened manually on the till itself.</p>}
+      )}
+      <div className="field" style={{ marginTop: 10 }}><label>Drawer connector pin</label>
+        <select value={form.pin || 0} onChange={(e) => setForm({ ...form, pin: Number(e.target.value) })}>
+          <option value={0}>Pin 2 (most drawers)</option>
+          <option value={1}>Pin 5</option>
+        </select>
+      </div>
+      <button className="btn btn-block" type="button" disabled={busy} onClick={testOpen}>{busy ? "Sending…" : "Open drawer now (test)"}</button>
       <div style={{ borderTop: "1px solid var(--line)", margin: "14px 0" }}></div>
       <h3 style={{ marginTop: 0 }}>Auto-open on payment method</h3>
-      <p className="hint">The drawer never opens automatically for a method not checked here — cash-only by default.</p>
+      <p className="hint">The drawer never opens automatically for a method not checked here — cash-only by default. A split payment opens it when any part uses a checked method.</p>
       <div className="pill-row" style={{ flexWrap: "wrap" }}>
         {ALL_METHODS.map((m) => (
           <button key={m} type="button" className={`pill ${form.openOnPaymentMethods.includes(m) ? "active" : ""}`} onClick={() => toggleMethod(m)}>{m}</button>
@@ -286,24 +469,27 @@ function LabelPrinterConfigModal({ cfg, onClose }) {
   const toast = useToast();
   const [form, setForm] = useState(cfg);
 
-  function save() {
+  async function save() {
+    if (form.connectionType === "qz" && !form.qzPrinter) { toast.err("Choose a printer for QZ Tray first."); return; }
     HardwareManager.setConfig("labelPrinter", form);
-    HardwareManager.setStatus("labelPrinter", form.label ? "connected" : "config-required");
+    await HardwareManager.testDevice("labelPrinter");
     toast.ok("Label printer settings saved");
     onClose();
   }
 
   return (
     <Modal title="Configure — Barcode Label Printer" onClose={onClose}>
-      <p className="hint">Same browser/OS print dialog as the receipt printer — works with USB, Bluetooth-paired, or LAN label printers already set up on this device.</p>
-      <div className="field"><label>Connection type <span className="hint">(for your reference)</span></label>
+      <div className="field"><label>How this till prints labels</label>
         <select value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
-          <option value="usb">USB</option>
-          <option value="bluetooth">Bluetooth</option>
-          <option value="lan">LAN / Network</option>
+          <option value="browser">Browser print (any installed printer)</option>
+          <option value="qz">QZ Tray — silent, to a chosen printer</option>
         </select>
       </div>
-      <div className="field"><label>Printer label</label><input value={form.label} placeholder="e.g. Store room label printer" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
+      {form.connectionType === "browser" && (
+        <p className="hint">Each label prints as its own page at the label size below. In the print dialog, pick the label printer and make sure its paper size in the printer driver matches the label stock.</p>
+      )}
+      {form.connectionType === "qz" && <QzPrinterPicker value={form.qzPrinter} onChange={(qzPrinter) => setForm((f) => ({ ...f, qzPrinter }))} />}
+      <div className="field" style={{ marginTop: 10 }}><label>Printer label <span className="hint">(for your reference)</span></label><input value={form.label} placeholder="e.g. Store room label printer" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
       <div className="field"><label>Label size</label>
         <select value={form.labelSize} onChange={(e) => setForm({ ...form, labelSize: e.target.value })}>
           <option value="40x30">40 × 30mm</option>
@@ -329,59 +515,32 @@ function ScaleConfigModal({ cfg, onClose }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [reading, setReading] = useState(null);
-  const [foundPorts, setFoundPorts] = useState([]);
+  const [rawFrames, setRawFrames] = useState([]);
   const [foundBle, setFoundBle] = useState([]);
   const serialSupported = Scale.isSupported();
   const bleSupported = Bluetooth.isSupported();
   const isBle = form.connectionType === "bluetooth";
-  const bleStopRef = React.useRef(null);
+  const isCustomBle = form.blePreset === "custom";
+  const stopRef = React.useRef(null);
 
-  async function refreshPorts() {
-    if (!serialSupported) return;
-    setFoundPorts(await Scale.getAuthorizedPorts());
-  }
   async function refreshBle() {
     if (!bleSupported) return;
     setFoundBle(await Bluetooth.getPairedDevices());
   }
 
   useEffect(() => {
-    refreshPorts();
     refreshBle();
-    const offPort = Scale.onPortChange(() => refreshPorts());
-    return () => { offPort(); bleStopRef.current?.(); };
+    return () => { stopRef.current?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  async function connectSerial() {
-    setBusy(true);
-    try {
-      await Scale.connectScale();
-      HardwareManager.setStatus("scale", "connected");
-      setNote("Port connected.");
-      toast.ok("Scale connected");
-      await refreshPorts();
-    } catch (e) {
-      setNote(e.message);
-      toast.err("Connect failed: " + e.message);
-    }
-    setBusy(false);
-  }
-
-  function usePort(entry) {
-    Scale.usePort(entry.port);
-    HardwareManager.setStatus("scale", "connected");
-    setNote(`Using: ${entry.name}`);
-    toast.ok(`Now using ${entry.name}`);
-  }
 
   async function scanBle() {
     setBusy(true);
     try {
-      const preset = Bluetooth.BLE_SCALE_PRESETS[form.blePreset];
+      const preset = Bluetooth.resolveBlePreset(form);
+      if (!preset.service) throw new Error("Enter the scale's service UUID first.");
       const device = await Bluetooth.scanForDevice([preset.service]);
       setForm((f) => ({ ...f, bleDeviceId: device.id }));
-      HardwareManager.setStatus("scale", "connected");
       setNote(`Paired: ${device.name || "Bluetooth scale"}`);
       toast.ok("Bluetooth scale paired");
       await refreshBle();
@@ -392,33 +551,45 @@ function ScaleConfigModal({ cfg, onClose }) {
     setBusy(false);
   }
 
-  function useBleDevice(device) {
+  function chooseBleDevice(device) {
     setForm((f) => ({ ...f, bleDeviceId: device.id }));
-    HardwareManager.setStatus("scale", "connected");
     setNote(`Using: ${device.name || "Bluetooth scale"}`);
-    toast.ok(`Now using ${device.name || "this scale"}`);
   }
 
+  /** Live read for up to 12s, showing the raw frames too so an admin can
+   * see what their scale actually sends when picking a protocol. */
   async function testRead() {
     setBusy(true);
     setReading(null);
+    setRawFrames([]);
+    await stopRef.current?.();
     try {
-      if (isBle) {
-        const device = foundBle.find((d) => d.id === form.bleDeviceId) || foundBle[0];
-        if (!device) throw new Error("No Bluetooth scale paired yet — use Scan first.");
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { bleStopRef.current?.(); reject(new Error("Timed out waiting for a reading.")); }, 12000);
-          Bluetooth.streamBleWeight(device, (r) => {
-            setReading(r);
-            clearTimeout(timer);
-            bleStopRef.current?.();
-            resolve();
-          }, { preset: form.blePreset }).then((stop) => { bleStopRef.current = stop; }).catch((e) => { clearTimeout(timer); reject(e); });
-        });
-      } else {
-        const r = await Scale.readStableWeight({ protocol: form.protocol, stableThresholdG: form.stableThresholdG, stableWindowMs: form.stableWindowMs, timeoutMs: 12000 });
-        setReading(r);
-      }
+      await new Promise((resolve, reject) => {
+        let stop = null;
+        let done = false;
+        const finish = async (err) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (stop) await stop();
+          stopRef.current = null;
+          err ? reject(err) : resolve();
+        };
+        const timer = setTimeout(() => finish(new Error("No stable reading within 12 seconds — check the connection settings, or look at the raw data below.")), 12000);
+        const onReading = (r) => {
+          setReading(r);
+          setRawFrames((f) => [...f.slice(-5), r.raw]);
+          if (r.stable) finish();
+        };
+        const start = isBle
+          ? (async () => {
+            const device = foundBle.find((d) => d.id === form.bleDeviceId) || foundBle[0];
+            if (!device) throw new Error("No Bluetooth scale paired yet — use Scan first.");
+            return Bluetooth.streamBleWeight(device, onReading, form);
+          })()
+          : Scale.streamWeight(onReading, form);
+        start.then((s) => { stop = s; stopRef.current = s; if (done) s(); }).catch((e) => finish(e));
+      });
     } catch (e) {
       toast.err(e.message);
     }
@@ -426,55 +597,78 @@ function ScaleConfigModal({ cfg, onClose }) {
   }
 
   function save() {
+    if (form.protocol === "custom" && form.customRegex) {
+      try { new RegExp(form.customRegex); } catch { toast.err("The custom regex isn't valid."); return; }
+    }
     HardwareManager.setConfig("scale", form);
+    HardwareManager.testDevice("scale");
     toast.ok("Scale settings saved");
     onClose();
   }
+
+  const preset = Scale.PROTOCOL_PRESETS[form.protocol] || Scale.PROTOCOL_PRESETS["generic-ascii"];
 
   return (
     <Modal title="Configure — Weighing Scale" onClose={onClose}>
       <div className="field"><label>Connection type</label>
         <select value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
-          <option value="serial">USB / serial (wired)</option>
-          <option value="bluetooth">Bluetooth (BLE)</option>
+          <option value="serial">USB / serial / Bluetooth-serial (wired or COM port)</option>
+          <option value="bluetooth">Bluetooth Low Energy (BLE)</option>
         </select>
       </div>
       {!isBle && (serialSupported ? (
         <>
-          <p className="hint">Most POS scales connect through a USB-to-serial adapter.</p>
-          {foundPorts.length > 0 && (
-            <div className="hw-found-list">
-              <div className="hint" style={{ marginBottom: 6 }}>Found on this till:</div>
-              {foundPorts.map((entry, i) => (
-                <div key={i} className="hw-found-row">
-                  <span>{entry.name}</span>
-                  <button className="btn btn-sm" type="button" onClick={() => usePort(entry)}>Use this port</button>
-                </div>
-              ))}
+          <p className="hint">Most POS scales connect with a USB-to-serial cable or an RS-232 port. Check the scale's manual for its baud rate and data format.</p>
+          <SerialPortPicker role={Scale.SCALE_ROLE} />
+          <SerialSettings value={form.serial} onChange={(serial) => setForm({ ...form, serial })} />
+          <div className="field"><label>Data format</label>
+            <select value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value })}>
+              {Object.entries(Scale.PROTOCOL_PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+            </select>
+          </div>
+          {form.protocol === "custom" && (
+            <div className="field"><label>Weight regex <span className="hint">(number in group 1, optional unit kg/g/lb/oz in group 2)</span></label>
+              <input className="mono" value={form.customRegex} placeholder="([+-]?\d+\.\d+)\s*(kg|g)?" onChange={(e) => setForm({ ...form, customRegex: e.target.value })} />
             </div>
           )}
-          <button className="btn btn-block" type="button" disabled={busy} onClick={connectSerial} style={{ marginTop: foundPorts.length ? 8 : 0 }}>
-            {busy ? "Waiting for device picker…" : foundPorts.length ? "Connect a different serial port" : "Connect scale"}
-          </button>
-          <p className="hint" style={{ marginTop: 6 }}>"Connect" opens the OS's own serial-port picker, listing every serial device attached right now — that's the real wired scan.</p>
-          {note && <p className="hint" style={{ marginTop: 6 }}>{note}</p>}
+          <div className="field-row">
+            <div className="field"><label>Poll command <span className="hint">(blank = {preset.pollCommand ? <span className="mono">{preset.pollCommand}</span> : "none, scale streams"})</span></label>
+              <input className="mono" value={form.pollCommand} placeholder={preset.pollCommand || "e.g. W or \\x05"} onChange={(e) => setForm({ ...form, pollCommand: e.target.value })} />
+            </div>
+            <div className="field"><label>Poll every (ms)</label>
+              <input type="number" min="100" step="50" value={form.pollIntervalMs} onChange={(e) => setForm({ ...form, pollIntervalMs: Number(e.target.value) || 300 })} />
+            </div>
+          </div>
         </>
       ) : <p className="hint">Live scale reading over a wired connection needs Chrome or Edge (Web Serial) — not available in this browser. Weight can still be entered manually at the POS.</p>)}
       {isBle && (bleSupported ? (
         <>
-          <p className="hint">For BLE smart scales that expose the Bluetooth SIG "Weight Scale" service. A scale that only supports classic Bluetooth pairing (most bench/counter retail scales) can't be reached this way — browsers can't scan for those; connect it as USB/serial instead if it has that option.</p>
+          <p className="hint">For BLE scales. The standard Bluetooth "Weight Scale" profile (mostly personal/body scales) reports in 5 g steps. For a retail scale with its own BLE service, choose Custom and enter the UUIDs from the scale's manual. Scales that pair as classic Bluetooth appear as a serial/COM port instead — use the serial connection type for those.</p>
           <div className="field"><label>Scale profile</label>
             <select value={form.blePreset} onChange={(e) => setForm({ ...form, blePreset: e.target.value })}>
               {Object.entries(Bluetooth.BLE_SCALE_PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
             </select>
           </div>
+          {isCustomBle && (
+            <>
+              <div className="field-row">
+                <div className="field"><label>Service UUID</label><input className="mono" value={form.bleCustomService} placeholder="e.g. ffe0" onChange={(e) => setForm({ ...form, bleCustomService: e.target.value })} /></div>
+                <div className="field"><label>Characteristic UUID</label><input className="mono" value={form.bleCustomCharacteristic} placeholder="e.g. ffe1" onChange={(e) => setForm({ ...form, bleCustomCharacteristic: e.target.value })} /></div>
+              </div>
+              <div className="field"><label>Data format</label>
+                <select value={form.bleCustomFormat} onChange={(e) => setForm({ ...form, bleCustomFormat: e.target.value })}>
+                  {Object.entries(Bluetooth.BLE_CUSTOM_FORMATS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                </select>
+              </div>
+            </>
+          )}
           {foundBle.length > 0 && (
             <div className="hw-found-list">
               <div className="hint" style={{ marginBottom: 6 }}>Paired on this till:</div>
               {foundBle.map((d) => (
                 <div key={d.id} className="hw-found-row">
                   <span>{d.name || "Bluetooth scale"}{form.bleDeviceId === d.id ? " — in use" : ""}</span>
-                  {form.bleDeviceId !== d.id && <button className="btn btn-sm" type="button" onClick={() => useBleDevice(d)}>Use this device</button>}
+                  {form.bleDeviceId !== d.id && <button className="btn btn-sm" type="button" onClick={() => chooseBleDevice(d)}>Use this device</button>}
                 </div>
               ))}
             </div>
@@ -482,35 +676,27 @@ function ScaleConfigModal({ cfg, onClose }) {
           <button className="btn btn-block" type="button" disabled={busy} onClick={scanBle} style={{ marginTop: foundBle.length ? 8 : 0 }}>
             {busy ? "Scanning…" : foundBle.length ? "Scan for a different Bluetooth scale" : "Scan for Bluetooth scale"}
           </button>
-          <p className="hint" style={{ marginTop: 6 }}>"Scan" opens Chrome's own Bluetooth device picker, listing nearby BLE devices advertising a weight-scale service right now.</p>
           {note && <p className="hint" style={{ marginTop: 6 }}>{note}</p>}
         </>
       ) : <p className="hint">Bluetooth scanning needs Chrome or Edge (Web Bluetooth), over HTTPS — not available in this browser.</p>)}
       <div style={{ borderTop: "1px solid var(--line)", margin: "14px 0" }}></div>
-      {!isBle && (
-        <>
-          <div className="field"><label>Protocol</label>
-            <select value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value })}>
-              <option value="generic-ascii">Generic ASCII (most CAS / Toledo-style)</option>
-              <option value="plain-number">Plain number per line</option>
-            </select>
-          </div>
-          <div className="field-row">
-            <div className="field"><label>Stable threshold (g)</label><input type="number" min="0" value={form.stableThresholdG} onChange={(e) => setForm({ ...form, stableThresholdG: Number(e.target.value) || 0 })} /></div>
-            <div className="field"><label>Stable window (ms)</label><input type="number" min="0" step="100" value={form.stableWindowMs} onChange={(e) => setForm({ ...form, stableWindowMs: Number(e.target.value) || 0 })} /></div>
-          </div>
-        </>
-      )}
-      <div className="field"><label>Unit</label>
+      <div className="field-row">
+        <div className="field"><label>Stable threshold (g)</label><input type="number" min="0" value={form.stableThresholdG} onChange={(e) => setForm({ ...form, stableThresholdG: Number(e.target.value) || 0 })} /></div>
+        <div className="field"><label>Stable window (ms)</label><input type="number" min="0" step="100" value={form.stableWindowMs} onChange={(e) => setForm({ ...form, stableWindowMs: Number(e.target.value) || 0 })} /></div>
+      </div>
+      <div className="field"><label>Unit the scale sends when a reading has no unit</label>
         <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
           <option value="kg">Kg</option>
           <option value="g">Gram</option>
+          <option value="lb">Pound</option>
+          <option value="oz">Ounce</option>
         </select>
       </div>
       {((isBle && bleSupported) || (!isBle && serialSupported)) && (
         <>
           <button className="btn btn-block" type="button" disabled={busy} onClick={testRead}>{busy ? "Reading…" : "Test reading (place an item on the scale)"}</button>
-          {reading && <p className="hint">Last reading: <strong>{(reading.grams / 1000).toFixed(3)} kg</strong> {reading.stable ? "(stable)" : ""}</p>}
+          {reading && <p className="hint">Last reading: <strong>{(reading.grams / 1000).toFixed(3)} kg</strong> {reading.stable ? "(stable)" : "(settling)"}</p>}
+          {rawFrames.length > 0 && <pre className="hint mono" style={{ whiteSpace: "pre-wrap", fontSize: 11 }}>{rawFrames.join("\n")}</pre>}
         </>
       )}
       <button className="btn btn-primary btn-block" type="button" style={{ marginTop: 10 }} onClick={save}>Save scale settings</button>
@@ -535,7 +721,7 @@ function DeviceCard({ type, cfg, status, onConfigure, onTest, onRemove, testing 
       <div className="hw-card-head">
         <div>
           <div className="hw-card-title">{meta.label}</div>
-          <div className="hw-card-sub">{cfg.label || "Not labeled"} · {cfg.connectionType}</div>
+          <div className="hw-card-sub">{cfg.label || "Not labeled"} · {CONNECTION_LABELS[cfg.connectionType] || cfg.connectionType}</div>
         </div>
       </div>
       <div><StatusBadge status={status} /></div>
@@ -564,9 +750,9 @@ function HardwareInner() {
   useEffect(() => {
     HardwareManager.testDevice("cashDrawer");
     HardwareManager.testDevice("scale");
+    HardwareManager.testDevice("receiptPrinter");
+    HardwareManager.testDevice("labelPrinter");
     HardwareManager.setStatus("scanner", "connected"); // keyboard-wedge input needs no pairing step
-    if (config.receiptPrinter.label) HardwareManager.setStatus("receiptPrinter", "connected");
-    if (config.labelPrinter.label) HardwareManager.setStatus("labelPrinter", "connected");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -575,8 +761,9 @@ function HardwareInner() {
   // plugged back in shows "Connected" without the cashier opening the
   // modal or pressing Test.
   useEffect(() => {
-    const offUsb = CashDrawer.onDeviceChange(() => HardwareManager.testDevice("cashDrawer"));
-    const offSerial = Scale.onPortChange(() => HardwareManager.testDevice("scale"));
+    const recheck = () => ["cashDrawer", "scale", "receiptPrinter"].forEach((t) => HardwareManager.testDevice(t));
+    const offUsb = RawPrinter.onUsbChange(recheck);
+    const offSerial = SerialPorts.onPortChange(recheck);
     return () => { offUsb(); offSerial(); };
   }, []);
 
@@ -600,12 +787,25 @@ function HardwareInner() {
     toast.ok(`${DEVICE_META[type].label} configuration cleared`);
   }
 
-  function sendTestPrint(type) {
-    if (type === "receiptPrinter") {
-      TenantDB.getDocById("settings", "company").then((s) => printTestReceipt({ paperWidth: s?.paperWidth, companyName: session?.companyName })).catch(() => printTestReceipt({ companyName: session?.companyName }));
-    } else if (type === "labelPrinter") {
-      printTestLabel({ sizeMm: config.labelPrinter.labelSize, companyName: session?.companyName });
+  async function sendTestPrint(type) {
+    try {
+      if (type === "receiptPrinter") {
+        const s = await TenantDB.getDocById("settings", "company").catch(() => null);
+        await printTestReceipt({ paperWidth: s?.paperWidth, companyName: session?.companyName });
+      } else if (type === "labelPrinter") {
+        await printTestLabel({ sizeMm: config.labelPrinter.labelSize, companyName: session?.companyName });
+      }
+    } catch (e) {
+      toast.err("Test print failed: " + e.message);
     }
+  }
+
+  async function testDrawer() {
+    setTesting("cashDrawer");
+    const res = await HardwareManager.openDrawer();
+    setTestLog((l) => ({ ...l, cashDrawer: { ...res, message: res.ok ? "Drawer kick sent — check that the drawer opened." : res.message, at: Date.now() } }));
+    if (res.ok) toast.ok("Drawer kick sent"); else toast.err(res.message);
+    setTesting(null);
   }
 
   const ConfigModal = configuring ? CONFIG_MODALS[configuring] : null;
@@ -649,6 +849,9 @@ function HardwareInner() {
                   <StatusBadge status={status[type] || "unknown"} />
                   {(type === "receiptPrinter" || type === "labelPrinter") && (
                     <button className="btn btn-sm" type="button" onClick={() => sendTestPrint(type)}>Test print</button>
+                  )}
+                  {type === "cashDrawer" && (
+                    <button className="btn btn-sm" type="button" disabled={!!testing} onClick={testDrawer}>Open drawer</button>
                   )}
                   <button className="btn btn-sm" type="button" disabled={testing === type} onClick={() => runTest(type)}>{testing === type ? "Testing…" : "Test"}</button>
                 </div>

@@ -18,7 +18,6 @@ import { computeTax } from "../lib/taxEngine.js";
 import { computeApplicablePromotions, linesWithPromotions } from "../lib/promotions.js";
 import { completeCheckout } from "../lib/checkout.js";
 import { printReceipt } from "../lib/print.js";
-import { kickDrawer } from "../lib/cashDrawer.js";
 import { HardwareManager } from "../lib/hardwareManager.js";
 import { QrInline } from "../lib/qrInline.jsx";
 
@@ -102,7 +101,12 @@ export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards
     setSubmitting(true);
     try {
       const res = await completeCheckout(payment, redeemedReward || null);
-      if (HardwareManager.shouldOpenDrawerFor(payment.paymentMethod)) kickDrawer(); // fire-and-forget
+      // Fire-and-forget so a slow/missing drawer never holds up the next
+      // customer — but a failure is surfaced, since the cashier then needs
+      // to open the drawer by hand.
+      if (HardwareManager.shouldOpenDrawerFor(payment)) {
+        HardwareManager.openDrawer().then((r) => { if (!r.ok) toast.err(`Drawer didn't open: ${r.message}`); });
+      }
 
       // Print immediately — no manual "Print receipt" step — then hand
       // the cashier straight back to the sales screen for the next
@@ -118,7 +122,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards
       const autoPrint = HardwareManager.getConfig("receiptPrinter").autoPrintAfterSale;
       if (autoPrint) {
         printReceipt(res.sale, { companyName: session?.companyName, branchName: session?.branchName })
-          .catch(() => toast.err("Receipt didn't print — reprint it from Order History."));
+          .catch((e) => toast.err(`Receipt didn't print (${e.message}) — reprint it from Order History.`));
         toast.ok(`Sale ${res.sale.receiptNo || res.sale.id} complete — printing receipt.`);
       } else {
         toast.ok(`Sale ${res.sale.receiptNo || res.sale.id} complete.`);

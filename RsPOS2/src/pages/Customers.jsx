@@ -1010,7 +1010,7 @@ function CustomersInner() {
   function bulkPrintLabels() {
     const rows = selectedCustomers.filter((c) => c.qrCode || c.code);
     if (!rows.length) { toast.err("None of the selected customers have a QR code or customer code to print."); return; }
-    printCustomerLabels(rows, session?.companyName);
+    printCustomerLabels(rows, session?.companyName).catch((e) => toast.err("Label print failed: " + e.message));
   }
 
   return (

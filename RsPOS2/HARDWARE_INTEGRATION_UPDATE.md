@@ -88,7 +88,12 @@ everywhere else checks `request.auth`; a rules exception keyed on
 - loosen `crashLogs`' create rule to not require `isSignedIn()`, relying
   on the existing shape checks + per-session cap instead.
 
-## Known bug — `plu4-weight5-grams` preset digit-width mismatch
+## ~~Known bug — `plu4-weight5-grams` preset digit-width mismatch~~ (fixed)
+
+**Fixed in the hardware fixes update:** the preset is now 2-digit prefix +
+4-digit PLU + 1 verification digit + 5-digit weight + check digit (13
+digits), the common scale-label layout. See `HARDWARE_SETUP.md`.
+
 
 In `weightBarcode.js`, the `plu4-weight5-grams` preset is labeled
 *"2-digit prefix + 4-digit PLU + 5-digit weight in grams"* but its
@@ -102,6 +107,10 @@ right (5-digit value truncated to fit, or the label corrected to say
 6-digit) before a company relies on this preset.
 
 ## Not covered by this delivery
+
+**Update:** direct printing (QZ Tray, WebUSB and Web Serial ESC/POS), drawer
+kicks over those connections, and offline barcode/QR rendering were added
+later. See `HARDWARE_SETUP.md`.
 
 - Receipt/label printer and cash-drawer/scanner connectivity itself route
   through the browser print dialog / WebUSB, unchanged from before this

@@ -25,8 +25,7 @@ import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtMoney, debounce } from "../lib/ui.jsx";
-import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
-import { kickDrawer, isSupported as drawerSupported } from "../lib/cashDrawer.js";
+import { attachWedge, attachGlobalScanner, CameraScannerModal } from "../lib/barcode.jsx";
 import { HardwareManager, useHardware } from "../lib/hardwareManager.js";
 import { looksLikeWeightBarcode, decodeWeightBarcode } from "../lib/weightBarcode.js";
 import { WeighModal } from "../components/WeighModal.jsx";
@@ -56,6 +55,23 @@ function isWeighed(p) {
   return ["kg", "g"].includes(String(p.unit || "").trim().toLowerCase());
 }
 
+/** Cart quantity for a weight, in the product's own selling unit — a
+ * product priced per gram gets grams, one priced per kg gets kg. */
+function weightQty(product, grams) {
+  return String(product.unit || "").trim().toLowerCase() === "g" ? Math.round(grams) : +(grams / 1000).toFixed(3);
+}
+
+function weightLabel(grams) {
+  return grams >= 1000 ? `${(grams / 1000).toFixed(3)}kg` : `${Math.round(grams)}g`;
+}
+
+/** PLUs compared without leading zeros — a weight barcode carries "04011"
+ * for a product whose PLU was entered as "4011". */
+function samePlu(a, b) {
+  const n = (x) => String(x ?? "").trim().replace(/^0+(?=\d)/, "");
+  return !!String(a ?? "").trim() && n(a) === n(b);
+}
+
 function matchProducts(products, term) {
   const t = term.toLowerCase();
   return products.filter((p) =>
@@ -73,10 +89,19 @@ function matchCustomers(customers, term) {
   ).slice(0, MAX_CUSTOMER_RESULTS);
 }
 
+/** Same barcode, allowing for UPC-A (12 digits) vs EAN-13 (13 digits,
+ * leading 0) — scanners can be set to send either for the same symbol. */
+function sameBarcode(stored, scanned) {
+  if (!stored || !scanned) return false;
+  if (stored === scanned) return true;
+  return /^\d{12,13}$/.test(stored) && /^\d{12,13}$/.test(scanned)
+    && stored.padStart(13, "0") === scanned.padStart(13, "0");
+}
+
 function findByBarcode(products, code) {
   for (const p of products) {
-    if (p.barcode === code) return { product: p, variant: null };
-    const v = (p.variants || []).find((x) => x.barcode === code);
+    if (sameBarcode(p.barcode, code)) return { product: p, variant: null };
+    const v = (p.variants || []).find((x) => sameBarcode(x.barcode, code));
     if (v) return { product: p, variant: v };
   }
   return null;
@@ -285,7 +310,7 @@ function PosInner() {
   // where it should. It stays out of the way whenever a modal with its own
   // input is open (variant picker, not-found, discount, calculator, price
   // checker, credit-increase request, camera scanner).
-  const anyModalOpen = !!(variantPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen);
+  const anyModalOpen = !!(variantPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
   useEffect(() => {
     if (anyModalOpen) return;
     function onGlobalKeyDown(e) {
@@ -325,13 +350,31 @@ function PosInner() {
   // whatever's highlighted in that dropdown; a real scanner's exact
   // barcode still won't fuzzy-match a name/SKU, so scan-then-Enter falls
   // through to the barcode/phone lookup exactly as before.
-  useEffect(() => attachWedge(searchRef.current, (code) => {
-    if (dropdownOpen && (productHits.length || customerHits.length)) {
+  //
+  // A real scan (characters at scanner speed) or a code that exactly
+  // matches a barcode / weight barcode always goes to the barcode lookup,
+  // even if the dropdown happens to be open — so a slow Bluetooth scanner
+  // can't add whatever row was highlighted instead of the scanned item.
+  useEffect(() => attachWedge(searchRef.current, (code, meta) => {
+    const exact = looksLikeWeightBarcode(code, hwConfig.scanner.weightBarcode) || !!findByBarcode(products, code);
+    if (!meta?.fromScanner && !exact && dropdownOpen && (productHits.length || customerHits.length)) {
       pickHighlighted();
       return;
     }
     handleScan(code);
-  }, scannerCfg), [products, customers, dropdownOpen, productHits, customerHits, highlight, scannerCfg]);
+  }, scannerCfg), [products, customers, dropdownOpen, productHits, customerHits, highlight, scannerCfg, hwConfig.scanner.weightBarcode]);
+
+  // Page-wide scan capture for the case the refocus effect above skips:
+  // focus sitting in ANOTHER text field (a cart quantity box, a note). A
+  // keystroke burst at scanner speed there is undone in that field and
+  // sent to the cart instead. Paused while any modal is open (anyModalOpen,
+  // above) so a scan can't add items behind a checkout.
+  const handleScanRef = useRef(null);
+  handleScanRef.current = (code) => { handleScan(code); };
+  useEffect(() => {
+    if (!openTill || anyModalOpen) return undefined;
+    return attachGlobalScanner((code) => handleScanRef.current(code), { ...scannerCfg, skipEl: () => searchRef.current });
+  }, [openTill, anyModalOpen, scannerCfg.prefix, scannerCfg.suffix, scannerCfg.dedupeMs]);
 
   useEffect(() => {
     function onDocClick(e) {
@@ -383,6 +426,11 @@ function PosInner() {
   }
 
   function addToCart(product, variant) {
+    // Sold by weight: ask the scale (or manual entry) instead of adding 1.
+    if (isWeighed(product)) {
+      setWeighingFor({ product, variant: variant || null });
+      return;
+    }
     const stock = variant ? Number(variant.stockQty || 0) : Number(product.stockQty || 0);
     const existing = Cart.getState().lines.find((l) => Cart.lineKey(l.productId, l.variantId) === Cart.lineKey(product.id, variant?.id));
     const nextQty = (existing?.qty || 0) + 1;
@@ -409,12 +457,12 @@ function PosInner() {
     const wbCfg = hwConfig.scanner.weightBarcode;
     if (looksLikeWeightBarcode(code, wbCfg)) {
       const decoded = decodeWeightBarcode(code, wbCfg);
-      const product = decoded && products.find((p) => p.plu && p.plu === decoded.pluCode);
+      const product = decoded && products.find((p) => samePlu(p.plu, decoded.pluCode));
       if (decoded && product) {
         if (decoded.mode === "weight-grams") {
-          const kg = decoded.grams / 1000;
-          Cart.addWeighedItem(product, kg, Number(product.price), `${kg.toFixed(3)}kg`);
-          toast.ok(`${product.name} — ${kg.toFixed(3)}kg added`);
+          const qty = weightQty(product, decoded.grams);
+          Cart.addWeighedItem(product, qty, Number(product.price), weightLabel(decoded.grams));
+          toast.ok(`${product.name} — ${weightLabel(decoded.grams)} added`);
         } else {
           const totalPrice = decoded.priceCents / 100;
           Cart.addWeighedItem(product, 1, totalPrice, "weighed pack");
@@ -446,18 +494,15 @@ function PosInner() {
    * noSaleEvents doc (separate from `sales`) so it's a reviewable event
    * rather than an unrecorded drawer-pop. */
   async function noSale() {
-    if (!drawerSupported()) {
-      toast.err("This browser can't open the drawer directly (try Chrome/Edge with a connected printer).");
-      return;
-    }
     if (!HardwareManager.canManuallyOpenDrawer(session?.role)) {
       toast.err("You don't have permission to open the drawer without a sale.");
       return;
     }
     try {
       await TenantDB.createDoc("noSaleEvents", {});
-      const opened = await kickDrawer();
-      toast.ok(opened ? "Drawer opened — no sale recorded." : "Recorded, but no drawer is connected to kick.");
+      const res = await HardwareManager.openDrawer();
+      if (res.ok) toast.ok("Drawer opened — no sale recorded.");
+      else toast.err(`No-sale recorded, but the drawer didn't open: ${res.message}`);
     } catch (e) {
       toast.err("Failed: " + e.message);
     }
@@ -754,7 +799,12 @@ function PosInner() {
         <WeighModal
           product={weighingFor.product}
           config={hwConfig.scale}
-          onConfirm={(kg) => { Cart.addItem(weighingFor.product, kg, weighingFor.variant); toast.ok(`${weighingFor.product.name} — ${kg.toFixed(3)}kg added`); setWeighingFor(null); }}
+          onConfirm={(grams) => {
+            Cart.addItem(weighingFor.product, weightQty(weighingFor.product, grams), weighingFor.variant);
+            toast.ok(`${weighingFor.product.name} — ${weightLabel(grams)} added`);
+            setWeighingFor(null);
+            searchRef.current?.focus();
+          }}
           onClose={() => setWeighingFor(null)}
         />
       )}

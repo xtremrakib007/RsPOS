@@ -1,72 +1,201 @@
-// print.js — receipt/report printing. Ported from src/js/lib/print.js.
-// Phase 2 (POS core) only needed printReceipt and sendWhatsAppReceipt;
-// Phase 5/6 (barcode labels, customers, cash register, quotations) add
-// printBarcodeLabels, printCustomerLabels, printDayClosingReport (Z
-// Report), printShiftReadingReport (X Report), and printQuotation below,
-// each a straightforward port (no DOM/component involvement, so no JSX
-// rewrite needed — same popup()+window.print() shape as printReceipt).
+// print.js — receipt, label and report printing.
 //
-// DESIGN DECISION (carried over from the original): this targets the
-// browser's native print pipeline (window.print() in a popup window sized
-// to the paper width) rather than raw ESC/POS commands — works today, on
-// any thermal or ordinary printer, from any browser, with zero pairing
-// flow. Cash-drawer opening is handled separately via WebUSB (see
-// cashDrawer.js), since that needs raw ESC/POS bytes rather than the
-// print pipeline.
+// Every printout goes to one of three outputs, picked per till in
+// Settings → Hardware & Devices:
+//
+//   "browser"  — HTML printed from a hidden iframe (no popup window, so
+//                popup blockers can't stop it). Shows the browser print
+//                dialog unless Chrome runs with --kiosk-printing, which
+//                prints silently to the default printer (HARDWARE_SETUP.md).
+//   "qz"       — the same HTML printed silently to a named printer through
+//                the QZ Tray helper app (qzTray.js).
+//   "escpos-*" — receipts only: plain-text ESC/POS bytes sent straight to
+//                a thermal printer over WebUSB or Web Serial (escpos.js /
+//                rawPrinter.js). Reports on such a till use the browser path.
+//
+// Barcodes (JsBarcode) and QR codes (qrcode) are rendered to inline SVG
+// from bundled npm packages before printing, so nothing depends on a CDN
+// and printouts work offline.
+import JsBarcode from "jsbarcode";
+import QRCode from "qrcode";
 import { TenantDB } from "./tenantDb.js";
 import { fmtMoney, fmtDate } from "./ui.jsx";
 import { Session } from "./session.jsx";
 import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { breakdownLines } from "./cashCount.jsx";
+import { HardwareManager } from "./hardwareManager.js";
+import * as Qz from "./qzTray.js";
+import * as RawPrinter from "./rawPrinter.js";
+import { buildReceiptEscPos, buildTestSlipEscPos } from "./escpos.js";
+import { isValidEan13 } from "./weightBarcode.js";
 
-function popup(title, bodyHtml, extraHead = "") {
-  const win = window.open("", "_blank", "width=420,height=640");
-  win.document.write(`<!DOCTYPE html><html><head><title>${title}</title>
-    <meta charset="UTF-8" />
-    <style>
-      body { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; margin: 0; padding: 12px; background: #fff; color: #111; }
-      .rule { border-top: 1px dashed #999; margin: 8px 0; }
-      .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-      .center { text-align: center; }
-      .bold { font-weight: 700; }
-      @media print { @page { margin: 6mm; } }
-    </style>
-    ${extraHead}
-    </head><body>${bodyHtml}</body></html>`);
-  win.document.close();
-  return win;
-}
+const BASE_CSS = `
+  * { box-sizing: border-box; }
+  body { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; margin: 0; padding: 0; background: #fff; color: #000; }
+  .rule { border-top: 1px dashed #666; margin: 6px 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .center { text-align: center; }
+  .bold { font-weight: 700; }
+  svg { max-width: 100%; }
+  .price-tag { text-align: center; overflow: hidden; padding: 1.5mm; display: flex; flex-direction: column; justify-content: center; }
+  .price-tag .pt-company { font-size: 7pt; text-transform: uppercase; letter-spacing: .04em; }
+  .price-tag .pt-name { font-size: 9pt; font-weight: 700; line-height: 1.1; margin: 0.5mm 0; }
+  .price-tag .pt-barcode { margin: 0.5mm 0; line-height: 0; }
+  .price-tag .pt-barcode svg { height: 9mm; width: 100%; }
+  .price-tag .pt-qr svg { width: 18mm; height: 18mm; }
+  .price-tag .pt-code { font-size: 7pt; }
+  .price-tag .pt-price { font-size: 12pt; font-weight: 700; }
+  @media screen { .price-tag { border: 1px dashed #bbb; margin: 4px; display: inline-flex; } }
+  @media print { .price-tag { break-after: page; page-break-after: always; } .price-tag:last-child { break-after: auto; page-break-after: auto; } }
+`;
 
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-/** Prints a completed sale as a receipt sized for the company's configured
- * paper width (58mm/80mm, from settings — falls back to 80mm). */
-export async function printReceipt(sale, opts = {}) {
+function buildDocument(title, bodyHtml, pageCss = "@page { margin: 10mm; }") {
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8" /><title>${escapeHtml(title)}</title>
+    <style>${BASE_CSS}\n${pageCss}</style></head><body>${bodyHtml}</body></html>`;
+}
+
+/** Inline SVG barcode for `value` — EAN-13 when the value is a valid
+ * EAN-13 (sharper, standard retail symbol), else CODE128. "" if the value
+ * can't be encoded; callers always print the text under it anyway. */
+function barcodeSvg(value, opts = {}) {
+  if (!value) return "";
+  try {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const ean = isValidEan13(String(value));
+    JsBarcode(svg, String(value), {
+      format: ean ? "EAN13" : "CODE128",
+      height: opts.height || 40,
+      width: opts.width || 1.4,
+      displayValue: false,
+      margin: 0,
+      xmlDocument: document,
+    });
+    svg.setAttribute("preserveAspectRatio", "none");
+    return svg.outerHTML;
+  } catch {
+    return "";
+  }
+}
+
+async function qrSvg(text) {
+  try {
+    return await QRCode.toString(String(text), { type: "svg", margin: 0, errorCorrectionLevel: "M" });
+  } catch {
+    return "";
+  }
+}
+
+/** Prints a full HTML document from a hidden iframe. Resolves once the
+ * print has been handed to the browser. */
+function printInIframe(html) {
+  return new Promise((resolve, reject) => {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
+    document.body.appendChild(iframe);
+    const win = iframe.contentWindow;
+    if (!win) { iframe.remove(); reject(new Error("Couldn't prepare the print frame.")); return; }
+    const d = win.document;
+    d.open();
+    d.write(html);
+    d.close();
+    const remove = () => setTimeout(() => iframe.remove(), 500);
+    const images = Array.from(d.images || []);
+    const loaded = images.map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; })));
+    // Don't let one slow logo hold the receipt forever.
+    Promise.race([Promise.all(loaded), new Promise((r) => setTimeout(r, 3000))]).then(() => {
+      try {
+        win.addEventListener("afterprint", remove, { once: true });
+        win.focus();
+        win.print();
+        setTimeout(remove, 60000); // safety net if afterprint never fires
+        resolve();
+      } catch (e) {
+        iframe.remove();
+        reject(e);
+      }
+    });
+  });
+}
+
+/** Routes an HTML printout to the right output for `kind`:
+ * "receipt" and "label" follow their printer's configured connection,
+ * "document" (A4 quotations) always uses the browser dialog. */
+async function outputHtml(html, kind, size = {}) {
+  const cfg = kind === "label" ? HardwareManager.getConfig("labelPrinter")
+    : kind === "receipt" ? HardwareManager.getConfig("receiptPrinter")
+    : null;
+  if (cfg?.connectionType === "qz") {
+    if (!cfg.qzPrinter) throw new Error("Choose a printer for QZ Tray in Settings → Hardware & Devices.");
+    await Qz.printHtml(cfg.qzPrinter, html, size);
+    return;
+  }
+  await printInIframe(html);
+}
+
+function paperMm(paperWidth) {
+  return paperWidth === "58mm" ? 58 : 80;
+}
+
+/** @page + content width for thermal rolls: margins off, content sized to
+ * the printable width (≈48mm on 58mm paper, ≈72mm on 80mm). */
+function rollPageCss(paperWidth) {
+  const printable = paperWidth === "58mm" ? 48 : 72;
+  return `@page { margin: 0; } body { width: ${printable}mm; margin: 0 auto; padding: 2mm 0; } .roll { width: ${printable}mm; }`;
+}
+
+function labelPageCss(wMm, hMm) {
+  return `@page { size: ${wMm}mm ${hMm}mm; margin: 0; } .price-tag { width: ${wMm}mm; height: ${hMm}mm; }`;
+}
+
+async function loadReceiptContext(opts) {
   const companyId = opts.companyId || Session.get()?.companyId;
   const [settings, companyProfile] = await Promise.all([
     opts.settings || TenantDB.getDocById("settings", "company").catch(() => null),
     companyId ? getDoc(doc(db, "companies", companyId)).then((s) => (s.exists() ? s.data() : {})).catch(() => ({})) : Promise.resolve({}),
   ]);
-  const cfg = settings || {};
-  const profile = companyProfile || {};
-  const width = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
+  return { cfg: settings || {}, profile: companyProfile || {} };
+}
+
+/** Prints a completed sale as a receipt sized for the company's configured
+ * paper width (58mm/80mm, from settings — falls back to 80mm), on this
+ * till's configured receipt printer. Rejects if printing failed, so the
+ * caller can tell the cashier to reprint. */
+export async function printReceipt(sale, opts = {}) {
+  const { cfg, profile } = await loadReceiptContext(opts);
+  const paperWidth = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
   const companyName = opts.companyName || profile.name || "RsPos";
   const branchName = opts.branchName || "";
   const footerMessage = cfg.footerMessage || "Thank you!";
   const showLogo = cfg.showLogoOnReceipt !== false && !!profile.logoUrl;
   const showTaxInfo = cfg.showTaxInfoOnReceipt !== false;
 
+  const printerCfg = HardwareManager.getConfig("receiptPrinter");
+  if (printerCfg.connectionType === "escpos-usb" || printerCfg.connectionType === "escpos-serial") {
+    const bytes = buildReceiptEscPos(sale, {
+      paperWidth, companyName, branchName, footerMessage, showTaxInfo,
+      address: profile.address, taxNo: profile.taxNo, registrationNo: profile.registrationNo,
+    });
+    await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), bytes);
+    return;
+  }
+
   const receiptLabel = sale.receiptNo || sale.id || "";
   const barcodeValue = sale.receiptNo || sale.id || "";
   const lines = (sale.lines || []).map((l) => `
     <div class="row"><span>${l.qty} × ${escapeHtml(l.name)}${l.variantLabel ? ` (${escapeHtml(l.variantLabel)})` : ""}</span><span>${fmtMoney(l.lineTotal ?? (l.qty * l.price))}</span></div>`).join("");
+  const payments = sale.paymentMethod === "split" && Array.isArray(sale.splits)
+    ? sale.splits.map((s) => `<div class="row"><span>${escapeHtml(String(s.method || "").toUpperCase())}</span><span>${fmtMoney(s.amount)}</span></div>`).join("")
+    : `<div class="row"><span>${escapeHtml((sale.paymentMethod || "").toUpperCase())}</span><span>${fmtMoney(sale.amountTendered ?? sale.total)}</span></div>`;
 
   const body = `
-    <div style="width:${width}; margin:0 auto;">
-      ${showLogo ? `<div class="center"><img src="${profile.logoUrl}" style="max-height:40px;max-width:100%;margin-bottom:4px" /></div>` : ""}
+    <div class="roll">
+      ${showLogo ? `<div class="center"><img src="${escapeHtml(profile.logoUrl)}" style="max-height:40px;max-width:100%;margin-bottom:4px" /></div>` : ""}
       <div class="center bold">${escapeHtml(companyName)}</div>
       ${branchName ? `<div class="center">${escapeHtml(branchName)}</div>` : ""}
       ${showTaxInfo && profile.address ? `<div class="center" style="font-size:10px">${escapeHtml(profile.address)}</div>` : ""}
@@ -86,7 +215,7 @@ export async function printReceipt(sale, opts = {}) {
       ${!sale.taxBreakdown && sale.tax ? `<div class="row"><span>Tax</span><span>${fmtMoney(sale.tax)}</span></div>` : ""}
       ${sale.redeemedReward ? `<div class="row"><span>${escapeHtml(sale.redeemedReward.name)} (${sale.redeemedReward.pointsCost} pts)</span><span>-${fmtMoney(sale.redeemedReward.discountAmount)}</span></div>` : ""}
       <div class="row bold" style="font-size:14px"><span>Total</span><span>${fmtMoney(sale.total)}</span></div>
-      <div class="row"><span>${(sale.paymentMethod || "").toUpperCase()}</span><span>${fmtMoney(sale.amountTendered ?? sale.total)}</span></div>
+      ${payments}
       ${sale.paymentReference ? `<div class="row"><span>Ref</span><span>${escapeHtml(sale.paymentReference)}</span></div>` : ""}
       ${sale.paymentMethod === "cash" && sale.amountTendered > sale.total ? `<div class="row"><span>Change</span><span>${fmtMoney(sale.amountTendered - sale.total)}</span></div>` : ""}
       <div class="rule"></div>
@@ -102,22 +231,13 @@ export async function printReceipt(sale, opts = {}) {
       <div class="center" style="margin-top:8px">${escapeHtml(footerMessage)}</div>
       ${barcodeValue ? `
       <div class="center" style="margin-top:10px">
-        <svg id="receipt-bc" style="max-width:100%"></svg>
+        ${barcodeSvg(barcodeValue, { height: 40, width: 1.4 })}
         <div style="font-size:10px">${escapeHtml(barcodeValue)}</div>
-        <div style="font-size:9px;color:#666">Scan at Refunds to look up this sale</div>
+        <div style="font-size:9px">Scan at Refunds to look up this sale</div>
       </div>` : ""}
     </div>`;
 
-  // eslint-disable-next-line no-useless-escape -- intentional: avoids a literal </script> breaking the document.write()'d HTML
-  const win = popup(`Receipt ${receiptLabel}`, body, barcodeValue ? `<script src="https://cdnjs.cloudflare.com/ajax/libs/JsBarcode/3.11.5/JsBarcode.all.min.js"><\/script>` : "");
-  win.onload = () => {
-    setTimeout(() => {
-      if (barcodeValue && typeof win.JsBarcode === "function") {
-        try { win.JsBarcode(win.document.getElementById("receipt-bc"), barcodeValue, { format: "CODE128", height: 40, width: 1.4, displayValue: false, margin: 0 }); } catch (e) { /* non-encodable value — the printed text below it is still there */ }
-      }
-      setTimeout(() => win.print(), 150);
-    }, 150);
-  };
+  await outputHtml(buildDocument(`Receipt ${receiptLabel}`, body, rollPageCss(paperWidth)), "receipt", { widthMm: paperMm(paperWidth) });
 }
 
 function buildReceiptText(sale, opts = {}) {
@@ -202,119 +322,102 @@ export function sendWhatsAppPaymentReminder(customer, opts = {}) {
   return true;
 }
 
-/** Prints a sheet of price-tag labels for a product (with barcode via the
- * JsBarcode CDN script, loaded lazily only when this is used).
- * @param {{ sizeMm?: string, template?: string }} [opts] - sizeMm (e.g.
- *   "40x30") sets the printed tag's physical width/height so it matches
- *   the label stock loaded in the label printer (Settings → Hardware →
- *   Barcode Printer). template picks which fields show, on top of the
- *   name/barcode/price every template already had. */
-export function printBarcodeLabels(product, count, companyName, opts = {}) {
+
+/** Prints price-tag labels for a product — one label per page, each page
+ * sized to the label stock (Settings → Hardware → Barcode Label Printer),
+ * so thermal label printers advance exactly one label per tag.
+ * @param {{ sizeMm?: string, template?: string }} [opts] */
+export async function printBarcodeLabels(product, count, companyName, opts = {}) {
   const code = product.barcode || product.sku || "";
-  const [wMm, hMm] = String(opts.sizeMm || "50x30").split("x").map((n) => parseFloat(n) || 0);
+  const [wMm, hMm] = parseLabelSize(opts.sizeMm);
   const showSku = opts.template !== "barcode-price-only" && !!product.sku;
   const showPlu = opts.template !== "barcode-price-only" && !!product.plu;
   const showUnit = opts.template !== "barcode-price-only" && !!product.unit;
-  const label = (id) => `
-    <div class="price-tag" style="${wMm ? `width:${wMm}mm;` : ""}${hMm ? `min-height:${hMm}mm;` : ""}">
-      <div class="pt-company">${escapeHtml(companyName || "")}</div>
+  const svg = barcodeSvg(code, { height: 32, width: 1.2 });
+  const label = `
+    <div class="price-tag">
+      ${companyName ? `<div class="pt-company">${escapeHtml(companyName)}</div>` : ""}
       <div class="pt-name">${escapeHtml(product.name)}</div>
-      <svg class="pt-barcode" id="bc-${id}"></svg>
+      <div class="pt-barcode">${svg}</div>
       <div class="pt-code">${escapeHtml(code)}</div>
       ${showSku ? `<div class="pt-code">SKU ${escapeHtml(product.sku)}</div>` : ""}
       ${showPlu ? `<div class="pt-code">PLU ${escapeHtml(product.plu)}</div>` : ""}
       <div class="pt-price">${fmtMoney(product.price)}${showUnit ? `/${escapeHtml(product.unit)}` : ""}</div>
     </div>`;
   const n = Math.max(1, Math.min(200, count || 1));
-  const body = `<div class="price-tag-sheet">${Array.from({ length: n }, (_, i) => label(i)).join("")}</div>`;
-  // eslint-disable-next-line no-useless-escape -- intentional: avoids a literal </script> breaking the document.write()'d HTML
-  const win = popup(`Labels — ${product.name}`, body, `<script src="https://cdnjs.cloudflare.com/ajax/libs/JsBarcode/3.11.5/JsBarcode.all.min.js"><\/script>`);
-  win.onload = () => {
-    setTimeout(() => {
-      if (typeof win.JsBarcode === "function" && code) {
-        for (let i = 0; i < n; i++) {
-          try { win.JsBarcode(win.document.getElementById(`bc-${i}`), code, { format: "CODE128", height: 32, displayValue: false, margin: 0 }); } catch (e) { /* non-encodable code — text fallback below it still shows */ }
-        }
-      }
-      setTimeout(() => win.print(), 150);
-    }, 150);
-  };
+  const body = Array.from({ length: n }, () => label).join("");
+  await outputHtml(buildDocument(`Labels — ${product.name}`, body, labelPageCss(wMm, hMm)), "label", { widthMm: wMm, heightMm: hMm });
 }
 
-/** Sends a small sample slip through the same window.print() pipeline as a
- * real receipt — used by the Hardware Test Center / device card's "Test"
- * button so a cashier can confirm the printer + paper width look right
- * without ringing up a real sale. */
-export function printTestReceipt(opts = {}) {
-  const width = opts.paperWidth === "58mm" ? "58mm" : "80mm";
+function parseLabelSize(sizeMm) {
+  const [w, h] = String(sizeMm || "50x30").split("x").map((n) => parseFloat(n) || 0);
+  return [w || 50, h || 30];
+}
+
+/** Sample slip through the receipt printer's configured output — used by
+ * the Hardware page's "Test print" button. */
+export async function printTestReceipt(opts = {}) {
+  const paperWidth = opts.paperWidth === "58mm" ? "58mm" : "80mm";
+  const printerCfg = HardwareManager.getConfig("receiptPrinter");
+  if (printerCfg.connectionType === "escpos-usb" || printerCfg.connectionType === "escpos-serial") {
+    await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), buildTestSlipEscPos({ paperWidth, companyName: opts.companyName }));
+    return;
+  }
   const body = `
-    <div style="width:${width}; margin:0 auto;">
+    <div class="roll">
       <div class="center bold">${escapeHtml(opts.companyName || "RsPos")}</div>
       <div class="center">Printer test</div>
       <div class="rule"></div>
-      <div class="row"><span>Paper width</span><span>${width}</span></div>
+      <div class="row"><span>Paper width</span><span>${paperWidth}</span></div>
       <div class="row"><span>Printed</span><span>${fmtDate(Date.now())}</span></div>
       <div class="rule"></div>
       <div class="center" style="margin-top:8px">If this looks right, your receipt printer is ready.</div>
+      <div class="center" style="margin-top:8px">${barcodeSvg("TEST0000")}</div>
     </div>`;
-  const win = popup("Printer test", body);
-  win.onload = () => setTimeout(() => win.print(), 200);
+  await outputHtml(buildDocument("Printer test", body, rollPageCss(paperWidth)), "receipt", { widthMm: paperMm(paperWidth) });
 }
 
-/** Same idea as printTestReceipt, but sized/styled like an actual price
- * tag — for the Barcode Label Printer's "Test print" button. */
-export function printTestLabel(opts = {}) {
-  const [wMm, hMm] = String(opts.sizeMm || "50x30").split("x").map((n) => parseFloat(n) || 0);
+/** Same idea as printTestReceipt, sized like a real price tag. */
+export async function printTestLabel(opts = {}) {
+  const [wMm, hMm] = parseLabelSize(opts.sizeMm);
   const body = `
-    <div class="price-tag" style="${wMm ? `width:${wMm}mm;` : ""}${hMm ? `min-height:${hMm}mm;` : ""}">
+    <div class="price-tag">
       <div class="pt-company">${escapeHtml(opts.companyName || "RsPos")}</div>
       <div class="pt-name">Label printer test</div>
-      <svg class="pt-barcode" id="bc-test"></svg>
-      <div class="pt-code">TEST-0000</div>
+      <div class="pt-barcode">${barcodeSvg("TEST0000", { height: 32, width: 1.2 })}</div>
+      <div class="pt-code">TEST0000 · ${wMm}×${hMm}mm</div>
       <div class="pt-price">${fmtMoney(0)}</div>
     </div>`;
-  // eslint-disable-next-line no-useless-escape -- intentional: avoids a literal </script> breaking the document.write()'d HTML
-  const win = popup("Label test", body, `<script src="https://cdnjs.cloudflare.com/ajax/libs/JsBarcode/3.11.5/JsBarcode.all.min.js"><\/script>`);
-  win.onload = () => {
-    setTimeout(() => {
-      if (typeof win.JsBarcode === "function") {
-        try { win.JsBarcode(win.document.getElementById("bc-test"), "TEST0000", { format: "CODE128", height: 32, displayValue: false, margin: 0 }); } catch (e) { /* text fallback still shows */ }
-      }
-      setTimeout(() => win.print(), 150);
-    }, 150);
-  };
+  await outputHtml(buildDocument("Label test", body, labelPageCss(wMm, hMm)), "label", { widthMm: wMm, heightMm: hMm });
 }
 
-/** Prints a sheet of customer QR/ID labels — one per selected customer,
- * for the Customers page's "Print QR labels" bulk action. Same
- * popup()+lazy-CDN-script shape as printBarcodeLabels, but renders a real
- * QR code (via the davidshimjs/qrcodejs CDN, since JsBarcode above is a
- * 1D/linear-barcode-only library and can't render QR). Falls back to
- * showing the code as plain text if the QR script fails to load. */
-export function printCustomerLabels(customersList, companyName) {
+/** Prints customer QR/ID labels — one per selected customer — for the
+ * Customers page's "Print QR labels" bulk action, on the label printer. */
+export async function printCustomerLabels(customersList, companyName) {
   const codeOf = (c) => c.qrCode || c.code || "";
-  const label = (c, id) => `
+  const rows = customersList.map((c) => ({ c, code: codeOf(c) })).filter((r) => r.code);
+  const [wMm, hMm] = parseLabelSize(HardwareManager.getConfig("labelPrinter").labelSize);
+  const svgs = await Promise.all(rows.map((r) => qrSvg(r.code)));
+  const body = rows.map((r, i) => `
     <div class="price-tag">
       <div class="pt-company">${escapeHtml(companyName || "")}</div>
-      <div class="pt-name">${escapeHtml(c.name || c.companyName || "")}</div>
-      <div class="pt-barcode" id="qr-${id}"></div>
-      <div class="pt-code">${escapeHtml(codeOf(c))}</div>
-      ${c.code ? `<div class="pt-code">${escapeHtml(c.code)}</div>` : ""}
-    </div>`;
-  const rows = customersList.map((c, i) => ({ c, id: i, code: codeOf(c) })).filter((r) => r.code);
-  const body = `<div class="price-tag-sheet">${rows.map((r) => label(r.c, r.id)).join("")}</div>`;
-  // eslint-disable-next-line no-useless-escape -- intentional: avoids a literal </script> breaking the document.write()'d HTML
-  const win = popup(`Customer labels`, body, `<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script>`);
-  win.onload = () => {
-    setTimeout(() => {
-      if (typeof win.QRCode === "function") {
-        for (const r of rows) {
-          try { new win.QRCode(win.document.getElementById(`qr-${r.id}`), { text: r.code, width: 84, height: 84, correctLevel: win.QRCode.CorrectLevel.M }); } catch (e) { /* code shown as text below it either way */ }
-        }
-      }
-      setTimeout(() => win.print(), 200);
-    }, 150);
-  };
+      <div class="pt-name">${escapeHtml(r.c.name || r.c.companyName || "")}</div>
+      <div class="pt-qr">${svgs[i]}</div>
+      <div class="pt-code">${escapeHtml(r.code)}</div>
+      ${r.c.code && r.c.code !== r.code ? `<div class="pt-code">${escapeHtml(r.c.code)}</div>` : ""}
+    </div>`).join("");
+  await outputHtml(buildDocument("Customer labels", body, labelPageCss(wMm, hMm)), "label", { widthMm: wMm, heightMm: hMm });
+}
+
+/** Roll-width report (X/Z) on the receipt printer. Tills printing
+ * receipts as raw ESC/POS fall back to the browser dialog for these. */
+async function printRollDocument(title, body) {
+  const settings = await TenantDB.getDocById("settings", "company").catch(() => null);
+  const paperWidth = settings?.paperWidth === "58mm" ? "58mm" : "80mm";
+  const printerCfg = HardwareManager.getConfig("receiptPrinter");
+  const html = buildDocument(title, body, rollPageCss(paperWidth));
+  if (printerCfg.connectionType === "qz") await outputHtml(html, "receipt", { widthMm: paperMm(paperWidth) });
+  else await printInIframe(html);
 }
 
 /** Prints an A4-style day-closing report for a closed cash register session:
@@ -323,7 +426,7 @@ export function printCustomerLabels(customersList, companyName) {
  * @param {object} session - the closed cashRegisterSessions doc (with id)
  * @param {{ salesByMethod: Record<string, number>, openedByName?: string, closedByName?: string, companyName?: string, branchName?: string }} meta
  */
-export function printDayClosingReport(session, meta = {}) {
+export async function printDayClosingReport(session, meta = {}) {
   const cashIn = session.cashIn || [], cashOut = session.cashOut || [];
   const salesByMethod = meta.salesByMethod || {};
   const salesTotal = Object.values(salesByMethod).reduce((s, v) => s + v, 0);
@@ -338,7 +441,7 @@ export function printDayClosingReport(session, meta = {}) {
     : `<div class="row"><span style="color:#888">Not counted denomination-by-denomination</span></div>`;
 
   const body = `
-    <div style="width:80mm; margin:0 auto;">
+    <div class="roll">
       <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">Z Report — Day Closing</div>
@@ -376,8 +479,7 @@ export function printDayClosingReport(session, meta = {}) {
       <div class="center" style="margin-top:8px">Signed: ______________________</div>
     </div>`;
 
-  const win = popup(`Z Report — ${session.id || ""}`, body);
-  win.onload = () => setTimeout(() => win.print(), 200);
+  await printRollDocument(`Z Report — ${session.id || ""}`, body);
 }
 
 /** Prints an X Report — a mid-shift snapshot of a still-OPEN cash register
@@ -389,7 +491,7 @@ export function printDayClosingReport(session, meta = {}) {
  * @param {object} session - the OPEN cashRegisterSessions doc (with id)
  * @param {{ salesByMethod: Record<string, number>, expectedAmount: number, companyName?: string, branchName?: string }} meta
  */
-export function printShiftReadingReport(session, meta = {}) {
+export async function printShiftReadingReport(session, meta = {}) {
   const cashIn = session.cashIn || [], cashOut = session.cashOut || [];
   const salesByMethod = meta.salesByMethod || {};
   const salesTotal = Object.values(salesByMethod).reduce((s, v) => s + v, 0);
@@ -398,7 +500,7 @@ export function printShiftReadingReport(session, meta = {}) {
     <div class="row"><span>${escapeHtml(e.reason)} <span style="color:#888">(${fmtDate(e.at)})</span></span><span>${fmtMoney(e.amount)}</span></div>`).join("") || `<div class="row"><span style="color:#888">None</span></div>`;
 
   const body = `
-    <div style="width:80mm; margin:0 auto;">
+    <div class="roll">
       <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">X Report — Shift Reading</div>
@@ -425,14 +527,13 @@ export function printShiftReadingReport(session, meta = {}) {
       <div class="center" style="margin-top:8px;font-size:11px;color:#888">Not a reconciliation — no drawer count taken</div>
     </div>`;
 
-  const win = popup(`X Report — ${session.id || ""}`, body);
-  win.onload = () => setTimeout(() => win.print(), 200);
+  await printRollDocument(`X Report — ${session.id || ""}`, body);
 }
 
 /** Prints a Quotation as an A4-style document (not receipt-tape width,
  * since a quotation is a document a customer keeps/emails on, not a
  * till slip). @param {object} quote - the quotations doc (with .id) */
-export function printQuotation(quote, meta = {}) {
+export async function printQuotation(quote, meta = {}) {
   const lines = (quote.lines || []).map((l) => `
     <div class="row"><span>${l.qty} × ${escapeHtml(l.name)}${l.variantLabel ? ` (${escapeHtml(l.variantLabel)})` : ""}</span><span>${fmtMoney(l.lineTotal ?? (l.qty * l.price))}</span></div>`).join("");
 
@@ -459,6 +560,5 @@ export function printQuotation(quote, meta = {}) {
       <div style="font-size:11px;color:#888">This quotation is valid until the date above and is subject to stock availability at the time of sale.</div>
     </div>`;
 
-  const win = popup(`Quotation ${quote.id || ""}`, body);
-  win.onload = () => setTimeout(() => win.print(), 200);
+  await outputHtml(buildDocument(`Quotation ${quote.id || ""}`, body, "@page { size: A4; margin: 15mm; } body { font-size: 12px; }"), "document");
 }

@@ -66,7 +66,7 @@ function ViewSaleModal({ sale, onClose, onUpdated }) {
         ))}
       </tbody></table>
       <div style={{ textAlign: "right", marginTop: 10 }}><strong>Total: <span className="money">{fmtMoney(sale.total)}</span></strong></div>
-      <button className="btn btn-block" type="button" onClick={() => printReceipt(sale, { companyName: session?.companyName, branchName: session?.branchName })}>Print receipt</button>
+      <button className="btn btn-block" type="button" onClick={() => printReceipt(sale, { companyName: session?.companyName, branchName: session?.branchName }).catch((e) => toast.err("Print failed: " + e.message))}>Print receipt</button>
       {!waOpen ? (
         <button className="btn btn-block" type="button" onClick={() => setWaOpen(true)}>WhatsApp receipt</button>
       ) : (

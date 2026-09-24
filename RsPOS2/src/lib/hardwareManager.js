@@ -30,16 +30,34 @@ import { useEffect, useState } from "react";
 import * as CashDrawer from "./cashDrawer.js";
 import * as Scale from "./scale.js";
 import * as Bluetooth from "./bluetooth.js";
+import * as RawPrinter from "./rawPrinter.js";
+import * as SerialPorts from "./serialPorts.js";
+import * as Qz from "./qzTray.js";
 
 export const DEVICE_TYPES = ["scanner", "receiptPrinter", "cashDrawer", "labelPrinter", "scale"];
 
 export const DEVICE_META = {
-  scanner: { label: "Barcode Scanner", connectionTypes: ["usb", "bluetooth", "keyboard-wedge"] },
-  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["usb", "bluetooth", "lan"] },
-  cashDrawer: { label: "Cash Drawer", connectionTypes: ["usb", "printer-kick"] },
-  labelPrinter: { label: "Barcode Label Printer", connectionTypes: ["usb", "bluetooth", "lan"] },
-  scale: { label: "Weighing Scale", connectionTypes: ["usb", "serial", "bluetooth"] },
+  scanner: { label: "Barcode Scanner", connectionTypes: ["keyboard-wedge"] },
+  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["browser", "qz", "escpos-usb", "escpos-serial"] },
+  cashDrawer: { label: "Cash Drawer", connectionTypes: ["same-as-receipt", "qz", "usb", "serial"] },
+  labelPrinter: { label: "Barcode Label Printer", connectionTypes: ["browser", "qz"] },
+  scale: { label: "Weighing Scale", connectionTypes: ["serial", "bluetooth"] },
 };
+
+/** Human-readable names for connection types, for device cards. */
+export const CONNECTION_LABELS = {
+  "keyboard-wedge": "USB / Bluetooth keyboard mode",
+  browser: "Browser print",
+  qz: "QZ Tray",
+  "escpos-usb": "Direct USB (ESC/POS)",
+  "escpos-serial": "Serial / COM / Bluetooth (ESC/POS)",
+  "same-as-receipt": "Through receipt printer",
+  usb: "Direct USB",
+  serial: "Serial / COM",
+  bluetooth: "Bluetooth (BLE)",
+};
+
+const DEFAULT_SERIAL = { baudRate: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 
 const CONFIG_KEY = "rspos.hardware.config";
 const STATUS_KEY = "rspos.hardware.status";
@@ -61,8 +79,10 @@ function defaultConfig() {
       },
     },
     receiptPrinter: {
-      connectionType: "usb",
+      connectionType: "browser", // see DEVICE_META — browser dialog/kiosk, QZ Tray, or direct ESC/POS
       label: "",
+      qzPrinter: "",                 // OS printer name when connectionType is "qz"
+      serial: { ...DEFAULT_SERIAL }, // line settings when connectionType is "escpos-serial"
       // Matches CheckoutModal's existing always-print-immediately behavior
       // by default, so turning this feature on doesn't change anything
       // until an admin actually opts to disable it in Settings → Hardware.
@@ -73,14 +93,18 @@ function defaultConfig() {
       // this module deliberately doesn't duplicate it.
     },
     cashDrawer: {
-      connectionType: "printer-kick",
+      connectionType: "usb",
       label: "",
+      qzPrinter: "",                 // printer the drawer is wired to, when connectionType is "qz"
+      serial: { ...DEFAULT_SERIAL },
+      pin: 0,                        // 0 = connector pin 2 (most drawers), 1 = pin 5
       openOnPaymentMethods: ["cash"], // never auto-opens for non-cash unless an admin adds more here
       restrictManualOpenToRoles: ["owner", "manager", "supervisor"],
     },
     labelPrinter: {
-      connectionType: "usb",
+      connectionType: "browser",
       label: "",
+      qzPrinter: "",
       labelSize: "40x30",   // mm
       template: "name-barcode-price",
     },
@@ -89,10 +113,17 @@ function defaultConfig() {
       label: "",
       unit: "kg",
       protocol: "generic-ascii", // see scale.js PROTOCOL_PRESETS
+      customRegex: "",           // protocol "custom": regex with the number in group 1, optional unit in group 2
+      pollCommand: "",           // overrides the preset's poll command, e.g. "W" or "\\x05"; empty = preset default
+      pollIntervalMs: 300,
+      serial: { ...DEFAULT_SERIAL },
       stableThresholdG: 2,       // grams of wobble tolerated before "stable"
       stableWindowMs: 800,
       blePreset: "sig-weight-scale", // see bluetooth.js BLE_SCALE_PRESETS
       bleDeviceId: "",                // BluetoothDevice.id of the paired scale, once connectionType is "bluetooth"
+      bleCustomService: "",           // blePreset "custom": GATT service UUID
+      bleCustomCharacteristic: "",    // blePreset "custom": notifying characteristic UUID
+      bleCustomFormat: "ascii",       // see bluetooth.js BLE_CUSTOM_FORMATS
     },
   };
 }
@@ -102,11 +133,30 @@ function loadConfig() {
     const raw = localStorage.getItem(CONFIG_KEY);
     const stored = raw ? JSON.parse(raw) : {};
     const merged = defaultConfig();
-    for (const type of DEVICE_TYPES) merged[type] = { ...merged[type], ...(stored[type] || {}) };
-    return merged;
+    for (const type of DEVICE_TYPES) {
+      const saved = stored[type] || {};
+      merged[type] = { ...merged[type], ...saved };
+      if (merged[type].serial) merged[type].serial = { ...defaultConfig()[type].serial, ...(saved.serial || {}) };
+    }
+    return migrate(merged);
   } catch {
     return defaultConfig();
   }
+}
+
+/** Settings saved before the direct-printing update used connection types
+ * that were labels only ("usb"/"bluetooth"/"lan" for printers — every
+ * printer actually went through the browser dialog) or an alias
+ * ("printer-kick" for the drawer, which always meant WebUSB). Map them to
+ * what they actually did, so an existing till behaves exactly as before. */
+function migrate(cfg) {
+  const valid = (type) => DEVICE_META[type].connectionTypes.includes(cfg[type].connectionType);
+  if (!valid("receiptPrinter")) cfg.receiptPrinter.connectionType = "browser";
+  if (!valid("labelPrinter")) cfg.labelPrinter.connectionType = "browser";
+  if (!valid("cashDrawer")) cfg.cashDrawer.connectionType = "usb";
+  if (!valid("scale")) cfg.scale.connectionType = "serial";
+  if (!valid("scanner")) cfg.scanner.connectionType = "keyboard-wedge";
+  return cfg;
 }
 
 function loadStatus() {
@@ -137,6 +187,7 @@ export const HardwareManager = {
 
   setConfig(type, patch) {
     config[type] = { ...config[type], ...patch };
+    if (patch.serial) config[type].serial = { ...DEFAULT_SERIAL, ...patch.serial };
     persist();
     notify();
   },
@@ -159,10 +210,25 @@ export const HardwareManager = {
 
   /** True/false gate the checkout flow calls before kicking the drawer —
    * keeps "never auto-open for non-cash unless configured" enforced in one
-   * place instead of duplicated in Checkout.jsx and CheckoutModal.jsx. */
-  shouldOpenDrawerFor(paymentMethod) {
+   * place. Takes the payment object (or just a method string). A split
+   * payment opens the drawer if "split" is ticked or any of its parts uses
+   * a ticked method — so a cash + card split still pops the drawer. */
+  shouldOpenDrawerFor(payment) {
     const methods = config.cashDrawer.openOnPaymentMethods || ["cash"];
-    return methods.includes(paymentMethod);
+    const method = typeof payment === "string" ? payment : payment?.paymentMethod;
+    if (methods.includes(method)) return true;
+    if (method === "split" && Array.isArray(payment?.splits)) {
+      return payment.splits.some((sp) => (Number(sp.amount) || 0) > 0 && methods.includes(sp.method));
+    }
+    return false;
+  },
+
+  /** Sends the drawer-kick pulse over the configured connection.
+   * Resolves { ok, message }; never throws. */
+  async openDrawer() {
+    const res = await CashDrawer.kickDrawer(config.cashDrawer, config.receiptPrinter);
+    if (res.ok) this.setStatus("cashDrawer", "connected");
+    return res;
   },
 
   /** True/false gate for the manual "Open drawer" quick action. */
@@ -184,16 +250,11 @@ export const HardwareManager = {
           break;
         case "receiptPrinter":
         case "labelPrinter":
-          result = { ok: true, message: "Printing uses your browser/OS print dialog, so any USB, Bluetooth-paired, or network printer set up on this device will appear there. Use \"Test print\" to send a sample." };
+          result = await checkPrinter(config[type]);
           break;
-        case "cashDrawer": {
-          if (!CashDrawer.isSupported()) { result = { ok: false, message: "This browser doesn't support WebUSB (use Chrome or Edge)." }; break; }
-          const device = await CashDrawer.getAuthorizedDevice();
-          result = device
-            ? { ok: true, message: `Connected: ${device.productName || "USB printer/drawer"}.` }
-            : { ok: false, message: "No drawer connected yet — use Configure to connect one." };
+        case "cashDrawer":
+          result = await CashDrawer.checkConnection(config.cashDrawer, config.receiptPrinter);
           break;
-        }
         case "scale": {
           if (config.scale.connectionType === "bluetooth") {
             if (!Bluetooth.isSupported()) { result = { ok: false, message: "This browser doesn't support Web Bluetooth (use Chrome or Edge, over HTTPS)." }; break; }
@@ -207,8 +268,8 @@ export const HardwareManager = {
           if (!Scale.isSupported()) { result = { ok: false, message: "This browser doesn't support Web Serial (use Chrome or Edge)." }; break; }
           const port = await Scale.getAuthorizedPort();
           result = port
-            ? { ok: true, message: "A scale port is authorized on this browser. Use Configure to take a live reading." }
-            : { ok: false, message: "No scale connected yet — use Configure to connect one." };
+            ? { ok: true, message: `Scale port ready (${SerialPorts.describePort(port)}). Use Configure to take a live reading.` }
+            : { ok: false, message: "No scale port chosen yet — use Configure to connect one." };
           break;
         }
         default:
@@ -222,6 +283,35 @@ export const HardwareManager = {
     }
   },
 };
+
+/** Connectivity check for a receipt/label printer config — no paper used. */
+async function checkPrinter(cfg) {
+  switch (cfg.connectionType) {
+    case "qz": {
+      if (!cfg.qzPrinter) return { ok: false, message: "Choose which installed printer QZ Tray should use (Configure)." };
+      const printers = await Qz.listPrinters();
+      return printers.includes(cfg.qzPrinter)
+        ? { ok: true, message: `QZ Tray ready — printing silently to "${cfg.qzPrinter}".` }
+        : { ok: false, message: `Printer "${cfg.qzPrinter}" isn't installed on this computer.` };
+    }
+    case "escpos-usb": {
+      if (!RawPrinter.usbSupported()) return { ok: false, message: "This browser doesn't support WebUSB (use Chrome or Edge)." };
+      const device = await RawPrinter.findUsbDevice("receipt");
+      return device
+        ? { ok: true, message: `USB printer ready: ${device.productName || "USB printer"}.` }
+        : { ok: false, message: "No USB printer chosen yet — use Configure." };
+    }
+    case "escpos-serial": {
+      if (!SerialPorts.isSupported()) return { ok: false, message: "This browser doesn't support Web Serial (use Chrome or Edge)." };
+      const port = await SerialPorts.findPort("receipt");
+      return port
+        ? { ok: true, message: `Serial printer ready (${SerialPorts.describePort(port)}).` }
+        : { ok: false, message: "No serial port chosen yet — use Configure." };
+    }
+    default:
+      return { ok: true, message: "Prints through the browser. Use \"Test print\" to check; start Chrome with --kiosk-printing to skip the print dialog (see HARDWARE_SETUP.md)." };
+  }
+}
 
 /** Reactive hook — components re-render when any device config/status
  * changes, same shape as useSession()/useCart(). */

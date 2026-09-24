@@ -9,6 +9,8 @@ const { initializeApp } = require("firebase-admin/app");
 initializeApp();
 
 const einvoice = require("./einvoice");
+const qz = require("./qzSign");
 
 exports.saveEinvoiceCredentials = einvoice.saveEinvoiceCredentials;
 exports.submitEInvoice = einvoice.submitEInvoice;
+exports.qzSign = qz.qzSign;

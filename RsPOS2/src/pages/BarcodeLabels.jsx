@@ -42,7 +42,7 @@ function BarcodeLabelsInner() {
         await TenantDB.updateDocById("products", p.id, { barcode: code });
         toast.ok(`Generated barcode ${code} for ${p.name}`);
       }
-      printBarcodeLabels({ ...p, barcode: code }, count, session?.companyName, { sizeMm: hwConfig.labelPrinter.labelSize, template: hwConfig.labelPrinter.template });
+      await printBarcodeLabels({ ...p, barcode: code }, count, session?.companyName, { sizeMm: hwConfig.labelPrinter.labelSize, template: hwConfig.labelPrinter.template });
     } catch (e) {
       toast.err("Couldn't prepare labels: " + e.message);
     } finally {
