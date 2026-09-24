@@ -28,9 +28,16 @@ export const WEIGHT_BARCODE_PRESETS = {
     label: "2-digit prefix + 5-digit PLU + 5-digit price in cents (pre-priced deli labels)",
     prefixDigits: 2, pluDigits: 5, valueDigits: 5, mode: "price-cents", valueDecimals: 0,
   },
+  // 2 + 4 + 1 + 5 + 1 = 13. The extra digit after the PLU is the
+  // weight/price verification digit many European/Asian scales insert;
+  // it's skipped on decode and written as "0" on encode.
   "plu4-weight5-grams": {
-    label: "2-digit prefix + 4-digit PLU + 5-digit weight in grams",
-    prefixDigits: 2, pluDigits: 4, valueDigits: 6, mode: "weight-grams", valueDecimals: 0,
+    label: "2-digit prefix + 4-digit PLU + 1 verification digit + 5-digit weight in grams",
+    prefixDigits: 2, pluDigits: 4, skipDigits: 1, valueDigits: 5, mode: "weight-grams", valueDecimals: 0,
+  },
+  "plu4-price5-cents": {
+    label: "2-digit prefix + 4-digit PLU + 1 verification digit + 5-digit price in cents",
+    prefixDigits: 2, pluDigits: 4, skipDigits: 1, valueDigits: 5, mode: "price-cents", valueDecimals: 0,
   },
 };
 
@@ -42,7 +49,7 @@ export function looksLikeWeightBarcode(code, cfg) {
   if (!cfg?.enabled || !code) return false;
   const preset = WEIGHT_BARCODE_PRESETS[cfg.preset] || WEIGHT_BARCODE_PRESETS["plu5-weight5-grams"];
   const prefixes = (cfg.prefixes && cfg.prefixes.length ? cfg.prefixes : ["20", "21", "22", "23", "24", "25", "26", "27", "28", "29"]);
-  const totalLen = preset.prefixDigits + preset.pluDigits + preset.valueDigits + 1;
+  const totalLen = preset.prefixDigits + preset.pluDigits + (preset.skipDigits || 0) + preset.valueDigits + 1;
   if (!/^\d+$/.test(code) || code.length !== totalLen) return false;
   return prefixes.some((p) => code.startsWith(p));
 }
@@ -57,7 +64,7 @@ export function decodeWeightBarcode(code, cfg) {
   const preset = WEIGHT_BARCODE_PRESETS[cfg.preset] || WEIGHT_BARCODE_PRESETS["plu5-weight5-grams"];
   let i = preset.prefixDigits;
   const pluCode = code.slice(i, i + preset.pluDigits);
-  i += preset.pluDigits;
+  i += preset.pluDigits + (preset.skipDigits || 0);
   const valueRaw = code.slice(i, i + preset.valueDigits);
   const value = parseInt(valueRaw, 10);
   if (!pluCode || Number.isNaN(value)) return null;
@@ -68,13 +75,23 @@ export function decodeWeightBarcode(code, cfg) {
   return { pluCode, mode: "weight-grams", grams: value / divisor };
 }
 
-/** Builds a printable weight-embedded code (for the "Print scale label"
+/** Standard EAN-13 / UPC check digit for the first 12 digits. */
+export function ean13CheckDigit(first12) {
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(first12[i]) * (i % 2 === 0 ? 1 : 3);
+  return String((10 - (sum % 10)) % 10);
+}
+
+/** True when a 13-digit code carries a correct EAN-13 check digit. */
+export function isValidEan13(code) {
+  return /^\d{13}$/.test(code) && ean13CheckDigit(code.slice(0, 12)) === code[12];
+}
+
+/** Builds a printable weight-embedded code (for the "Print weighed label"
  * action) from a PLU + weight in grams, using the same preset/prefix so
- * whatever gets printed here is guaranteed to decode correctly later. No
- * check digit is computed (cosmetic on a Code128 label render — the
- * existing printBarcodeLabels()/JsBarcode path doesn't need one), so this
- * is for round-tripping through this app's own scan handler, not for
- * certifying real GS1 compliance on packaging leaving the store. */
+ * whatever gets printed here decodes correctly later — at this till or
+ * any other scanner, since the result is a valid EAN-13 with a real
+ * check digit. */
 export function encodeWeightBarcode(pluCode, grams, cfg) {
   const preset = WEIGHT_BARCODE_PRESETS[cfg.preset] || WEIGHT_BARCODE_PRESETS["plu5-weight5-grams"];
   const prefix = (cfg.prefixes && cfg.prefixes[0]) || "20";
@@ -82,6 +99,7 @@ export function encodeWeightBarcode(pluCode, grams, cfg) {
   const divisor = 10 ** (preset.valueDecimals || 0);
   const value = Math.round(grams * divisor);
   const valueStr = String(value).padStart(preset.valueDigits, "0").slice(-preset.valueDigits);
-  const check = "0"; // cosmetic placeholder — see docstring above
-  return `${prefix}${plu}${valueStr}${check}`;
+  const skip = "0".repeat(preset.skipDigits || 0);
+  const body = `${prefix}${plu}${skip}${valueStr}`;
+  return body.length === 12 ? body + ean13CheckDigit(body) : body + "0";
 }

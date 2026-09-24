@@ -35,6 +35,10 @@ actually allows — and is explicit about the one thing it can't close.
 
 ## Known limitation — can't be coded around, not attempted
 
+**Update:** classic-Bluetooth printers and scales paired in the OS appear
+as serial (COM) ports, and the Web Serial connections added later reach
+them. See `HARDWARE_SETUP.md`.
+
 Browsers cannot silently enumerate connected hardware (USB, serial, or
 classic Bluetooth) without a permission-granting user gesture — that's a
 deliberate privacy boundary in the WebUSB/WebSerial/Web Bluetooth specs,

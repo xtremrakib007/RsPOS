@@ -32,7 +32,53 @@ export const BLE_SCALE_PRESETS = {
     characteristic: SIG_WEIGHT_MEASUREMENT_CHAR,
     parse: parseSigWeightMeasurement,
   },
+  custom: {
+    label: "Custom BLE scale (your own service / characteristic UUIDs)",
+    service: null,
+    characteristic: null,
+    parse: null,
+  },
 };
+
+// Payload formats for the "custom" preset.
+export const BLE_CUSTOM_FORMATS = {
+  ascii: "Text frame (e.g. \"ST,GS,+1.234kg\")",
+  "uint16le-g": "16-bit little-endian integer, grams",
+  "uint32le-g": "32-bit little-endian integer, grams",
+};
+
+/** Accepts "181d", "0x181D", a full 128-bit UUID string, or a number. */
+export function normalizeUuid(value) {
+  if (typeof value === "number") return value;
+  const v = String(value || "").trim().toLowerCase().replace(/^0x/, "");
+  if (/^[0-9a-f]{4}$/.test(v) || /^[0-9a-f]{8}$/.test(v)) return parseInt(v, 16);
+  return v;
+}
+
+/** Service + characteristic + parser for a scale config (preset or custom). */
+export function resolveBlePreset(cfg = {}) {
+  const preset = BLE_SCALE_PRESETS[cfg.blePreset] || BLE_SCALE_PRESETS["sig-weight-scale"];
+  if (preset !== BLE_SCALE_PRESETS.custom) return preset;
+  const format = cfg.bleCustomFormat || "ascii";
+  const decoder = new TextDecoder("latin1");
+  return {
+    ...preset,
+    service: normalizeUuid(cfg.bleCustomService),
+    characteristic: normalizeUuid(cfg.bleCustomCharacteristic),
+    parse: (dv) => {
+      if (format === "uint16le-g") return { grams: dv.getUint16(0, true), unit: "g", stable: null, raw: `value=${dv.getUint16(0, true)}` };
+      if (format === "uint32le-g") return { grams: dv.getUint32(0, true), unit: "g", stable: null, raw: `value=${dv.getUint32(0, true)}` };
+      const text = decoder.decode(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength));
+      const m = /([+-]?\s*\d+(?:\.\d+)?)\s*(kg|g|lb|oz)?/i.exec(text);
+      if (!m) throw new Error(`Unrecognised frame "${text}"`);
+      const value = parseFloat(m[1].replace(/\s+/g, ""));
+      const unit = (m[2] || cfg.unit || "kg").toLowerCase();
+      const factor = { g: 1, kg: 1000, lb: 453.59237, oz: 28.349523125 }[unit] || 1000;
+      const stable = /\bST\b/i.test(text) ? true : /\bUS\b/i.test(text) ? false : null;
+      return { grams: value * factor, unit, stable, raw: text };
+    },
+  };
+}
 
 export function isSupported() {
   return typeof navigator !== "undefined" && !!navigator.bluetooth;
@@ -115,26 +161,42 @@ function parseSigWeightMeasurement(dataView) {
 /** Connects to a BLE scale and streams weight readings until stop() is
  * called. onReading receives { grams, unit, stable, raw }, same shape
  * scale.js's streamWeight() uses, so callers (WeighModal, the scale
- * config modal) don't need a separate code path per transport. */
-export async function streamBleWeight(device, onReading, opts = {}) {
-  const preset = BLE_SCALE_PRESETS[opts.preset] || BLE_SCALE_PRESETS["sig-weight-scale"];
+ * config modal) don't need a separate code path per transport. `cfg` is
+ * the scale's hardware config (blePreset + custom UUID fields). Frames
+ * that don't carry their own stability flag are judged stable once the
+ * weight stays within stableThresholdG for stableWindowMs. */
+export async function streamBleWeight(device, onReading, cfg = {}) {
+  const preset = resolveBlePreset(cfg);
+  if (!preset.service || !preset.characteristic) throw new Error("Set the custom scale's service and characteristic UUIDs first.");
   const server = await connectGatt(device);
   const service = await server.getPrimaryService(preset.service);
   const characteristic = await service.getCharacteristic(preset.characteristic);
   await characteristic.startNotifications();
+  const stableWindowMs = cfg.stableWindowMs ?? 800;
+  const stableThresholdG = cfg.stableThresholdG ?? 2;
+  let lastGrams = null;
+  let lastChangeAt = Date.now();
 
   function handleChange(e) {
     try {
-      onReading(preset.parse(e.target.value));
+      const r = preset.parse(e.target.value);
+      const now = Date.now();
+      if (lastGrams === null || Math.abs(r.grams - lastGrams) > stableThresholdG) { lastGrams = r.grams; lastChangeAt = now; }
+      const stable = r.stable !== null && r.stable !== undefined ? r.stable : (now - lastChangeAt) >= stableWindowMs;
+      onReading({ ...r, stable });
     } catch (err) {
       console.warn("BLE weight parse error:", err.message);
     }
   }
   characteristic.addEventListener("characteristicvaluechanged", handleChange);
 
+  let stopped = false;
   async function stop() {
+    if (stopped) return;
+    stopped = true;
     characteristic.removeEventListener("characteristicvaluechanged", handleChange);
     try { await characteristic.stopNotifications(); } catch { /* already gone */ }
+    try { if (device.gatt?.connected) device.gatt.disconnect(); } catch { /* already disconnected */ }
   }
   return stop;
 }

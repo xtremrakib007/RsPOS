@@ -1,153 +1,131 @@
-// cashDrawer.js — ported verbatim from src/js/lib/cash-drawer.js. Pure
-// WebUSB logic with no DOM/JSX involved, so nothing changed moving to
-// React beyond the filename (camelCase to match this project's other lib
-// files).
+// cashDrawer.js — opens the cash drawer by sending the ESC/POS drawer-kick
+// pulse to the receipt printer the drawer is wired into (RJ11 "DK" port).
 //
-// cash-drawer.js — sends an ESC/POS drawer-kick pulse to a receipt printer
-// over WebUSB, so the cash drawer wired into that printer pops open when a
-// cash sale is confirmed.
+// The pulse can travel over any rawPrinter.js transport:
+//   "usb"             — WebUSB to the printer (macOS/Linux/ChromeOS/Android;
+//                       on Windows only if the printer uses the WinUSB driver)
+//   "serial"          — Web Serial (RS-232 / virtual COM / Bluetooth SPP)
+//   "qz"              — QZ Tray through the normal OS driver (best on Windows)
+//   "same-as-receipt" — whatever direct connection the receipt printer uses
 //
-// SCOPE: covers USB thermal printers that expose a standard USB printer-
-// class interface (interface class 7) with a bulk OUT endpoint — this is
-// the large majority of 58mm/80mm receipt printers (Epson TM-series,
-// Xprinter, Gainscha, etc.) connected directly by USB cable. It does NOT
-// cover network/Bluetooth printers or printers only reachable as a virtual
-// serial port (those would need a WebSerial variant — kept out of scope,
-// see MERGE_AND_UPGRADE_STATUS.md). Chromium-only: WebUSB doesn't exist in
-// Safari/Firefox, so isSupported() lets callers skip silently there.
-//
-// WebUSB persists the user's device grant per browser profile+origin, so
-// connect() only needs to run once per till (per browser). After that,
-// getAuthorizedDevice() finds it again via navigator.usb.getDevices()
-// with no prompt — that's what kick() uses on every sale.
+// kickDrawer() never throws: it resolves { ok, message } so a checkout can
+// fire it without special-casing unsupported browsers or missing hardware.
+import * as RawPrinter from "./rawPrinter.js";
+import * as SerialPorts from "./serialPorts.js";
+import * as Qz from "./qzTray.js";
+import { drawerKickBytes } from "./escpos.js";
 
-const STORAGE_KEY = "rspos.cashDrawer.device";
+export const DRAWER_ROLE = "drawer";
+const LEGACY_STORAGE_KEY = "rspos.cashDrawer.device";
 
-// ESC p m t1 t2 — pulse pin m (0 = pin 2, the common drawer-kick pin) for
-// t1*2ms on, t2*2ms off. 25/250 (~50ms/500ms) is the widely-used default.
-const KICK_BYTES = new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
-
-export function isSupported() {
-  return typeof navigator !== "undefined" && !!navigator.usb;
-}
-
-function rememberDevice(device) {
+// One-time move of the pre-transport WebUSB grant into rawPrinter's
+// per-role memory, so a till connected before this update keeps working.
+(function migrateLegacyGrant() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      vendorId: device.vendorId, productId: device.productId,
-    }));
-  } catch (e) { /* localStorage unavailable — just means we re-prompt via connect() next time */ }
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy && !RawPrinter.rememberedUsbDevice(DRAWER_ROLE)) {
+      localStorage.setItem("rspos.usb." + DRAWER_ROLE, legacy);
+    }
+  } catch { /* storage unavailable */ }
+})();
+
+/** True when this browser can reach a drawer over `connectionType`. */
+export function isSupported(connectionType = "usb") {
+  if (connectionType === "qz") return true; // QZ Tray is a local app, reachable from any browser
+  if (connectionType === "serial") return SerialPorts.isSupported();
+  return RawPrinter.usbSupported();
 }
 
-function rememberedDevice() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (e) { return null; }
-}
-
-/** Finds the printer-class (or first bulk-OUT) interface + endpoint on an
- * already-open device, claiming the interface as a side effect. */
-async function claimPrinterInterface(device) {
-  const cfg = device.configuration || device.configurations?.[0];
-  const interfaces = cfg?.interfaces || [];
-  let target = null;
-  for (const iface of interfaces) {
-    const alt = iface.alternates.find((a) => a.interfaceClass === 7) || iface.alternates[0];
-    const outEp = alt?.endpoints?.find((e) => e.direction === "out");
-    if (alt?.interfaceClass === 7 && outEp) { target = { interfaceNumber: iface.interfaceNumber, endpoint: outEp.endpointNumber }; break; }
-    if (!target && outEp) target = { interfaceNumber: iface.interfaceNumber, endpoint: outEp.endpointNumber }; // fallback if class isn't reported as 7
+/** Resolves the rawPrinter target a kick should go to, or null with a
+ * reason when the configuration can't send one. */
+export function resolveTarget(drawerCfg = {}, receiptCfg = {}) {
+  const type = drawerCfg.connectionType === "printer-kick" ? "usb" : drawerCfg.connectionType;
+  if (type === "same-as-receipt") {
+    const target = RawPrinter.receiptTarget(receiptCfg);
+    return target
+      ? { target }
+      : { reason: "The receipt printer uses the browser print dialog, which can't open a drawer — give the drawer (or the receipt printer) a direct connection in Settings → Hardware & Devices." };
   }
-  if (!target) throw new Error("No printer/USB-OUT interface found on this device");
-  await device.claimInterface(target.interfaceNumber);
-  return target.endpoint;
+  if (type === "qz") {
+    return drawerCfg.qzPrinter
+      ? { target: { transport: "qz", printerName: drawerCfg.qzPrinter } }
+      : { reason: "Choose the printer the drawer is wired to (QZ Tray)." };
+  }
+  if (type === "serial") return { target: { transport: "serial", role: DRAWER_ROLE, serial: drawerCfg.serial } };
+  return { target: { transport: "usb", role: DRAWER_ROLE } };
 }
 
-/** Opens a picker so the cashier selects the printer once. Call this from a
- * user-gesture handler (a click), not automatically. */
-export async function connectDrawer() {
-  if (!isSupported()) throw new Error("This browser doesn't support WebUSB (try Chrome or Edge)");
-  const device = await navigator.usb.requestDevice({ filters: [] });
-  await device.open();
-  if (device.configuration === null) await device.selectConfiguration(1);
-  await claimPrinterInterface(device);
-  rememberDevice(device);
-  await device.close();
+/** Sends the drawer-kick pulse. Resolves { ok, message }; never throws. */
+export async function kickDrawer(drawerCfg = {}, receiptCfg = {}) {
+  try {
+    const { target, reason } = resolveTarget(drawerCfg, receiptCfg);
+    if (!target) return { ok: false, message: reason };
+    if (!isSupported(target.transport === "usb" ? "usb" : target.transport)) {
+      return { ok: false, message: target.transport === "serial" ? "This browser doesn't support Web Serial (use Chrome or Edge)." : "This browser doesn't support WebUSB (use Chrome or Edge)." };
+    }
+    await RawPrinter.sendRaw(target, drawerKickBytes(Number(drawerCfg.pin) || 0));
+    return { ok: true, message: "Drawer opened." };
+  } catch (e) {
+    console.warn("Cash drawer kick failed:", e.message);
+    return { ok: false, message: e.message || "Drawer kick failed." };
+  }
+}
+
+/** Opens Chrome's USB picker (from a click) and remembers the device as
+ * the drawer's printer. */
+export async function connectUsbDrawer() {
+  const device = await RawPrinter.requestUsbDevice(DRAWER_ROLE);
   return { vendorId: device.vendorId, productId: device.productId, name: device.productName || "Printer" };
 }
 
-/** Reconnects to a previously-authorized device without prompting. Returns
- * null if nothing has been connected yet on this browser/till. */
-export async function getAuthorizedDevice() {
-  if (!isSupported()) return null;
-  const remembered = rememberedDevice();
-  const devices = await navigator.usb.getDevices();
-  if (!devices.length) return null;
-  if (remembered) {
-    const match = devices.find((d) => d.vendorId === remembered.vendorId && d.productId === remembered.productId);
-    if (match) return match;
-  }
-  return devices[0];
+/** Opens the serial-port picker (from a click) for the drawer's printer. */
+export async function connectSerialDrawer() {
+  return SerialPorts.requestPort(DRAWER_ROLE);
 }
 
-/** Lists every USB device this origin already has permission for — not
- * just the remembered one. A wired printer/drawer that's plugged in and
- * was granted access in an earlier session shows up here with no picker
- * prompt, so the Hardware page can show it as "found, ready to use"
- * instead of forcing Connect every time. Each entry also carries
- * `.opened`/`.remembered` hints for the UI. */
-export async function getAuthorizedDevices() {
-  if (!isSupported()) return [];
-  const remembered = rememberedDevice();
-  const devices = await navigator.usb.getDevices();
-  return devices.map((d) => ({
-    device: d,
-    vendorId: d.vendorId,
-    productId: d.productId,
-    name: d.productName || `USB device ${d.vendorId?.toString(16)}:${d.productId?.toString(16)}`,
-    isRemembered: !!remembered && d.vendorId === remembered.vendorId && d.productId === remembered.productId,
-  }));
+export function getAuthorizedDevices() {
+  return RawPrinter.listUsbDevices(DRAWER_ROLE);
 }
 
-/** Marks a specific already-authorized device as the one to use for
- * drawer kicks (useful when more than one USB device has been granted
- * on this till). */
-export function useDevice(device) {
-  rememberDevice(device);
+export function chooseDevice(device) {
+  RawPrinter.rememberUsbDevice(DRAWER_ROLE, device);
 }
 
-/** Subscribes to the browser's native USB plug/unplug events so a wired
- * device's status can update live instead of only on manual "Test".
- * cb receives ("connect"|"disconnect", device). Returns an unsubscribe
- * function. No-op (returns a no-op unsubscribe) if WebUSB isn't
- * supported — callers don't need their own isSupported() guard. */
 export function onDeviceChange(cb) {
-  if (!isSupported()) return () => {};
-  const onConnect = (e) => cb("connect", e.device);
-  const onDisconnect = (e) => cb("disconnect", e.device);
-  navigator.usb.addEventListener("connect", onConnect);
-  navigator.usb.addEventListener("disconnect", onDisconnect);
-  return () => {
-    navigator.usb.removeEventListener("connect", onConnect);
-    navigator.usb.removeEventListener("disconnect", onDisconnect);
-  };
+  const offUsb = RawPrinter.onUsbChange(cb);
+  const offSerial = SerialPorts.onPortChange(cb);
+  return () => { offUsb(); offSerial(); };
 }
 
-/** Sends the drawer-kick pulse. Safe to call even when nothing is
- * connected/supported — resolves false instead of throwing, so a checkout
- * flow can fire this without special-casing unsupported browsers. */
-export async function kickDrawer() {
+/** Connection check without opening the drawer — used by the device card
+ * status. { ok, message }; never throws. */
+export async function checkConnection(drawerCfg = {}, receiptCfg = {}) {
   try {
-    const device = await getAuthorizedDevice();
-    if (!device) return false;
-    await device.open();
-    if (device.configuration === null) await device.selectConfiguration(1);
-    const endpoint = await claimPrinterInterface(device);
-    await device.transferOut(endpoint, KICK_BYTES);
-    await device.close();
-    return true;
+    return await probe(drawerCfg, receiptCfg);
   } catch (e) {
-    console.warn("Cash drawer kick failed:", e.message);
-    return false;
+    return { ok: false, message: e.message || "Check failed." };
   }
+}
+
+async function probe(drawerCfg, receiptCfg) {
+  const { target, reason } = resolveTarget(drawerCfg, receiptCfg);
+  if (!target) return { ok: false, message: reason };
+  if (target.transport === "qz") {
+    const printers = await Qz.listPrinters();
+    return printers.includes(target.printerName)
+      ? { ok: true, message: `QZ Tray ready — drawer via "${target.printerName}".` }
+      : { ok: false, message: `Printer "${target.printerName}" isn't installed on this computer.` };
+  }
+  if (target.transport === "serial") {
+    if (!SerialPorts.isSupported()) return { ok: false, message: "This browser doesn't support Web Serial (use Chrome or Edge)." };
+    const port = await SerialPorts.findPort(target.role);
+    return port
+      ? { ok: true, message: `Serial port ready (${SerialPorts.describePort(port)}).` }
+      : { ok: false, message: "No serial port chosen for the drawer yet — use Configure." };
+  }
+  if (!RawPrinter.usbSupported()) return { ok: false, message: "This browser doesn't support WebUSB (use Chrome or Edge)." };
+  const device = await RawPrinter.findUsbDevice(target.role);
+  return device
+    ? { ok: true, message: `USB printer ready: ${device.productName || "USB printer"}.` }
+    : { ok: false, message: "No drawer printer connected yet — use Configure." };
 }

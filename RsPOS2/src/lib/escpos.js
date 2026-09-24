@@ -1,0 +1,146 @@
+// escpos.js — builds raw ESC/POS byte streams for thermal receipt
+// printers, for the "direct" printing paths (Web Serial, WebUSB, QZ Tray
+// raw) where no browser print dialog is involved. The browser-dialog path
+// in print.js renders HTML instead and never touches this file.
+//
+// Only the small, near-universal ESC/POS subset is used (init, align,
+// bold, double-height, feed, cut, drawer pulse, CODE128 barcode) so it
+// works across Epson TM-series, Xprinter, Gainscha, Rongta, Sunmi, etc.
+// Text is sent as plain ASCII — anything outside printable ASCII is
+// replaced with "?" rather than guessing at a printer code page.
+import { fmtMoney, fmtDate } from "./ui.jsx";
+
+const ESC = 0x1b;
+const GS = 0x1d;
+
+// ESC p m t1 t2 — pulse drawer pin m for t1*2ms on / t2*2ms off.
+// Pin 0 = connector pin 2 (most drawers), pin 1 = connector pin 5.
+export function drawerKickBytes(pin = 0) {
+  return new Uint8Array([ESC, 0x70, pin === 1 ? 0x01 : 0x00, 0x19, 0xfa]);
+}
+
+function asciiBytes(text) {
+  const out = [];
+  // Intl date/number formatting can emit non-ASCII spaces (U+202F, U+00A0)
+  // — fold every whitespace variant to a plain space first.
+  for (const ch of String(text ?? "").replace(/[^\S\n]/g, " ")) {
+    const c = ch.charCodeAt(0);
+    if (c === 0x0a || (c >= 0x20 && c < 0x7f)) out.push(c);
+    else out.push(0x3f); // "?"
+  }
+  return out;
+}
+
+/** Chainable byte-stream builder. `cols` is the character width of one
+ * line in the printer's default Font A: 32 for 58mm paper, 48 for 80mm. */
+export class EscPosBuilder {
+  constructor(cols = 48) {
+    this.cols = cols;
+    this.bytes = [ESC, 0x40]; // ESC @ — reset printer state
+  }
+  raw(arr) { this.bytes.push(...arr); return this; }
+  align(where) { return this.raw([ESC, 0x61, where === "center" ? 1 : where === "right" ? 2 : 0]); }
+  bold(on) { return this.raw([ESC, 0x45, on ? 1 : 0]); }
+  big(on) { return this.raw([GS, 0x21, on ? 0x11 : 0x00]); } // double width + height
+  text(s) { return this.raw(asciiBytes(s)); }
+  line(s = "") { return this.text(s).raw([0x0a]); }
+  rule(ch = "-") { return this.line(ch.repeat(this.cols)); }
+  /** Left text + right-aligned text on one line; the left side wraps onto
+   * extra lines if both don't fit. */
+  row(left, right) {
+    const l = String(left ?? "");
+    const r = String(right ?? "");
+    const room = this.cols - r.length - 1;
+    if (room <= 0) return this.line(l).line(r.padStart(this.cols));
+    const chunks = [];
+    for (let i = 0; i < l.length; i += room) chunks.push(l.slice(i, i + room));
+    if (!chunks.length) chunks.push("");
+    chunks.slice(0, -1).forEach((c) => this.line(c));
+    const last = chunks[chunks.length - 1];
+    return this.line(last + " ".repeat(this.cols - last.length - r.length) + r);
+  }
+  feed(n = 1) { return this.raw([ESC, 0x64, Math.max(0, Math.min(255, n))]); }
+  /** GS k — CODE128 barcode, printed centered with no human-readable text. */
+  barcode128(value) {
+    const data = asciiBytes(value).filter((c) => c !== 0x0a);
+    if (!data.length || data.length > 250) return this;
+    const payload = [0x7b, 0x42, ...data]; // "{B" selects CODE128 code set B
+    return this.align("center")
+      .raw([GS, 0x68, 60])          // height in dots
+      .raw([GS, 0x77, 2])           // module width
+      .raw([GS, 0x48, 0])           // no HRI text
+      .raw([GS, 0x6b, 73, payload.length, ...payload])
+      .raw([0x0a])
+      .align("left");
+  }
+  cut() { return this.feed(4).raw([GS, 0x56, 0x01]); } // partial cut (ignored by printers without a cutter)
+  kick(pin = 0) { return this.raw(Array.from(drawerKickBytes(pin))); }
+  build() { return new Uint8Array(this.bytes); }
+}
+
+export function colsForPaper(paperWidth) {
+  return paperWidth === "58mm" ? 32 : 48;
+}
+
+/** Plain-text ESC/POS version of print.js's HTML receipt — same fields,
+ * same order, so a till on a direct connection prints the same content
+ * as one using the browser dialog. */
+export function buildReceiptEscPos(sale, info = {}) {
+  const b = new EscPosBuilder(colsForPaper(info.paperWidth));
+  b.align("center").bold(true).big(true).line(info.companyName || "RsPos").big(false).bold(false);
+  if (info.branchName) b.line(info.branchName);
+  if (info.showTaxInfo !== false) {
+    if (info.address) b.line(info.address);
+    if (info.taxNo) b.line(`Tax No: ${info.taxNo}`);
+    if (info.registrationNo) b.line(`Reg No: ${info.registrationNo}`);
+  }
+  b.align("left").rule();
+  b.row("Receipt", sale.receiptNo || sale.id || "");
+  b.row("Date", fmtDate(sale.createdAt || Date.now()));
+  b.row("Cashier", sale.cashierName || "");
+  b.rule();
+  for (const l of sale.lines || []) {
+    const name = `${l.qty} x ${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""}`;
+    b.row(name, fmtMoney(l.lineTotal ?? (l.qty * l.price)));
+  }
+  b.rule();
+  b.row("Subtotal", fmtMoney(sale.subtotal));
+  for (const p of sale.promotions || []) b.row(p.name, `-${fmtMoney(p.discount)}`);
+  if (sale.taxBreakdown?.salesTax) b.row("Sales Tax", fmtMoney(sale.taxBreakdown.salesTax));
+  if (sale.taxBreakdown?.serviceTax) b.row("Service Tax", fmtMoney(sale.taxBreakdown.serviceTax));
+  if (!sale.taxBreakdown && sale.tax) b.row("Tax", fmtMoney(sale.tax));
+  if (sale.redeemedReward) b.row(`${sale.redeemedReward.name} (${sale.redeemedReward.pointsCost} pts)`, `-${fmtMoney(sale.redeemedReward.discountAmount)}`);
+  b.bold(true).row("TOTAL", fmtMoney(sale.total)).bold(false);
+  if (sale.paymentMethod === "split" && Array.isArray(sale.splits)) {
+    for (const s of sale.splits) b.row(String(s.method || "").toUpperCase(), fmtMoney(s.amount));
+  } else {
+    b.row((sale.paymentMethod || "").toUpperCase(), fmtMoney(sale.amountTendered ?? sale.total));
+  }
+  if (sale.paymentReference) b.row("Ref", sale.paymentReference);
+  if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) b.row("Change", fmtMoney(sale.amountTendered - sale.total));
+  b.rule();
+  if (sale.einvoiceStatus && sale.einvoiceStatus !== "not_required") {
+    b.align("center").line(
+      sale.einvoiceStatus === "validated" ? `e-Invoice validated by LHDN${sale.einvoiceUuid ? ` UIN ${sale.einvoiceUuid}` : ""}`
+        : sale.einvoiceStatus === "rejected" ? "e-Invoice rejected by LHDN"
+        : sale.einvoiceStatus === "submitted" ? "e-Invoice submitted - awaiting LHDN"
+        : "e-Invoice not yet submitted"
+    ).align("left").rule();
+  }
+  b.align("center").line(info.footerMessage || "Thank you!");
+  const code = sale.receiptNo || sale.id;
+  if (code) b.feed(1).barcode128(code).align("center").line(code);
+  if (info.kickDrawer) b.kick(info.drawerPin);
+  return b.cut().build();
+}
+
+/** Short sample slip for the Hardware page's "Test print" button. */
+export function buildTestSlipEscPos(info = {}) {
+  const b = new EscPosBuilder(colsForPaper(info.paperWidth));
+  b.align("center").bold(true).line(info.companyName || "RsPos").bold(false).line("Printer test").align("left").rule();
+  b.row("Paper width", info.paperWidth || "80mm");
+  b.row("Printed", fmtDate(Date.now()));
+  b.rule().align("center").line("If this looks right, your").line("receipt printer is ready.");
+  b.feed(1).barcode128("TEST0000");
+  return b.cut().build();
+}

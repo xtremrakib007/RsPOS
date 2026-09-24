@@ -202,7 +202,7 @@ function QuotationsInner() {
   const filtered = quotes.filter((q) => !statusFilter || effectiveStatus(q) === statusFilter);
 
   function print(q) {
-    printQuotation(q, { companyName: session?.companyName, branchName: session?.branchName });
+    printQuotation(q, { companyName: session?.companyName, branchName: session?.branchName }).catch((e) => toast.err("Print failed: " + e.message));
   }
 
   async function markSent(id) {

@@ -261,7 +261,8 @@ function OpenSessionView({ openSession }) {
   async function printX() {
     setXLoading(true);
     const salesByMethod = await salesSummaryFor(openSession).catch(() => ({}));
-    printShiftReadingReport(openSession, { salesByMethod, expectedAmount: expected, companyName: session?.companyName, branchName: session?.branchName });
+    await printShiftReadingReport(openSession, { salesByMethod, expectedAmount: expected, companyName: session?.companyName, branchName: session?.branchName })
+      .catch((e) => toast.err("Print failed: " + e.message));
     setXLoading(false);
   }
 
@@ -276,10 +277,10 @@ function OpenSessionView({ openSession }) {
       await TenantDB.updateDocById("cashRegisterSessions", openSession.id, closePayload);
       toast.ok("Day closed");
       const salesByMethod = await salesSummaryFor(openSession).catch(() => ({}));
-      printDayClosingReport({ ...openSession, ...closePayload }, {
+      await printDayClosingReport({ ...openSession, ...closePayload }, {
         salesByMethod, openedByName: openSession.openedByName, closedByName: closePayload.closedByName,
         companyName: session?.companyName, branchName: session?.branchName,
-      });
+      }).catch((e) => toast.err("Day closed, but the Z report didn't print: " + e.message));
     } catch (e) {
       toast.err("Failed: " + e.message);
     }
@@ -354,16 +355,17 @@ function ExpensesTab() {
 }
 
 function HistoryTab({ allSessions }) {
+  const toast = useToast();
   const { session } = useSession();
   const [printingId, setPrintingId] = useState(null);
 
   async function printSession(s) {
     setPrintingId(s.id);
     const salesByMethod = await salesSummaryFor(s).catch(() => ({}));
-    printDayClosingReport(s, {
+    await printDayClosingReport(s, {
       salesByMethod, openedByName: s.openedByName, closedByName: s.closedByName,
       companyName: session?.companyName, branchName: session?.branchName,
-    });
+    }).catch((e) => toast.err("Print failed: " + e.message));
     setPrintingId(null);
   }
 
