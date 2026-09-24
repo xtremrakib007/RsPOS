@@ -1,0 +1,20 @@
+{
+  "name": "rspos-functions",
+  "private": true,
+  "description": "Server-side pieces the client-only RsPos app can't do itself: holding a MyInvois (LHDN e-Invoice) client secret and calling LHDN's API. See ../EINVOICE_SST_UPDATE.md.",
+  "type": "commonjs",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "serve": "firebase emulators:start --only functions",
+    "shell": "firebase functions:shell",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.3.1",
+    "firebase-functions": "^5.0.1"
+  }
+}

@@ -1,0 +1,44 @@
+/* ==========================================================================
+   RsPos — design tokens (v2, production)
+   Subject: a Malaysian retail/distribution POS till. Signature: the
+   "sync ledger" strip (perforated like receipt tape) showing what's synced
+   vs. queued — offline-first sync is this app's actual centerpiece — plus
+   tabular-mono treatment for every SKU/barcode/receipt number, because
+   scannable codes are the other thing this whole app is built around.
+   Carried forward from the original RsPos prototype rather than reinvented,
+   since it's the established brand identity — see MERGE_AND_UPGRADE_STATUS.md.
+   ========================================================================== */
+:root {
+  --ink: #1b2430;
+  --ink-soft: #4c5a6b;
+  --paper: #eef1ef;
+  --paper-raised: #ffffff;
+  --line: #d7dcd9;
+  --teal: #0f6e5c;
+  --teal-dark: #0b5548;
+  --teal-tint: #e2f0ec;
+  --amber: #c98a2c;
+  --amber-tint: #faf1de;
+  --red: #b4432f;
+  --red-tint: #f8e8e4;
+  --radius: 6px;
+  --radius-lg: 12px;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --shadow: 0 1px 2px rgba(27, 36, 48, 0.06), 0 4px 12px rgba(27, 36, 48, 0.05);
+  --sidebar-w: 224px;
+  --night: #0c1f1a;
+  --night-2: #142e26;
+  /* legacy aliases so any page still referencing the v1 token names keeps working */
+  --bg: var(--paper);
+  --surface: var(--paper-raised);
+  --surface-2: var(--paper);
+  --border: var(--line);
+  --text: var(--ink);
+  --text-dim: var(--ink-soft);
+  --accent: var(--teal);
+  --danger: var(--red);
+  --success: var(--teal);
+  --font: var(--font-body);
+}

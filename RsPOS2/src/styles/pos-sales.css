@@ -1,0 +1,240 @@
+/* ==========================================================================
+   pos-sales.css — scoped styles for the redesigned POS "Sales" screen
+   (Pos.jsx only — everything is nested under .pos-sales so no other page's
+   look changes). Matches the reference layout: gradient blue theme, a cart
+   table with Product/Unit Price/Qty/Discount/Total columns, a right-hand
+   action-tile grid, a numeric keypad, and a totals footer.
+   ========================================================================== */
+.pos-sales {
+  --ps-blue-1: #1c3f66;
+  --ps-blue-2: #2f6fa3;
+  --ps-blue-3: #4a94c4;
+  --ps-ink: #0f2540;
+  --ps-line: rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pos-sales .ps-search-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.pos-sales .ps-search-wrap {
+  flex: 1;
+  position: relative;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 37, 64, 0.15);
+}
+.pos-sales .ps-search-wrap input {
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  padding: 14px 44px 14px 16px;
+  font-size: 15px;
+  outline: none;
+}
+.pos-sales .ps-search-wrap .ps-scan-ico {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ps-blue-2);
+  pointer-events: none;
+}
+
+.pos-sales .ps-main-grid {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .pos-sales .ps-main-grid { grid-template-columns: 1fr; }
+}
+
+/* ---- cart table ------------------------------------------------------ */
+.pos-sales .ps-cart-panel {
+  background: linear-gradient(160deg, var(--ps-blue-1), var(--ps-blue-2) 60%, var(--ps-blue-3));
+  border-radius: 14px;
+  padding: 4px;
+  color: #fff;
+  overflow: hidden;
+}
+.pos-sales .ps-cart-scroll {
+  max-height: 58vh;
+  overflow-y: auto;
+}
+.pos-sales table.ps-cart-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.pos-sales table.ps-cart-table thead th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(15, 37, 64, 0.55);
+  padding: 10px 12px;
+}
+.pos-sales table.ps-cart-table th.num,
+.pos-sales table.ps-cart-table td.num { text-align: right; }
+.pos-sales table.ps-cart-table th.center,
+.pos-sales table.ps-cart-table td.center { text-align: center; }
+.pos-sales table.ps-cart-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ps-line);
+  vertical-align: middle;
+}
+.pos-sales table.ps-cart-table tr:last-child td { border-bottom: none; }
+.pos-sales .ps-prod-name { font-weight: 600; }
+.pos-sales .ps-prod-code { font-family: var(--font-mono); font-size: 11px; color: rgba(255, 255, 255, 0.65); margin-top: 2px; }
+.pos-sales .ps-empty-cart { padding: 40px 16px; text-align: center; color: rgba(255, 255, 255, 0.75); }
+
+.pos-sales .ps-qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 3px;
+}
+.pos-sales .ps-qty-stepper button {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ps-ink);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.pos-sales .ps-qty-stepper span { min-width: 18px; text-align: center; font-weight: 600; }
+
+.pos-sales .ps-discount-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ps-ink);
+  border-radius: 999px;
+  width: 26px;
+  height: 26px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pos-sales .ps-discount-amt {
+  border: none;
+  background: transparent;
+  color: #ffd7a8;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  font-size: 13px;
+}
+
+/* ---- right-hand action tiles ------------------------------------------ */
+.pos-sales .ps-action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pos-sales .ps-action-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 4px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(160deg, var(--ps-blue-2), var(--ps-blue-1));
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 37, 64, 0.25);
+}
+.pos-sales .ps-action-tile .ico { font-size: 18px; }
+.pos-sales .ps-action-tile:active { filter: brightness(0.92); }
+.pos-sales .ps-action-tile.danger { background: linear-gradient(160deg, #a3432f, #7c2f20); }
+
+/* ---- numeric keypad ---------------------------------------------------- */
+.pos-sales .ps-keypad {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.pos-sales .ps-key {
+  padding: 14px 0;
+  border-radius: 10px;
+  border: none;
+  background: #eef3f8;
+  color: var(--ps-ink);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pos-sales .ps-key:active { background: #dbe6f0; }
+
+/* ---- footer totals bar -------------------------------------------------- */
+.pos-sales .ps-footer-bar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: stretch;
+}
+.pos-sales .ps-totals-card {
+  background: rgba(28, 63, 102, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+.pos-sales .ps-totals-card .stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--ink-soft); }
+.pos-sales .ps-totals-card .stat-value { font-size: 15px; font-weight: 700; margin-top: 2px; }
+
+.pos-sales .ps-total-box {
+  background: linear-gradient(160deg, var(--ps-ink), var(--ps-blue-1));
+  color: #fff;
+  border-radius: 12px;
+  padding: 12px 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  min-width: 190px;
+  border: none;
+  cursor: pointer;
+}
+.pos-sales .ps-total-box .ps-total-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: rgba(255, 255, 255, 0.75); }
+.pos-sales .ps-total-box .ps-total-value { font-size: 26px; font-weight: 800; color: #7fd6ff; }
+.pos-sales .ps-total-box:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.pos-sales .ps-quick-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- meta strip (POS no / name / receipt) ------------------------------ */
+.pos-sales .ps-meta-strip {
+  background: var(--ps-ink);
+  color: rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  padding: 8px 16px;
+  display: flex;
+  gap: 20px;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+}
+.pos-sales .ps-meta-strip b { color: #fff; font-weight: 600; }

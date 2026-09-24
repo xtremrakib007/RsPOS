@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dashboard — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <h1>Welcome back, <span id="welcome-name">…</span></h1>
+      <div class="grid grid-4">
+        <div class="card stat"><div class="stat-label">Sales today</div><div class="stat-value money" id="kpi-sales-today">0.00</div><div class="stat-sub" id="kpi-tx-today">0 transactions</div></div>
+        <div class="card stat"><div class="stat-label">Gross profit today</div><div class="stat-value money" id="kpi-profit-today">0.00</div></div>
+        <div class="card stat"><div class="stat-label">Stock value (cost)</div><div class="stat-value money" id="kpi-stock-value">0.00</div></div>
+        <div class="card stat"><div class="stat-label">Low-stock items</div><div class="stat-value" id="kpi-low-stock">0</div></div>
+      </div>
+      <div class="grid grid-2" style="margin-top:14px">
+        <div class="card">
+          <h2>Low stock</h2>
+          <ul id="low-stock-list" style="margin:0; padding-left:18px"></ul>
+        </div>
+        <div class="card">
+          <h2>Top sellers (7 days)</h2>
+          <div id="top-sellers"></div>
+        </div>
+      </div>
+      <div class="grid grid-2" style="margin-top:14px">
+        <div class="card">
+          <h2>Top customers</h2>
+          <div id="top-customers"></div>
+        </div>
+        <div class="card">
+          <h2>Quick links</h2>
+          <div class="pill-row">
+            <a class="btn" href="/src/pages/pos.html">New sale</a>
+            <a class="btn" href="/src/pages/products.html">Products</a>
+            <a class="btn" href="/src/pages/customers.html">Customers</a>
+            <a class="btn" href="/src/pages/reports.html">Reports</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/dashboard/dashboard.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/public/service-worker.js");
+  </script>
+</body>
+</html>

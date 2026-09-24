@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Suppliers — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar"><h2 style="margin:0">Suppliers</h2><div class="spacer"></div><button class="btn btn-primary" id="sm-add" type="button">Add supplier</button></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Name</th><th>Phone</th><th>Terms</th><th class="num">Outstanding</th><th></th></tr></thead>
+          <tbody id="suppliers-tbody"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/suppliers/suppliers.js"></script>
+</body>
+</html>

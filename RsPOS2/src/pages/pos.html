@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>New Sale — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="pos-layout">
+        <div class="card pos-search-card">
+          <div class="toolbar" style="margin-bottom:0">
+            <div class="search-wrap">
+              <input class="search-input mono" id="pf-search" placeholder="Scan barcode / QR, or search product or customer…" autocomplete="off" />
+              <div id="pf-dropdown" class="search-dropdown" hidden></div>
+            </div>
+            <button class="btn" id="pf-camera" type="button" title="Scan with camera">&#128247; Scan</button>
+          </div>
+          <div class="pos-customer-row">
+            <span class="hint" id="pf-customer-label">Cash sale — walk-in customer</span>
+            <button class="btn btn-sm" id="pf-select-customer" type="button">Select customer for credit</button>
+            <button class="btn btn-sm btn-ghost" id="pf-clear-customer" type="button" style="display:none">Use walk-in / cash</button>
+          </div>
+          <div class="field-row" style="margin-top:8px">
+            <button class="btn btn-sm" id="qa-no-sale" type="button">No Sale (Open Drawer)</button>
+            <button class="btn btn-sm" id="qa-calculator" type="button">Calculator</button>
+            <button class="btn btn-sm" id="qa-price-checker" type="button">Price Checker</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:baseline">
+            <h2>Cart</h2>
+            <p class="hint" id="cart-count">0 lines</p>
+          </div>
+          <div id="cart-lines"></div>
+          <div style="border-top:1px solid var(--line); margin:12px 0"></div>
+          <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:700">
+            <span>Subtotal</span><span class="money" id="cart-subtotal">0.00</span>
+          </div>
+          <div class="grid grid-2" style="margin-top:14px; gap:10px">
+            <button class="btn btn-block" id="pf-hold" disabled type="button">Hold sale</button>
+            <button class="btn btn-primary btn-block" id="pf-checkout" disabled type="button">Go to checkout</button>
+          </div>
+          <button class="btn btn-ghost btn-block" id="pf-clear" style="display:none; margin-top:8px" type="button">Clear cart</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/pos/pos-screen.js"></script>
+</body>
+</html>

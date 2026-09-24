@@ -1,0 +1,389 @@
+// Settings.jsx — ported from src/pages/settings.html + src/js/settings/settings.js.
+// Company-level fields (name, currency, salesTaxRate/serviceTaxRate, address,
+// registration/tax number, logo) live on the root companies/{companyId} doc
+// — the same doc checkout.js's taxEngine reads from — so this page is what
+// actually makes tax-inclusive checkout correct; before this existed, tax
+// could only ever compute as 0. Printer/receipt preferences are
+// tenant-scoped operational settings, stored via TenantDB under
+// settings/company. The E-Invoice tab below is the odd one out: its
+// sensitive half (MyInvois client secret) never touches this doc at all —
+// see EInvoiceTab's own comment.
+import React, { useEffect, useState } from "react";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
+import { RequireAuth } from "../components/RequireAuth.jsx";
+import { Shell, ROLE_LABELS, ALL_ROLES } from "../components/Shell.jsx";
+import { TenantDB } from "../lib/tenantDb.js";
+import { useToast } from "../lib/ui.jsx";
+import { Session, useSession } from "../lib/session.jsx";
+import { db, storage } from "../firebase.js";
+import { Link } from "react-router-dom";
+import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js";
+import { resolveCompanyTax } from "../lib/taxEngine.js";
+import { saveEinvoiceCredentials } from "../lib/einvoice.js";
+
+const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
+const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
+
+function CompanyTab({ company, setCompany, isOwner }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [name, setName] = useState(company.name || "");
+  const [reg, setReg] = useState(company.registrationNo || "");
+  const [taxNo, setTaxNo] = useState(company.taxNo || "");
+  const [address, setAddress] = useState(company.address || "");
+  const [phone, setPhone] = useState(company.phone || "");
+  const [currency, setCurrency] = useState(company.currency || "MYR");
+  const [salesTaxRate, setSalesTaxRate] = useState(() => resolveCompanyTax(company).salesTaxRate);
+  const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
+  const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
+  const [logoFile, setLogoFile] = useState(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setError("");
+    const payload = {
+      name: name.trim(), registrationNo: reg.trim(), taxNo: taxNo.trim(),
+      address: address.trim(), phone: phone.trim(), currency,
+      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
+      openingFloatTarget: Number(floatTarget || 200),
+    };
+    if (!payload.name) { setError("Company name is required."); return; }
+    if (!(payload.openingFloatTarget > 0)) { setError("Opening float target must be greater than 0."); return; }
+    setSaving(true);
+    try {
+      const companyId = session.companyId;
+      await updateDoc(doc(db, "companies", companyId), payload);
+      if (logoFile) {
+        const r = storageRef(storage, `companies/${companyId}/logo/logo.jpg`);
+        await uploadBytes(r, logoFile, { contentType: logoFile.type });
+        payload.logoUrl = await getDownloadURL(r);
+        await updateDoc(doc(db, "companies", companyId), { logoUrl: payload.logoUrl });
+      }
+      setCompany((c) => ({ ...c, ...payload }));
+      await Session.activateCompany(session.uid, session.companyId, { branchId: session.branchId, branchName: session.branchName });
+      toast.ok("Company profile saved");
+    } catch (err) {
+      setError("Save failed: " + err.message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 620 }}>
+      <h2>Company profile</h2>
+      {!isOwner && <p className="hint">Only the company admin can edit these — you're viewing them read-only.</p>}
+      <div className="field"><label>Registered name</label><input value={name} onChange={(e) => setName(e.target.value)} disabled={!isOwner} /></div>
+      <div className="field-row">
+        <div className="field"><label>Registration number</label><input value={reg} onChange={(e) => setReg(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>Tax / SST number</label><input value={taxNo} placeholder="optional" onChange={(e) => setTaxNo(e.target.value)} disabled={!isOwner} /></div>
+      </div>
+      <div className="field"><label>Address</label><input value={address} onChange={(e) => setAddress(e.target.value)} disabled={!isOwner} /></div>
+      <div className="field-row">
+        <div className="field"><label>Phone</label><input value={phone} onChange={(e) => setPhone(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>Currency</label>
+          <select value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={!isOwner}>
+            {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field"><label>Sales tax rate (%) <span className="hint">— SST on goods, applied to products whose Tax category is "Sales tax"</span></label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>Service tax rate (%) <span className="hint">— SST on services</span></label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
+      </div>
+      <div className="field"><label>Opening float target (RM) <span className="hint">— the exact amount a cashier must count at Open Day</span></label><input type="number" step="0.01" min="0" value={floatTarget} onChange={(e) => setFloatTarget(e.target.value)} disabled={!isOwner} /></div>
+      <div className="field">
+        <label>Company logo</label>
+        <input type="file" accept="image/*" disabled={!isOwner} onChange={(e) => setLogoFile(e.target.files[0] || null)} />
+        <div style={{ marginTop: 8 }}>{company.logoUrl && <img src={company.logoUrl} style={{ height: 48, borderRadius: 6 }} alt="Company logo" />}</div>
+      </div>
+      {error && <div className="error-banner">{error}</div>}
+      {isOwner && <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save changes"}</button>}
+    </div>
+  );
+}
+
+function PrinterTab({ printerCfg, setPrinterCfg }) {
+  const toast = useToast();
+  const [paperWidth, setPaperWidth] = useState(printerCfg.paperWidth || "80mm");
+  const [printerName, setPrinterName] = useState(printerCfg.printerName || "");
+  const [footerMessage, setFooterMessage] = useState(printerCfg.footerMessage || "Thank you!");
+  const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
+  const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
+  const [headerColor, setHeaderColor] = useState(printerCfg.headerColor || "#14201d");
+
+  async function save() {
+    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
+    try {
+      const exists = await TenantDB.getDocById("settings", "company");
+      if (exists) await TenantDB.updateDocById("settings", "company", payload);
+      else await TenantDB.createDoc("settings", payload, "company");
+      setPrinterCfg((c) => ({ ...c, ...payload }));
+      toast.ok("Printer settings saved");
+    } catch (err) {
+      toast.err("Save failed: " + err.message);
+    }
+  }
+
+  async function resetHeaderColor() {
+    setHeaderColor("#14201d");
+    try {
+      await TenantDB.updateDocById("settings", "company", { headerColor: "" });
+      setPrinterCfg((c) => ({ ...c, headerColor: "" }));
+      toast.ok("Header colour reset — refresh other pages to see it");
+    } catch (err) {
+      toast.err("Reset failed: " + err.message);
+    }
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 480 }}>
+      <h2>Receipt printer</h2>
+      <p className="hint">Printing goes through your browser's print dialog, which works with any 58mm/80mm thermal printer or regular printer already set up on this device or network — no pairing flow needed here. Paper width just controls the receipt layout width.</p>
+      <div className="field"><label>Paper width</label>
+        <select value={paperWidth} onChange={(e) => setPaperWidth(e.target.value)}>
+          {["58mm", "80mm"].map((w) => <option key={w}>{w}</option>)}
+        </select>
+      </div>
+      <div className="field"><label>Printer label <span className="hint">(for your reference only)</span></label><input value={printerName} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setPrinterName(e.target.value)} /></div>
+      <div className="field"><label>Receipt footer message</label><input value={footerMessage} onChange={(e) => setFooterMessage(e.target.value)} /></div>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
+        <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
+        <span>Show company logo on receipt <span className="hint">(needs a logo uploaded on the Company profile tab)</span></span>
+      </label>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
+        <input type="checkbox" checked={showTaxInfo} onChange={(e) => setShowTaxInfo(e.target.checked)} />
+        <span>Show address / tax &amp; registration numbers on receipt</span>
+      </label>
+      <button className="btn btn-primary btn-block" type="button" onClick={save}>Save printer settings</button>
+      <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0" }}></div>
+      <h2 style={{ marginTop: 0 }}>Appearance</h2>
+      <div className="field-row" style={{ alignItems: "flex-end" }}>
+        <div className="field"><label>Header colour</label><input type="color" value={headerColor} style={{ height: 38, padding: 2 }} onChange={(e) => setHeaderColor(e.target.value)} /></div>
+        <button className="btn btn-ghost" type="button" style={{ height: 38 }} onClick={resetHeaderColor}>Reset to default</button>
+      </div>
+      <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0" }}></div>
+      <h2 style={{ marginTop: 0 }}>Cash drawer, scanner, label printer &amp; scale</h2>
+      <p className="hint">Connect and configure the cash drawer, barcode scanner, barcode label printer, and weighing scale in <Link to="/hardware">Settings → Hardware &amp; Devices</Link>, which also includes a Hardware Test Center.</p>
+    </div>
+  );
+}
+
+function RolesTab({ isOwner }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [roleTab, setRoleTab] = useState(CONFIGURABLE_ROLES[0]);
+  const [rolePermDoc, setRolePermDoc] = useState(null);
+  const [checks, setChecks] = useState({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!isOwner || !session?.companyId) return;
+    getDoc(doc(db, "companies", session.companyId, "rolePermissions", roleTab))
+      .then((snap) => setRolePermDoc(snap.exists() ? snap.data() : null))
+      .catch(() => setRolePermDoc(null));
+  }, [roleTab, isOwner, session?.companyId]);
+
+  useEffect(() => {
+    setChecks(mergePermissions(roleTab, rolePermDoc, null));
+  }, [roleTab, rolePermDoc]);
+
+  if (!isOwner) return <div className="card"><p className="hint">Only the company admin can edit role permissions.</p></div>;
+
+  async function save() {
+    setSaving(true);
+    const map = {};
+    for (const k of PAGE_KEYS) {
+      if (k === "backup") continue;
+      map[k] = !!checks[k];
+    }
+    try {
+      await setDoc(doc(db, "companies", session.companyId, "rolePermissions", roleTab), map);
+      setRolePermDoc(map);
+      toast.ok(`Defaults saved for ${ROLE_LABELS[roleTab]}`);
+    } catch (err) {
+      toast.err("Save failed: " + err.message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 620 }}>
+      <h2>Role permissions</h2>
+      <p className="hint">Sets the default pages each role sees. An owner can still fine-tune access for one specific person from Employees &amp; Access &gt; Edit access.</p>
+      <div className="field"><label>Role</label>
+        <select value={roleTab} onChange={(e) => setRoleTab(e.target.value)}>
+          {CONFIGURABLE_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+        </select>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, margin: "12px 0", maxWidth: 360 }}>
+        {PAGE_KEYS.filter((k) => k !== "backup").map((k) => (
+          <label key={k} style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
+            <input type="checkbox" checked={!!checks[k]} onChange={(e) => setChecks((c) => ({ ...c, [k]: e.target.checked }))} />
+            <span>{PAGE_LABELS[k]}</span>
+          </label>
+        ))}
+      </div>
+      <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save defaults for this role"}</button>
+    </div>
+  );
+}
+
+// EInvoiceTab — configures LHDN e-Invoice (MyInvois) submission for this
+// company. Deliberately split across two different writes with two
+// different privilege levels, because the two halves have very different
+// sensitivity:
+//   - Non-secret settings (enabled, TIN, ID type/value, MSIC code) are
+//     ordinary company-profile fields — same owner-only updateDoc as
+//     CompanyTab uses, stored directly on companies/{companyId}.einvoice.
+//   - The client ID/secret NEVER go through updateDoc. They're sent to
+//     the saveEinvoiceCredentials Cloud Function (src/lib/einvoice.js),
+//     which writes them into a Firestore path firestore.rules denies to
+//     every client outright (companies/{id}/private/einvoice) — so even
+//     the owner who just typed the secret in can't read it back out
+//     afterward, by design. See EINVOICE_SST_UPDATE.md.
+function EInvoiceTab({ company, setCompany, isOwner }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [enabled, setEnabled] = useState(!!company.einvoice?.enabled);
+  const [tin, setTin] = useState(company.einvoice?.tin || "");
+  const [idType, setIdType] = useState(company.einvoice?.idType || "BRN");
+  const [idValue, setIdValue] = useState(company.einvoice?.idValue || "");
+  const [msicCode, setMsicCode] = useState(company.einvoice?.msicCode || "");
+  const [environment, setEnvironment] = useState(company.einvoice?.environment || "sandbox");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [savingCreds, setSavingCreds] = useState(false);
+  const configured = !!company.einvoice?.credentialsConfigured;
+
+  async function saveProfile() {
+    setSavingProfile(true);
+    try {
+      const einvoice = { ...(company.einvoice || {}), enabled, tin: tin.trim(), idType, idValue: idValue.trim(), msicCode: msicCode.trim(), environment };
+      await updateDoc(doc(db, "companies", session.companyId), { einvoice });
+      setCompany((c) => ({ ...c, einvoice }));
+      toast.ok("E-Invoice settings saved");
+    } catch (err) {
+      toast.err("Save failed: " + err.message);
+    }
+    setSavingProfile(false);
+  }
+
+  async function saveCredentials(e) {
+    e.preventDefault();
+    setSavingCreds(true);
+    try {
+      const result = await saveEinvoiceCredentials({ clientId: clientId.trim(), clientSecret: clientSecret.trim(), environment });
+      setCompany((c) => ({ ...c, einvoice: { ...(c.einvoice || {}), credentialsConfigured: result.configured, environment } }));
+      setClientId(""); setClientSecret("");
+      toast.ok(result.configured ? "MyInvois credentials saved" : "MyInvois credentials cleared");
+    } catch (err) {
+      toast.err("Save failed: " + err.message);
+    }
+    setSavingCreds(false);
+  }
+
+  if (!isOwner) return <div className="card"><p className="hint">Only the company admin can configure e-Invoice.</p></div>;
+
+  return (
+    <div className="card" style={{ maxWidth: 620 }}>
+      <h2>E-Invoice (LHDN / MyInvois)</h2>
+      <p className="hint">
+        When enabled, every completed sale is submitted to LHDN's MyInvois system for e-Invoice validation — see Order History
+        for each sale's status and to retry a rejected one. <strong>Digital signature is not wired up yet</strong> (a real
+        production submission needs a certificate issued by IRBM) — see EINVOICE_SST_UPDATE.md before switching Environment to
+        Production. Sandbox accepts unsigned submissions and is safe to test against now.
+      </p>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "10px 0" }}>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <span>Submit sales to LHDN e-Invoice</span>
+      </label>
+      <div className="field-row">
+        <div className="field"><label>Environment</label>
+          <select value={environment} onChange={(e) => setEnvironment(e.target.value)}>
+            <option value="sandbox">Sandbox (testing)</option>
+            <option value="production">Production</option>
+          </select>
+        </div>
+        <div className="field"><label>MSIC code <span className="hint">— your business activity classification</span></label><input value={msicCode} onChange={(e) => setMsicCode(e.target.value)} placeholder="e.g. 47190" /></div>
+      </div>
+      <div className="field-row">
+        <div className="field"><label>Tax Identification Number (TIN)</label><input value={tin} onChange={(e) => setTin(e.target.value)} /></div>
+        <div className="field"><label>ID type</label>
+          <select value={idType} onChange={(e) => setIdType(e.target.value)}>
+            <option value="BRN">Business Registration No.</option>
+            <option value="NRIC">NRIC</option>
+            <option value="PASSPORT">Passport</option>
+            <option value="ARMY">Army ID</option>
+          </select>
+        </div>
+      </div>
+      <div className="field"><label>{idType === "BRN" ? "Business Registration No." : "ID value"}</label><input value={idValue} onChange={(e) => setIdValue(e.target.value)} /></div>
+      <button className="btn btn-primary btn-block" type="button" disabled={savingProfile} onClick={saveProfile} style={{ marginTop: 8 }}>{savingProfile ? "Saving…" : "Save e-Invoice settings"}</button>
+
+      <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0" }}></div>
+      <h2 style={{ marginTop: 0 }}>MyInvois API credentials</h2>
+      <p className="hint">
+        {configured
+          ? "Credentials are saved for this company. Enter new values below to replace them, or save with an empty Client Secret to remove them."
+          : "Not configured yet — get a Client ID and Client Secret from the MyInvois developer portal for your chosen environment."}
+      </p>
+      <form onSubmit={saveCredentials}>
+        <div className="field-row">
+          <div className="field"><label>Client ID</label><input value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" /></div>
+          <div className="field"><label>Client Secret</label><input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} autoComplete="off" /></div>
+        </div>
+        <button className="btn btn-block" type="submit" disabled={savingCreds}>{savingCreds ? "Saving…" : configured ? "Replace credentials" : "Save credentials"}</button>
+      </form>
+    </div>
+  );
+}
+
+function SettingsInner() {
+  const { session } = useSession();
+  const [tab, setTab] = useState("company");
+  const [company, setCompany] = useState({});
+  const [printerCfg, setPrinterCfg] = useState({});
+  const [loaded, setLoaded] = useState(false);
+  const isOwner = session?.role === "owner";
+
+  useEffect(() => {
+    if (!session?.companyId) return;
+    (async () => {
+      const companySnap = await getDoc(doc(db, "companies", session.companyId));
+      setCompany(companySnap.exists() ? companySnap.data() : {});
+      setPrinterCfg((await TenantDB.getDocById("settings", "company").catch(() => null)) || {});
+      setLoaded(true);
+    })();
+  }, [session?.companyId]);
+
+  return (
+    <Shell title="Settings">
+      <div className="content">
+        <div className="tabs">
+          <button className={`tab ${tab === "company" ? "active" : ""}`} type="button" onClick={() => setTab("company")}>Company profile</button>
+          <button className={`tab ${tab === "printer" ? "active" : ""}`} type="button" onClick={() => setTab("printer")}>Printer &amp; appearance</button>
+          <button className={`tab ${tab === "roles" ? "active" : ""}`} type="button" onClick={() => setTab("roles")}>Role permissions</button>
+          <button className={`tab ${tab === "einvoice" ? "active" : ""}`} type="button" onClick={() => setTab("einvoice")}>E-Invoice (LHDN)</button>
+        </div>
+        {loaded && (
+          tab === "company" ? <CompanyTab company={company} setCompany={setCompany} isOwner={isOwner} />
+          : tab === "printer" ? <PrinterTab printerCfg={printerCfg} setPrinterCfg={setPrinterCfg} />
+          : tab === "roles" ? <RolesTab isOwner={isOwner} />
+          : <EInvoiceTab company={company} setCompany={setCompany} isOwner={isOwner} />
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+export default function Settings() {
+  return (
+    <RequireAuth roles={["owner", "manager"]} page="settings">
+      <SettingsInner />
+    </RequireAuth>
+  );
+}

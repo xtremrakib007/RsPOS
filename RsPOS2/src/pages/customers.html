@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Customers — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="grid grid-4" id="cm-kpis" style="margin-bottom:16px"></div>
+
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">Customers</h2>
+          <div class="spacer"></div>
+          <input class="search-input" id="customer-search" placeholder="Search name, phone, code, company, email…" />
+          <select id="cm-group-filter" style="max-width:160px"></select>
+          <button class="btn" id="cm-groups" type="button">Groups</button>
+          <button class="btn" id="cm-import" type="button">Import CSV/Excel</button>
+          <button class="btn btn-primary" id="cm-add" type="button">Add customer</button>
+        </div>
+
+        <div id="cm-pills"></div>
+        <div class="bulk-bar" id="cm-bulk-bar" hidden></div>
+
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th style="width:32px"><input type="checkbox" id="cm-select-all" /></th>
+            <th>Name</th><th>Code</th><th>Phone</th><th>Email</th>
+            <th class="num">Points</th><th class="num">Credit limit</th><th class="num">Credit balance</th>
+            <th>Status</th><th></th>
+          </tr></thead>
+          <tbody id="customers-tbody"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/customers/customers.js"></script>
+</body>
+</html>

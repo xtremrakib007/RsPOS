@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cash Register — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="tabs">
+        <button class="tab active" data-tab="session" type="button">Till session</button>
+        <button class="tab" data-tab="expenses" type="button">Expenses</button>
+        <button class="tab" data-tab="history" type="button">Session history</button>
+      </div>
+      <div id="cr-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/cash-register/cash-register.js"></script>
+</body>
+</html>

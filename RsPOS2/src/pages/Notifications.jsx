@@ -1,0 +1,143 @@
+// Notifications.jsx — ported from src/pages/notifications.html +
+// src/js/notifications/notifications.js. Low-stock alerts computed live
+// from the real products list (same rule as the Dashboard KPI) rather than
+// a separately persisted/stale notifications record, so it can never show
+// a warning for an item that's since been restocked. No generic "system
+// updates" feed — the topbar sync-strip already covers sync status, and a
+// content-less feed would have nothing real to show.
+//
+// Credit limit requests section added alongside low-stock alerts (same
+// page, same "live queue an owner/manager/supervisor works through"
+// shape) — this is where a cashier/sales_rep's "Request higher limit"
+// action (see lib/creditLimit.jsx, raised from Pos.jsx's over-limit
+// banner or a Customer Profile) surfaces for approval. Only rendered for
+// the roles who can act on it — everyone else still gets the low-stock
+// section unchanged.
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { RequireAuth } from "../components/RequireAuth.jsx";
+import { Shell } from "../components/Shell.jsx";
+import { TenantDB } from "../lib/tenantDb.js";
+import { useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
+import { useSession } from "../lib/session.jsx";
+import { approveCreditRequest, declineCreditRequest } from "../lib/creditLimit.jsx";
+
+const APPROVER_ROLES = ["owner", "manager", "supervisor"];
+
+function totalStock(p) {
+  return (p.variants && p.variants.length)
+    ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0)
+    : Number(p.stockQty || 0);
+}
+
+function CreditRequestsSection() {
+  const toast = useToast();
+  const [requests, setRequests] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+
+  useEffect(() => TenantDB.watchDocs("creditLimitRequests",
+    [TenantDB.where("status", "==", "pending"), TenantDB.orderBy("createdAt", "desc")], setRequests), []);
+
+  async function approve(r) {
+    setBusyId(r.id);
+    try {
+      await approveCreditRequest(r);
+      toast.ok(`Limit raised to ${fmtMoney(r.requestedLimit)} for ${r.customerName}`);
+    } catch (e) {
+      toast.err("Approval failed: " + e.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function decline(r) {
+    const note = prompt(`Decline the request to raise ${r.customerName}'s limit to ${fmtMoney(r.requestedLimit)}?\n\nOptional note for the requester:`);
+    if (note === null) return; // cancelled
+    setBusyId(r.id);
+    try {
+      await declineCreditRequest(r, note);
+      toast.ok("Request declined");
+    } catch (e) {
+      toast.err("Failed: " + e.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <h2>Credit limit requests</h2>
+      <p className="hint">Raised by a cashier or sales rep when a customer is at or near their credit limit.</p>
+      {!requests.length ? (
+        <div className="empty-state"><h3>No pending requests</h3><p>Nothing waiting on your approval right now.</p></div>
+      ) : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Customer</th><th className="num">Current limit</th><th className="num">Outstanding</th><th className="num">Requested</th><th>Reason</th><th>Requested by</th><th>When</th><th></th></tr></thead>
+          <tbody>
+            {requests.map((r) => (
+              <tr key={r.id}>
+                <td>{r.customerName}</td>
+                <td className="num money">{fmtMoney(r.currentLimit)}</td>
+                <td className="num money">{fmtMoney(r.currentBalance)}</td>
+                <td className="num money text-warn">{fmtMoney(r.requestedLimit)}</td>
+                <td>{r.reason || "—"}</td>
+                <td>{r.requestedByName || "—"}</td>
+                <td>{fmtDate(r.createdAt)}</td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <button className="btn btn-sm btn-primary" type="button" disabled={busyId === r.id} onClick={() => approve(r)}>Approve</button>{" "}
+                  <button className="btn btn-sm btn-ghost" type="button" disabled={busyId === r.id} onClick={() => decline(r)}>Decline</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
+function NotificationsInner() {
+  const { session } = useSession();
+  const [products, setProducts] = useState([]);
+
+  useEffect(() => TenantDB.watchDocs("products", [], setProducts), []);
+
+  const low = products.filter((p) => totalStock(p) <= Number(p.reorderLevel ?? 0));
+
+  return (
+    <Shell title="Notifications">
+      <div className="content">
+        {APPROVER_ROLES.includes(session?.role) && <CreditRequestsSection />}
+        <div className="card">
+          <h2>Low-stock alerts</h2>
+          <p className="hint">Live — reflects current stock vs. each product's minimum stock level.</p>
+          {!low.length ? (
+            <div className="empty-state"><h3>All stocked up</h3><p>Nothing is below its minimum stock level right now.</p></div>
+          ) : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Product</th><th className="num">Stock</th><th className="num">Minimum</th><th></th></tr></thead>
+              <tbody>
+                {low.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.name}</td>
+                    <td className="num text-danger">{totalStock(p)}</td>
+                    <td className="num">{p.reorderLevel ?? 0}</td>
+                    <td style={{ textAlign: "right" }}><Link className="btn btn-sm" to="/purchase-orders">Reorder</Link></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+        </div>
+      </div>
+    </Shell>
+  );
+}
+
+export default function Notifications() {
+  return (
+    <RequireAuth>
+      <NotificationsInner />
+    </RequireAuth>
+  );
+}

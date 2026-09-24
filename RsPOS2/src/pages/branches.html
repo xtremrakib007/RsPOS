@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Branches — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar"><h2 style="margin:0">Branches</h2><div class="spacer"></div><button class="btn btn-primary" id="br-add" type="button">Add branch</button></div>
+        <p class="hint">Your active till is set to the branch marked "Active till" below. Switch it any time — it changes which branch new sales and stock movements are recorded against.</p>
+        <div class="grid grid-2" id="branches-grid"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/branches/branches.js"></script>
+</body>
+</html>

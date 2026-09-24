@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Expenses — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">Expenses</h2>
+          <div class="spacer"></div>
+          <input id="ex-from" type="date" />
+          <input id="ex-to" type="date" />
+          <button class="btn btn-sm" id="ex-export" type="button">Export CSV</button>
+          <button class="btn btn-primary" id="ex-add" type="button">Add expense</button>
+        </div>
+        <div id="ex-summary"></div>
+        <div id="ex-list"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/accounting/expenses.js"></script>
+</body>
+</html>

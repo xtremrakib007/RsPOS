@@ -1,0 +1,785 @@
+// Pos.jsx — PRD "POS Sales Workflow": scan barcode/QR or search by name ->
+// auto-add to cart -> re-scan increases quantity -> apply discounts ->
+// select payment -> print receipt -> complete sale. This page covers
+// everything through the cart; CheckoutModal.jsx (opened inline, below)
+// covers payment through print+complete, so the whole sale never leaves
+// this page. Ported from src/pages/pos.html + src/js/pos/pos-screen.js,
+// following the Dashboard/Phase-3+4 conversion's reference pattern
+// (RequireAuth -> Shell -> useEffect/useState -> JSX instead of
+// requireAuth -> mountShell -> TenantDB.watchDocs -> DOM render).
+//
+// One combined search field scans barcodes/QR codes (USB/Bluetooth wedge
+// or camera) and searches products *and* customers by name at once, in a
+// floating dropdown. Picking a customer from the same search is how a
+// sale becomes a credit sale; walk-in/cash sales never need one — see
+// lib/checkout.js's credit-limit enforcement, which is the authoritative
+// gate.
+//
+// Every Modal.open(bodyHtml) call site from the original (variant picker,
+// not-found flow, calculator, price checker) is rewritten to the real
+// <Modal> component with controlled JSX, not mechanically ported, per
+// ui.jsx's phase-1 note on that API's shape change.
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { RequireAuth } from "../components/RequireAuth.jsx";
+import { Shell } from "../components/Shell.jsx";
+import { TenantDB } from "../lib/tenantDb.js";
+import { Modal, useToast, fmtMoney, debounce } from "../lib/ui.jsx";
+import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
+import { kickDrawer, isSupported as drawerSupported } from "../lib/cashDrawer.js";
+import { HardwareManager, useHardware } from "../lib/hardwareManager.js";
+import { looksLikeWeightBarcode, decodeWeightBarcode } from "../lib/weightBarcode.js";
+import { WeighModal } from "../components/WeighModal.jsx";
+import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
+import { Cart, useCart } from "../lib/cart.jsx";
+import { creditStatus, wouldExceed, RequestIncreaseModal } from "../lib/creditLimit.jsx";
+import { computeTax, resolveCompanyTax } from "../lib/taxEngine.js";
+import { resolveUnitPrice } from "../lib/pricing.js";
+import { computeApplicablePromotions, linesWithPromotions } from "../lib/promotions.js";
+import { useSession } from "../lib/session.jsx";
+import { db } from "../firebase.js";
+import { doc, getDoc } from "firebase/firestore";
+import { CheckoutModal } from "./CheckoutModal.jsx";
+import "../styles/pos-sales.css";
+
+const MAX_PRODUCT_RESULTS = 6;
+const MAX_CUSTOMER_RESULTS = 5;
+
+function totalStock(p) {
+  return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
+}
+
+/** True for products priced per weight (Unit set to "kg" or "g" on
+ * Products), which is what makes the scale's "Weigh" quick action relevant
+ * for that product instead of the default qty-1-per-tap add. */
+function isWeighed(p) {
+  return ["kg", "g"].includes(String(p.unit || "").trim().toLowerCase());
+}
+
+function matchProducts(products, term) {
+  const t = term.toLowerCase();
+  return products.filter((p) =>
+    p.name.toLowerCase().includes(t) ||
+    (p.sku || "").toLowerCase().includes(t) ||
+    (p.barcode || "").toLowerCase().includes(t) ||
+    (p.variants || []).some((v) => (v.barcode || "").toLowerCase().includes(t))
+  ).slice(0, MAX_PRODUCT_RESULTS);
+}
+
+function matchCustomers(customers, term) {
+  const t = term.toLowerCase();
+  return customers.filter((c) =>
+    c.name.toLowerCase().includes(t) || (c.phone || "").includes(term)
+  ).slice(0, MAX_CUSTOMER_RESULTS);
+}
+
+function findByBarcode(products, code) {
+  for (const p of products) {
+    if (p.barcode === code) return { product: p, variant: null };
+    const v = (p.variants || []).find((x) => x.barcode === code);
+    if (v) return { product: p, variant: v };
+  }
+  return null;
+}
+
+/** Matches a scanned code against a customer's phone, their auto-issued
+ * QR/barcode, or their sequential customer code (C-000001…) — every
+ * customer gets one of these the moment they're created (see
+ * Customers.jsx), so any of the three lets a scan pull them up here. */
+function findCustomerByCode(customers, code) {
+  return customers.find((c) => (c.phone && c.phone === code) || c.qrCode === code || c.code === code) || null;
+}
+
+// ---- Variant picker modal ---------------------------------------------
+
+function VariantPickerModal({ product, onPick, onClose }) {
+  return (
+    <Modal title={`Choose a variant — ${product.name}`} onClose={onClose}>
+      <div className="grid grid-2">
+        {product.variants.map((v) => (
+          <button key={v.id} className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(v)}>
+            <span>{v.label}</span><span className="money">{fmtMoney(v.priceOverride ?? product.price)}</span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Not-found modal ----------------------------------------------------
+
+function NotFoundModal({ code, onCreate, onRetry, onSearch, onClose }) {
+  return (
+    <Modal title="Not found" onClose={onClose}>
+      <p>No product or customer matches <span className="mono">{code}</span>.</p>
+      <div className="grid" style={{ gap: 8, marginTop: 12 }}>
+        <button className="btn btn-primary btn-block" type="button" onClick={onCreate}>Create product</button>
+        <button className="btn btn-block" type="button" onClick={onRetry}>Retry scan</button>
+        <button className="btn btn-block" type="button" onClick={onSearch}>Search instead</button>
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Calculator modal ----------------------------------------------------
+
+const CALC_KEYS = ["7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "0", ".", "=", "+", "C"];
+
+function CalculatorModal({ onClose }) {
+  const [expr, setExpr] = useState("");
+  function press(key) {
+    if (key === "C") { setExpr(""); return; }
+    if (key === "=") {
+      try {
+        const safe = expr.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+        if (!/^[\d+\-*/.\s]+$/.test(safe)) throw new Error("invalid");
+        // eslint-disable-next-line no-new-func
+        setExpr(String(Function(`"use strict"; return (${safe})`)()));
+      } catch { setExpr("Error"); }
+      return;
+    }
+    setExpr((expr === "Error" ? "" : expr) + key);
+  }
+  return (
+    <Modal title="Calculator" onClose={onClose}>
+      <div className="calc-display mono">{expr || "0"}</div>
+      <div className="calc-grid">
+        {CALC_KEYS.map((k) => (
+          <button key={k} className="btn calc-key" type="button" onClick={() => press(k)}>{k}</button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Price checker modal ---------------------------------------------
+
+function PriceCheckerModal({ products, onClose }) {
+  const [term, setTerm] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const inputRef = useRef(null);
+  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => attachWedge(inputRef.current, (code) => setTerm(code)), []);
+
+  const result = useMemo(() => {
+    if (!term) return null;
+    const byBarcode = findByBarcode(products, term);
+    const hit = byBarcode ? byBarcode.product : matchProducts(products, term)[0];
+    const variant = byBarcode ? byBarcode.variant : null;
+    return hit ? { hit, variant } : { hit: null };
+  }, [term, products]);
+
+  return (
+    <Modal title="Price Checker" onClose={onClose}>
+      <div className="toolbar">
+        <input ref={inputRef} className="search-input mono" placeholder="Scan barcode or search product…" autoComplete="off"
+          value={term} onChange={(e) => setTerm(e.target.value.trim())} />
+        <button className="btn" type="button" title="Scan a product barcode with the camera" onClick={() => setScanning(true)}>&#128247; Scan</button>
+      </div>
+      <div style={{ marginTop: 14 }}>
+        {term && !result?.hit && <p className="hint">No product matches "{term}".</p>}
+        {result?.hit && (
+          <div className="stat">
+            <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}</div>
+            <div className="stat-value money">{fmtMoney(result.variant?.priceOverride ?? result.hit.price)}</div>
+            <div className="stat-sub">{result.variant ? Number(result.variant.stockQty || 0) : totalStock(result.hit)} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+          </div>
+        )}
+      </div>
+      {scanning && <CameraScannerModal onScan={(code) => { setTerm(code); setScanning(false); }} onClose={() => setScanning(false)} />}
+    </Modal>
+  );
+}
+
+// ---- Line discount modal --------------------------------------------------
+
+function LineDiscountModal({ line, onClose }) {
+  const gross = line.price * line.qty;
+  const [mode, setMode] = useState("percent"); // "percent" | "amount"
+  const [value, setValue] = useState(line.discountPct ? String(line.discountPct) : "");
+
+  function apply() {
+    const n = Math.max(0, Number(value) || 0);
+    const pct = mode === "percent" ? n : (gross > 0 ? (n / gross) * 100 : 0);
+    Cart.setLineDiscount(line.productId, line.variantId, pct);
+    onClose();
+  }
+  function clear() {
+    Cart.setLineDiscount(line.productId, line.variantId, 0);
+    onClose();
+  }
+
+  return (
+    <Modal title={`Discount — ${line.name}`} onClose={onClose}>
+      <p className="hint">Line total before discount: <span className="money">{fmtMoney(gross)}</span></p>
+      <div className="pill-row" style={{ marginBottom: 10 }}>
+        <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>% Percent</button>
+        <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>RM Amount</button>
+      </div>
+      <div className="field">
+        <label>{mode === "percent" ? "Discount %" : "Discount amount (RM)"}</label>
+        <input type="number" min="0" step="0.01" autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+      </div>
+      <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
+        <button className="btn btn-block" type="button" onClick={clear}>Remove discount</button>
+        <button className="btn btn-primary btn-block" type="button" onClick={apply}>Apply</button>
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Main screen --------------------------------------------------------
+
+function PosInner() {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const { checking, openTill } = useOpenTill();
+  const { lines, subtotal, customerId } = useCart();
+  const { session } = useSession();
+
+  const [products, setProducts] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [promotions, setPromotions] = useState([]);
+  const [rewards, setRewards] = useState([]);
+  const [term, setTerm] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [variantPicker, setVariantPicker] = useState(null);
+  const [notFound, setNotFound] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [priceCheckerOpen, setPriceCheckerOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0); // index into the combined [...productHits, ...customerHits] list, for arrow-key navigation
+  const [requestingIncrease, setRequestingIncrease] = useState(false);
+  const [discountLine, setDiscountLine] = useState(null);
+  const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
+
+  const searchRef = useRef(null);
+  const searchCardRef = useRef(null);
+  const { config: hwConfig } = useHardware();
+  const scannerCfg = { prefix: hwConfig.scanner.prefix, suffix: hwConfig.scanner.suffix, dedupeMs: hwConfig.scanner.dedupeMs };
+
+  useEffect(() => {
+    if (!openTill) return;
+    TenantDB.listDocs("customers", [TenantDB.orderBy("name")]).then(setCustomers).catch(() => setCustomers([]));
+    TenantDB.listDocs("promotions", [TenantDB.orderBy("name")]).then(setPromotions).catch(() => setPromotions([]));
+    TenantDB.listDocs("loyaltyRewards", [TenantDB.orderBy("pointsCost")]).then(setRewards).catch(() => setRewards([]));
+    return TenantDB.watchDocs("products", [TenantDB.orderBy("name")], setProducts);
+  }, [openTill]);
+
+  // Auto-focus the scan field as soon as the till is open, so a USB/Bluetooth
+  // wedge scanner works the instant the screen is ready — no click needed.
+  useEffect(() => {
+    if (openTill) searchRef.current?.focus();
+  }, [openTill]);
+
+  // A wedge scanner is just a very fast keyboard, so it only works while
+  // the search field is actually focused. Cashiers naturally click other
+  // things on this screen (cart lines, the numeric pad, "Change customer"),
+  // which steals focus away and makes the "next" scan silently do nothing
+  // until they click back into the field. This listens for the first
+  // keystroke landing anywhere outside an input/textarea (i.e. nowhere in
+  // particular) and redirects focus to the scan field before the browser
+  // processes it, so the keystroke — and the rest of that scan — lands
+  // where it should. It stays out of the way whenever a modal with its own
+  // input is open (variant picker, not-found, discount, calculator, price
+  // checker, credit-increase request, camera scanner).
+  const anyModalOpen = !!(variantPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen);
+  useEffect(() => {
+    if (anyModalOpen) return;
+    function onGlobalKeyDown(e) {
+      const el = searchRef.current;
+      if (!el || document.activeElement === el) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1 && e.key !== "Enter" && e.key !== "Backspace") return; // ignore Tab/Shift/arrows/etc.
+      el.focus();
+    }
+    document.addEventListener("keydown", onGlobalKeyDown);
+    return () => document.removeEventListener("keydown", onGlobalKeyDown);
+  }, [anyModalOpen]);
+
+  useEffect(() => {
+    const companyId = session?.companyId;
+    if (!companyId) return;
+    getDoc(doc(db, "companies", companyId))
+      .then((snap) => setCompanyTax(resolveCompanyTax(snap.exists() ? snap.data() : {})))
+      .catch(() => setCompanyTax({ salesTaxRate: 0, serviceTaxRate: 0 }));
+  }, [session?.companyId]);
+  const productHits = term ? matchProducts(products, term) : [];
+  const customerHits = term ? matchCustomers(customers, term) : [];
+  const combinedHits = useMemo(() => [
+    ...productHits.map((p) => ({ kind: "product", item: p })),
+    ...customerHits.map((c) => ({ kind: "customer", item: c })),
+  ], [productHits, customerHits]);
+
+  // Enter submits a scan the same way a USB/Bluetooth wedge does (fast
+  // typing ending in Enter). This used to ALWAYS treat the field as a
+  // literal barcode/phone lookup on Enter, even while the dropdown right
+  // below it was showing live name/SKU matches — so typing a product's
+  // name and pressing Enter (the natural "type, Enter, next" cashier
+  // motion) fell straight through to the "Not found" modal instead of
+  // adding the item the dropdown was already showing. Enter now prefers
+  // whatever's highlighted in that dropdown; a real scanner's exact
+  // barcode still won't fuzzy-match a name/SKU, so scan-then-Enter falls
+  // through to the barcode/phone lookup exactly as before.
+  useEffect(() => attachWedge(searchRef.current, (code) => {
+    if (dropdownOpen && (productHits.length || customerHits.length)) {
+      pickHighlighted();
+      return;
+    }
+    handleScan(code);
+  }, scannerCfg), [products, customers, dropdownOpen, productHits, customerHits, highlight, scannerCfg]);
+
+  useEffect(() => {
+    function onDocClick(e) {
+      if (!e.target.closest?.(".pos-search-card")) setDropdownOpen(false);
+    }
+    document.addEventListener("click", onDocClick);
+    return () => document.removeEventListener("click", onDocClick);
+  }, []);
+
+  const debouncedRenderDropdown = useMemo(() => debounce((val) => {
+    setTerm(val);
+    setDropdownOpen(!!val);
+  }, 150), []);
+
+  useEffect(() => { setHighlight(0); }, [term]);
+
+  function resetSearch() {
+    if (searchRef.current) searchRef.current.value = "";
+    setTerm("");
+    setDropdownOpen(false);
+    searchRef.current?.focus();
+  }
+
+  /** Confirms the currently-highlighted dropdown row (Enter, or a scanner's
+   * wedge-Enter while the dropdown has matches) — a product adds to cart
+   * (opening the variant picker first if needed), a customer is selected
+   * for a credit sale. Falls through to nothing if the dropdown is empty,
+   * so callers check combinedHits.length first. */
+  function pickHighlighted() {
+    const hit = combinedHits[Math.min(highlight, combinedHits.length - 1)];
+    if (!hit) return;
+    if (hit.kind === "product") pickProduct(hit.item);
+    else selectCustomer(hit.item);
+  }
+
+  function onSearchKeyDown(e) {
+    if (!dropdownOpen || !combinedHits.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlight((h) => Math.min(h + 1, combinedHits.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlight((h) => Math.max(h - 1, 0));
+    } else if (e.key === "Escape") {
+      setDropdownOpen(false);
+    }
+    // Enter is handled by attachWedge's keydown listener (registered
+    // separately below), not here — this only owns arrow/escape nav.
+  }
+
+  function addToCart(product, variant) {
+    const stock = variant ? Number(variant.stockQty || 0) : Number(product.stockQty || 0);
+    const existing = Cart.getState().lines.find((l) => Cart.lineKey(l.productId, l.variantId) === Cart.lineKey(product.id, variant?.id));
+    const nextQty = (existing?.qty || 0) + 1;
+    if (nextQty > stock) {
+      toast.err(`Only ${stock} in stock — adding anyway, but checkout may reject it.`);
+    }
+    Cart.addItem(product, 1, variant, customer);
+    toast.ok(`${product.name}${variant ? ` (${variant.label})` : ""} added`);
+  }
+
+  function pickProduct(p) {
+    if (p.variants && p.variants.length) setVariantPicker(p);
+    else addToCart(p, null);
+    resetSearch();
+  }
+
+  function selectCustomer(customer) {
+    Cart.setCustomer(customer.id, repriceForCustomer(customer));
+    toast.ok(`${customer.name} selected — this is now a credit sale.`);
+    resetSearch();
+  }
+
+  function handleScan(code) {
+    const wbCfg = hwConfig.scanner.weightBarcode;
+    if (looksLikeWeightBarcode(code, wbCfg)) {
+      const decoded = decodeWeightBarcode(code, wbCfg);
+      const product = decoded && products.find((p) => p.plu && p.plu === decoded.pluCode);
+      if (decoded && product) {
+        if (decoded.mode === "weight-grams") {
+          const kg = decoded.grams / 1000;
+          Cart.addWeighedItem(product, kg, Number(product.price), `${kg.toFixed(3)}kg`);
+          toast.ok(`${product.name} — ${kg.toFixed(3)}kg added`);
+        } else {
+          const totalPrice = decoded.priceCents / 100;
+          Cart.addWeighedItem(product, 1, totalPrice, "weighed pack");
+          toast.ok(`${product.name} — ${fmtMoney(totalPrice)} added`);
+        }
+        resetSearch();
+        return;
+      }
+      if (decoded && !product) {
+        setNotFound(`PLU ${decoded.pluCode} (from weight-embedded barcode) — no product has this PLU set on its Products page.`);
+        return;
+      }
+    }
+    const hit = findByBarcode(products, code);
+    if (hit) { addToCart(hit.product, hit.variant); resetSearch(); return; }
+    const custHit = findCustomerByCode(customers, code);
+    if (custHit) { selectCustomer(custHit); return; }
+    setNotFound(code);
+  }
+
+  async function holdSale() {
+    const { lines: l, customerId: cid } = Cart.getState();
+    await TenantDB.createDoc("heldSales", { lines: l, customerId: cid || null });
+    Cart.clear();
+    toast.ok("Sale held. Find it under Held Sales.");
+  }
+
+  /** Quick action: pop the drawer with no sale attached. Logged as its own
+   * noSaleEvents doc (separate from `sales`) so it's a reviewable event
+   * rather than an unrecorded drawer-pop. */
+  async function noSale() {
+    if (!drawerSupported()) {
+      toast.err("This browser can't open the drawer directly (try Chrome/Edge with a connected printer).");
+      return;
+    }
+    if (!HardwareManager.canManuallyOpenDrawer(session?.role)) {
+      toast.err("You don't have permission to open the drawer without a sale.");
+      return;
+    }
+    try {
+      await TenantDB.createDoc("noSaleEvents", {});
+      const opened = await kickDrawer();
+      toast.ok(opened ? "Drawer opened — no sale recorded." : "Recorded, but no drawer is connected to kick.");
+    } catch (e) {
+      toast.err("Failed: " + e.message);
+    }
+  }
+
+  const customer = customerId ? customers.find((c) => c.id === customerId) : null;
+  /** Builds a Cart.setCustomer() repriceFn for a given (possibly null —
+   * walk-in/cash) customer: looks each line's product back up (Cart only
+   * stores the id, not the doc) and re-resolves its price via
+   * resolveUnitPrice(), so switching a cart between a wholesale customer,
+   * a customer with a specific negotiated price, and walk-in retail all
+   * reprice existing lines consistently instead of only applying to
+   * items added after the switch. Returns null (leave price as-is) for
+   * a line whose product isn't in the currently-loaded `products` list —
+   * safer than guessing than silently repricing off stale data. */
+  function repriceForCustomer(targetCustomer) {
+    return (line) => {
+      const product = products.find((p) => p.id === line.productId);
+      if (!product) return null;
+      const variant = line.variantId && !line.variantId.startsWith("wb-") ? (product.variants || []).find((v) => v.id === line.variantId) : null;
+      return resolveUnitPrice({ product, variant, customer: targetCustomer });
+    };
+  }
+  const hasLines = lines.length > 0;
+  const totalItems = lines.reduce((s, l) => s + Number(l.qty || 0), 0);
+  const discountTotal = lines.reduce((s, l) => s + (l.price * l.qty - Cart.lineTotal(l)), 0);
+  // Automatic promotions only — a cashier enters a coupon code at
+  // checkout (CheckoutModal.jsx), not on this screen, so this preview
+  // shows what applies without one. taxableLines feeds computeTax so the
+  // live total already reflects tax on the promo-discounted amount, same
+  // as what checkout.js will actually charge.
+  const promoResult = computeApplicablePromotions(lines, promotions, null, Cart.lineTotal);
+  const taxableLines = linesWithPromotions(lines, promoResult.byLine, Cart.lineTotal);
+  const { salesTax, serviceTax, tax: taxAmount } = computeTax(taxableLines, companyTax, Cart.lineTotal);
+  const grandTotal = +(subtotal - promoResult.totalDiscount + taxAmount).toFixed(2);
+
+  /** Numeric keypad taps behave like typing into the item-code/search
+   * field above — "00" appends two digits at once, everything else is
+   * appended as-is and re-triggers the same live product/customer search
+   * a keyboard would. */
+  function pressKey(k) {
+    const el = searchRef.current;
+    const next = (el?.value || "") + k;
+    if (el) el.value = next;
+    debouncedRenderDropdown(next);
+    el?.focus();
+  }
+
+  if (checking) return null;
+  if (!openTill) {
+    return (
+      <div className="content">
+        <TillGuardBlock action="sell" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="content pos-sales">
+      <div className="card ps-search-card" ref={searchCardRef} style={{ padding: 12 }}>
+        <div className="ps-search-row">
+          <div className="ps-search-wrap">
+            <input
+              ref={searchRef}
+              className="mono"
+              placeholder="Enter ITEM CODE or Scan Product"
+              autoComplete="off"
+              onChange={(e) => debouncedRenderDropdown(e.target.value.trim())}
+              onFocus={(e) => { if (e.target.value.trim()) { setTerm(e.target.value.trim()); setDropdownOpen(true); } }}
+              onKeyDown={onSearchKeyDown}
+            />
+            <span className="ps-scan-ico">&#9776;&#9636;</span>
+            {dropdownOpen && (
+              <div className="search-dropdown">
+                {!productHits.length && !customerHits.length ? (
+                  <div className="search-dropdown-empty">No products or customers match "{term}". Press Enter to try it as a barcode.</div>
+                ) : (
+                  <>
+                    {productHits.length > 0 && (
+                      <>
+                        <div className="search-dropdown-section">Products</div>
+                        {productHits.map((p, i) => {
+                          const stock = totalStock(p);
+                          const low = stock <= Number(p.reorderLevel ?? 0);
+                          return (
+                            <div key={p.id} className={`search-dropdown-item ${highlight === i ? "active" : ""}`}
+                              onMouseEnter={() => setHighlight(i)} onClick={() => pickProduct(p)}>
+                              <div className="sdi-main">
+                                <div className="sdi-name">{p.name}</div>
+                                <div className="sdi-meta">{p.sku || p.barcode || ""}</div>
+                              </div>
+                              <div className="sdi-side">
+                                <div className="money">{fmtMoney(p.price)}{isWeighed(p) ? `/${p.unit}` : ""}</div>
+                                {low && <div className="stock-low">{stock} left</div>}
+                                {isWeighed(p) && (
+                                  <button className="btn btn-sm" type="button" title="Weigh on scale"
+                                    onClick={(e) => { e.stopPropagation(); setWeighingFor({ product: p, variant: null }); }}>
+                                    &#9878; Weigh
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </>
+                    )}
+                    {customerHits.length > 0 && (
+                      <>
+                        <div className="search-dropdown-section">Customers — select for credit sale</div>
+                        {customerHits.map((c, i) => {
+                          const idx = productHits.length + i;
+                          return (
+                            <div key={c.id} className={`search-dropdown-item ${highlight === idx ? "active" : ""}`}
+                              onMouseEnter={() => setHighlight(idx)} onClick={() => selectCustomer(c)}>
+                              <div className="sdi-main">
+                                <div className="sdi-name">{c.name}</div>
+                                <div className="sdi-meta">{c.phone || ""}</div>
+                              </div>
+                              <div className="sdi-side hint">Use for this sale</div>
+                            </div>
+                          );
+                        })}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <button className="btn" type="button" title="Scan with camera" onClick={() => setScanning(true)}>&#128247;</button>
+        </div>
+        <div className="pos-customer-row" style={{ marginTop: 8 }}>
+          {customer ? (
+            <>
+              <span className="hint">Credit sale — {customer.name}{customer.phone ? ` (${customer.phone})` : ""}</span>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Change customer</button>
+              <button className="btn btn-sm btn-ghost" type="button" onClick={() => { Cart.setCustomer(null, repriceForCustomer(null)); toast.info("Switched to cash / walk-in sale."); }}>Use walk-in / cash</button>
+            </>
+          ) : (
+            <>
+              <span className="hint">Cash sale — walk-in customer</span>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Select customer for credit</button>
+            </>
+          )}
+        </div>
+        {customer && (() => {
+          const status = creditStatus(customer);
+          if (!status.nearLimit) return null;
+          const exceedsThisSale = wouldExceed(customer, subtotal);
+          return (
+            <div className={exceedsThisSale || status.atLimit ? "error-banner" : "warn-banner"}
+              style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <span>
+                {status.atLimit
+                  ? <>{customer.name} is already at their credit limit — outstanding <strong className="money">{fmtMoney(status.balance)}</strong> of {fmtMoney(status.limit)}.</>
+                  : exceedsThisSale
+                    ? <>This sale would put {customer.name} over their credit limit — only <strong className="money">{fmtMoney(status.available)}</strong> available of {fmtMoney(status.limit)}.</>
+                    : <>{customer.name} is close to their credit limit — <strong className="money">{fmtMoney(status.balance)}</strong> of {fmtMoney(status.limit)} used.</>}
+              </span>
+              <button className="btn btn-sm" type="button" onClick={() => setRequestingIncrease(true)}>Request higher limit</button>
+            </div>
+          );
+        })()}
+      </div>
+
+      <div className="ps-main-grid">
+        <div className="ps-cart-panel">
+          <div className="ps-cart-scroll">
+            <table className="ps-cart-table">
+              <thead>
+                <tr>
+                  <th>Product Name/Desc</th>
+                  <th className="num">Unit Price</th>
+                  <th className="center">Qty</th>
+                  <th className="num">Discount</th>
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.length ? lines.map((l) => {
+                  const gross = l.price * l.qty;
+                  const discAmt = gross - Cart.lineTotal(l);
+                  return (
+                    <tr key={Cart.lineKey(l.productId, l.variantId)}>
+                      <td>
+                        <div className="ps-prod-name">{l.name}{l.variantLabel && <span style={{ opacity: 0.8 }}> ({l.variantLabel})</span>}</div>
+                        {(products.find((p) => p.id === l.productId)?.sku || products.find((p) => p.id === l.productId)?.barcode) && (
+                          <div className="ps-prod-code">{products.find((p) => p.id === l.productId)?.sku || products.find((p) => p.id === l.productId)?.barcode}</div>
+                        )}
+                      </td>
+                      <td className="num money">{fmtMoney(l.price)}</td>
+                      <td className="center">
+                        <div className="ps-qty-stepper">
+                          <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty - 1)}>&minus;</button>
+                          <span>{l.qty}</span>
+                          <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty + 1)}>+</button>
+                        </div>
+                      </td>
+                      <td className="num">
+                        {discAmt > 0
+                          ? <button className="ps-discount-amt" type="button" onClick={() => setDiscountLine(l)}>{fmtMoney(discAmt)}</button>
+                          : <button className="ps-discount-btn" type="button" title="Add discount" onClick={() => setDiscountLine(l)}>+</button>}
+                      </td>
+                      <td className="num money">{fmtMoney(Cart.lineTotal(l))}</td>
+                    </tr>
+                  );
+                }) : (
+                  <tr><td colSpan={5}><div className="ps-empty-cart">Scan a barcode/QR, or search above to add a product.</div></td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="ps-side-panel">
+          <div className="ps-action-grid">
+            <button className="ps-action-tile" type="button" onClick={() => navigate("/refunds")}>
+              <span className="ico">&#8617;</span>Return
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => toast.info("Exchange isn't a separate flow yet — process a return, then ring up the new sale.")}>
+              <span className="ico">&#8646;</span>Exchange
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => setPriceCheckerOpen(true)}>
+              <span className="ico">&#128269;</span>Price Inquiry
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => toast.info("Home delivery isn't wired into POS yet.")}>
+              <span className="ico">&#128666;</span>Home Delivery
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => { searchRef.current?.focus(); toast.info("Scan or search the customer's phone/loyalty code to attach them to this sale."); }}>
+              <span className="ico">&#128100;</span>Loyalty ID
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => navigate("/loyalty")}>
+              <span className="ico">&#11119;</span>Loyalty Update
+            </button>
+            <button className="ps-action-tile danger" type="button" disabled={!hasLines}
+              onClick={() => { if (window.confirm("Void this sale and clear the cart?")) { Cart.clear(); toast.info("Sale voided."); } }}>
+              <span className="ico">&#9940;</span>Void
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => setCalcOpen(true)}>
+              <span className="ico">%</span>Total
+            </button>
+          </div>
+
+          <div className="ps-keypad">
+            {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "00"].map((k) => (
+              <button key={k} className="ps-key" type="button" onClick={() => pressKey(k)}>{k}</button>
+            ))}
+          </div>
+
+          <div className="ps-quick-row" style={{ marginTop: 10 }}>
+            <button className="btn btn-sm" type="button" onClick={noSale}>No Sale</button>
+            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>Hold</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="ps-footer-bar">
+        <div className="ps-totals-card">
+          <div><div className="stat-label">Sub Total</div><div className="stat-value">{fmtMoney(subtotal)}</div></div>
+          <div><div className="stat-label">Discount</div><div className="stat-value">{fmtMoney(discountTotal)}</div></div>
+          <div><div className="stat-label">Promo</div><div className="stat-value">{fmtMoney(promoResult.totalDiscount)}</div></div>
+          <div><div className="stat-label">Sales Tax</div><div className="stat-value">{fmtMoney(salesTax)}</div></div>
+          <div><div className="stat-label">Service Tax</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
+          <div><div className="stat-label">Total Items</div><div className="stat-value">{totalItems}</div></div>
+        </div>
+        <button className="ps-total-box" type="button" disabled={!hasLines} onClick={() => setCheckoutOpen(true)}>
+          <span className="ps-total-label">Total Amount</span>
+          <span className="ps-total-value">{fmtMoney(grandTotal)}</span>
+        </button>
+      </div>
+
+      <div className="ps-meta-strip">
+        <span>POS Name: <b>{session?.branchName || "—"}</b></span>
+        <span>Cashier: <b>{session?.name || session?.email || "—"}</b></span>
+        <span>Receipt No: <b>Assigned at checkout</b></span>
+      </div>
+
+      {variantPicker && (
+        <VariantPickerModal product={variantPicker} onClose={() => setVariantPicker(null)}
+          onPick={(v) => { addToCart(variantPicker, v); setVariantPicker(null); }} />
+      )}
+      {notFound && (
+        <NotFoundModal code={notFound} onClose={() => setNotFound(null)}
+          onCreate={() => { sessionStorage.setItem("rspos:prefillBarcode", notFound); setNotFound(null); navigate("/products"); }}
+          onRetry={() => { setNotFound(null); searchRef.current?.focus(); }}
+          onSearch={() => { const code = notFound; setNotFound(null); if (searchRef.current) searchRef.current.value = code; setTerm(code); setDropdownOpen(true); searchRef.current?.focus(); }} />
+      )}
+      {scanning && <CameraScannerModal onScan={(code) => { handleScan(code); setScanning(false); }} onClose={() => setScanning(false)} />}
+      {calcOpen && <CalculatorModal onClose={() => setCalcOpen(false)} />}
+      {priceCheckerOpen && <PriceCheckerModal products={products} onClose={() => setPriceCheckerOpen(false)} />}
+      {requestingIncrease && customer && <RequestIncreaseModal customer={customer} onClose={() => setRequestingIncrease(false)} />}
+      {discountLine && <LineDiscountModal line={discountLine} onClose={() => setDiscountLine(null)} />}
+      {weighingFor && (
+        <WeighModal
+          product={weighingFor.product}
+          config={hwConfig.scale}
+          onConfirm={(kg) => { Cart.addItem(weighingFor.product, kg, weighingFor.variant); toast.ok(`${weighingFor.product.name} — ${kg.toFixed(3)}kg added`); setWeighingFor(null); }}
+          onClose={() => setWeighingFor(null)}
+        />
+      )}
+      {checkoutOpen && (
+        <CheckoutModal
+          lines={lines}
+          subtotal={subtotal}
+          companyTax={companyTax}
+          promotions={promotions}
+          rewards={rewards}
+          customerId={customerId}
+          customers={customers}
+          onClose={() => setCheckoutOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function Pos() {
+  return (
+    <RequireAuth roles={["owner", "manager", "supervisor", "cashier", "sales_rep"]} page="pos">
+      <Shell title="SALES">
+        <PosInner />
+      </Shell>
+    </RequireAuth>
+  );
+}

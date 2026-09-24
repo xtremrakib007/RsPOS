@@ -1,0 +1,150 @@
+// OrderHistory.jsx — the general sales ledger (distinct from a single
+// customer's purchase history in CustomerLedger.jsx/customers.jsx, which
+// filters this same `sales` collection down to one customerId). Ported
+// from src/pages/order-history.html + src/js/pos/order-history.js.
+import React, { useEffect, useState } from "react";
+import { RequireAuth } from "../components/RequireAuth.jsx";
+import { Shell } from "../components/Shell.jsx";
+import { TenantDB } from "../lib/tenantDb.js";
+import { useSession } from "../lib/session.jsx";
+import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
+import { printReceipt, sendWhatsAppReceipt } from "../lib/print.js";
+import { submitEInvoice, EINVOICE_STATUS_LABELS, EINVOICE_STATUS_BADGE } from "../lib/einvoice.js";
+
+function EInvoiceStatus({ sale, onUpdated }) {
+  const toast = useToast();
+  const [submitting, setSubmitting] = useState(false);
+  const status = sale.einvoiceStatus || "not_required";
+  if (status === "not_required") return null;
+
+  async function submit() {
+    setSubmitting(true);
+    try {
+      const result = await submitEInvoice(sale.id);
+      onUpdated({ ...sale, einvoiceStatus: result.status, einvoiceUuid: result.uuid || sale.einvoiceUuid, einvoiceLongId: result.longId || sale.einvoiceLongId, einvoiceError: result.error || null });
+      if (result.status === "rejected") toast.err("LHDN rejected this invoice: " + (result.error || "see status"));
+      else toast.ok("Submitted to LHDN");
+    } catch (err) {
+      toast.err("Submission failed: " + err.message);
+    }
+    setSubmitting(false);
+  }
+
+  return (
+    <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span className="hint">e-Invoice:</span>
+        <span className={`badge ${EINVOICE_STATUS_BADGE[status] || "badge-muted"}`}>{EINVOICE_STATUS_LABELS[status] || status}</span>
+      </div>
+      {sale.einvoiceError && status === "rejected" && <p className="hint" style={{ color: "var(--bad, #c0392b)" }}>{sale.einvoiceError}</p>}
+      {(status === "pending" || status === "rejected") && (
+        <button className="btn btn-sm" type="button" disabled={submitting} onClick={submit} style={{ marginTop: 6 }}>
+          {submitting ? "Submitting…" : status === "rejected" ? "Retry submission" : "Submit to LHDN"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ViewSaleModal({ sale, onClose, onUpdated }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [waOpen, setWaOpen] = useState(false);
+  const [phone, setPhone] = useState("");
+
+  function sendWa() {
+    const ok = sendWhatsAppReceipt(sale, phone, { companyName: session?.companyName, branchName: session?.branchName });
+    if (!ok) { toast.err("Enter a valid phone number."); return; }
+    setWaOpen(false);
+  }
+
+  return (
+    <Modal title={`Receipt ${sale.id.slice(0, 8)}`} onClose={onClose}>
+      <table><tbody>
+        {sale.lines.map((l, i) => (
+          <tr key={i}><td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.lineTotal)}</td></tr>
+        ))}
+      </tbody></table>
+      <div style={{ textAlign: "right", marginTop: 10 }}><strong>Total: <span className="money">{fmtMoney(sale.total)}</span></strong></div>
+      <button className="btn btn-block" type="button" onClick={() => printReceipt(sale, { companyName: session?.companyName, branchName: session?.branchName })}>Print receipt</button>
+      {!waOpen ? (
+        <button className="btn btn-block" type="button" onClick={() => setWaOpen(true)}>WhatsApp receipt</button>
+      ) : (
+        <div className="field-row" style={{ marginTop: 8 }}>
+          <input placeholder="Customer's WhatsApp number" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <button className="btn btn-sm btn-primary" type="button" onClick={sendWa}>Send</button>
+        </div>
+      )}
+      <EInvoiceStatus sale={sale} onUpdated={onUpdated} />
+    </Modal>
+  );
+}
+
+function OrderHistoryInner() {
+  const [sales, setSales] = useState([]);
+  const [status, setStatus] = useState("");
+  const [term, setTerm] = useState("");
+  const [viewing, setViewing] = useState(null);
+
+  useEffect(() => TenantDB.watchDocs("sales", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(300)], setSales), []);
+
+  const filtered = sales.filter((s) => (!status || s.status === status) && (!term || s.id.toLowerCase().includes(term.toLowerCase().trim())));
+
+  return (
+    <div className="content">
+      <div className="card">
+        <div className="toolbar">
+          <h2 style={{ margin: 0 }}>Order history</h2>
+          <div className="spacer"></div>
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">All statuses</option>
+            <option>completed</option>
+            <option>refunded</option>
+          </select>
+          <input className="search-input" placeholder="Search receipt ID…" value={term} onChange={(e) => setTerm(e.target.value)} />
+        </div>
+        {!filtered.length ? (
+          <div className="empty-state"><h3>No orders match</h3></div>
+        ) : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Receipt</th><th>Date</th><th>Cashier</th><th>Payment</th><th className="num">Total</th><th>Status</th><th>e-Invoice</th><th></th></tr></thead>
+            <tbody>
+              {filtered.slice(0, 200).map((s) => (
+                <tr key={s.id}>
+                  <td className="mono">{s.id.slice(0, 8)}</td>
+                  <td>{fmtDate(s.createdAt)}</td>
+                  <td>{s.cashierName || ""}</td>
+                  <td>{(s.paymentMethod || "").toUpperCase()}</td>
+                  <td className="num money">{fmtMoney(s.total)}</td>
+                  <td><span className={`badge ${s.status === "completed" ? "badge-ok" : "badge-bad"}`}>{s.status}</span></td>
+                  <td>{s.einvoiceStatus && s.einvoiceStatus !== "not_required" ? <span className={`badge ${EINVOICE_STATUS_BADGE[s.einvoiceStatus] || "badge-muted"}`}>{EINVOICE_STATUS_LABELS[s.einvoiceStatus] || s.einvoiceStatus}</span> : <span className="hint">—</span>}</td>
+                  <td style={{ textAlign: "right" }}><button className="btn btn-sm" type="button" onClick={() => setViewing(s)}>View</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+      {viewing && (
+        <ViewSaleModal
+          sale={viewing}
+          onClose={() => setViewing(null)}
+          onUpdated={(updated) => {
+            setViewing(updated);
+            setSales((prev) => prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s)));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function OrderHistory() {
+  return (
+    <RequireAuth roles={["owner", "manager", "supervisor", "cashier", "sales_rep", "accountant", "auditor", "viewer"]} page="order-history">
+      <Shell title="Order History">
+        <OrderHistoryInner />
+      </Shell>
+    </RequireAuth>
+  );
+}

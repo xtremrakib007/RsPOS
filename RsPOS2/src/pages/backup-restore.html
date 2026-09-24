@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Backup &amp; Restore — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="card" style="max-width:620px">
+        <h2>Backup</h2>
+        <p class="hint">Downloads every record in your company's account — products, customers, sales, purchasing, accounting ledgers, and settings — as one JSON file you keep yourself. This is a snapshot for your own safekeeping; it doesn't replace Firestore's own backups.</p>
+        <button class="btn btn-primary btn-block" id="br-export" type="button">Download backup</button>
+        <div id="br-progress" class="hint" style="margin-top:8px"></div>
+      </div>
+      <div class="card" style="max-width:620px">
+        <h2>Restore</h2>
+        <p class="hint">Restoring from a file <strong>writes back</strong> every record in it — recreating anything missing, and <strong>overwriting</strong> any record that still exists and shares an ID with the file. It never deletes records that simply aren't in the file. This can't be undone.</p>
+        <div class="field"><label>Backup file (.json)</label><input id="br-file" type="file" accept="application/json" /></div>
+        <div id="br-preview" class="hint" hidden></div>
+        <div class="field"><label>Type RESTORE to confirm</label><input id="br-confirm-text" placeholder="RESTORE" /></div>
+        <button class="btn btn-danger btn-block" id="br-restore" type="button" disabled>Restore from file</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/admin/backup-restore.js"></script>
+</body>
+</html>

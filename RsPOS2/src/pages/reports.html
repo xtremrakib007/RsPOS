@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Reports — RsPos</title>
+<link rel="manifest" href="/public/manifest.json" />
+<link rel="icon" href="/public/icons/icon-192.png" />
+<link rel="stylesheet" href="/src/css/tokens.css" />
+<link rel="stylesheet" href="/src/css/base.css" />
+</head>
+<body>
+  <div id="shell-root">
+    <div class="content" id="page-root">
+      <div class="tabs" id="rp-tabs">
+        <button class="tab active" data-tab="sales" type="button">Sales</button>
+        <button class="tab" data-tab="inventory" type="button">Inventory</button>
+        <button class="tab" data-tab="purchases" type="button">Purchases</button>
+        <button class="tab" data-tab="finance" type="button">Finance</button>
+        <button class="tab" data-tab="tax" type="button">Tax</button>
+        <button class="tab" data-tab="branch" type="button">Branch comparison</button>
+        <button class="tab" data-tab="cashier" type="button">Cashier performance</button>
+        <button class="tab" data-tab="customers" type="button">Customers</button>
+      </div>
+      <div class="toolbar">
+        <div class="field" style="margin:0"><label>From</label><input type="date" id="rp-from" /></div>
+        <div class="field" style="margin:0"><label>To</label><input type="date" id="rp-to" /></div>
+        <div class="spacer"></div>
+        <button class="btn" id="rp-csv" type="button">Export CSV</button>
+        <button class="btn" id="rp-xlsx" type="button">Export Excel</button>
+        <button class="btn" id="rp-pdf" type="button">Export PDF</button>
+      </div>
+      <div id="rp-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/src/js/reports/reports.js"></script>
+</body>
+</html>
