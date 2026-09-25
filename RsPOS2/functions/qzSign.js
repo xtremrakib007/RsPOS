@@ -8,13 +8,19 @@
 const crypto = require("crypto");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
+const { getFirestore } = require("firebase-admin/firestore");
 
 const QZ_PRIVATE_KEY = defineSecret("QZ_PRIVATE_KEY");
+const db = getFirestore();
 
 exports.qzSign = onCall({ secrets: [QZ_PRIVATE_KEY] }, (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  const uid = request.auth.uid;
+  const membershipSnap = await db.collectionGroup("members").where("__name__", "==", uid).limit(1).get();
+  const member = membershipSnap.docs.find((doc) => doc.data()?.active === true);
+  if (!member) throw new HttpsError("permission-denied", "Active company membership required.");
   const toSign = request.data?.request;
-  if (typeof toSign !== "string" || !toSign || toSign.length > 100000) {
+  if (typeof toSign !== "string" || !toSign || toSign.length > 65536) {
     throw new HttpsError("invalid-argument", "Missing request to sign.");
   }
   const key = QZ_PRIVATE_KEY.value();
