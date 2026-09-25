@@ -68,7 +68,7 @@ service cloud.firestore {
       // client, but ready the moment it is.
       match /orders/{orderId} {
         allow read: if isMemberOf(companyId);
-        allow create: if isMemberOf(companyId) && request.resource.data.cashierId == request.auth.uid;
+        allow create: if isMemberOf(companyId) && request.resource.data.cashierId == request.auth.uid && request.resource.data.companyId == companyId;
         allow update, delete: if isOwnerOrAdminOf(companyId);
       }
 
@@ -106,7 +106,7 @@ service cloud.firestore {
       // FirestoreSalesRepository). Also immutable once recorded, same reasoning.
       match /returns/{returnId} {
         allow read: if isMemberOf(companyId);
-        allow create: if isMemberOf(companyId) && request.resource.data.staffId == request.auth.uid;
+        allow create: if isMemberOf(companyId) && request.resource.data.staffId == request.auth.uid && request.resource.data.companyId == companyId;
         allow update, delete: if false;
       }
 
@@ -122,10 +122,39 @@ service cloud.firestore {
       // these need write restricted to OWNER/ADMIN (e.g. payroll/permissions)
       // once that UI exists.
       match /branches/{branchId} {
-        allow read, write: if isMemberOf(companyId);
+        // Branch data is readable by company members, but arbitrary writes are
+        // restricted to OWNER/ADMIN. Sensitive branch collections must not be
+        // writable by a cashier merely because they belong to the company.
+        allow read: if isMemberOf(companyId);
+        allow write: if isOwnerOrAdminOf(companyId);
 
-        match /{collection}/{docId} {
-          allow read, write: if isMemberOf(companyId);
+        // Operational records that cashiers/staff legitimately create.
+        match /sales/{docId} {
+          allow read: if isMemberOf(companyId);
+          allow create: if isMemberOf(companyId)
+            && request.resource.data.cashierId == request.auth.uid
+            && request.resource.data.companyId == companyId;
+          allow update, delete: if false;
+        }
+        match /cashSessions/{docId} {
+          allow read: if isMemberOf(companyId);
+          allow create: if isMemberOf(companyId) && request.resource.data.companyId == companyId;
+          allow update, delete: if isOwnerOrAdminOf(companyId);
+        }
+        match /cashMovements/{docId} {
+          allow read: if isMemberOf(companyId);
+          allow create: if isMemberOf(companyId) && request.resource.data.companyId == companyId;
+          allow update, delete: if isOwnerOrAdminOf(companyId);
+        }
+        match /stockMovements/{docId} {
+          allow read: if isMemberOf(companyId);
+          allow create: if isMemberOf(companyId) && request.resource.data.companyId == companyId;
+          allow update, delete: if isOwnerOrAdminOf(companyId);
+        }
+        match /auditLogs/{docId} {
+          allow read: if isMemberOf(companyId);
+          allow create: if isMemberOf(companyId) && request.resource.data.companyId == companyId;
+          allow update, delete: if false;
         }
       }
     }
