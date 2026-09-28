@@ -1,0 +1,104 @@
+# Audit Fixes — Update
+
+Follow-up to `HARDWARE_SETUP.md`. An end-to-end audit of the web app, run
+against the Firebase Emulator Suite with the real security rules, real
+Cloud Functions, and the app driven in Chromium at phone, tablet and desktop
+sizes. Everything below was found by actually running the flow, then fixed
+and re-run.
+
+## Hardware connector
+
+- **`functions/qzSign.js` didn't load.** A later edit used `await` inside a
+  non-async handler (a SyntaxError that also stopped the e-Invoice functions
+  from deploying) and looked members up by document id across a collection
+  group, which can't match. Now async, and checks for an active member via
+  the `uid` field (plus superadmins). Verified in the Functions emulator:
+  members get a valid SHA512 signature; non-members, signed-out callers and
+  oversized requests are refused.
+- The 42 hardware checks (printer, drawer, scanner, scale) still pass.
+
+## Selling, cash-up and refunds
+
+- **Weight-label sales always failed at checkout** ("only 0 left"): the
+  label line's internal id was treated as a product variant. They now sell
+  from the product's own stock.
+- **Stock was wrong when a product appeared on two lines** (e.g. two packs
+  of rice): each line's write overwrote the other. Checkout, refunds,
+  purchase-order receiving and purchase returns now make one combined
+  update per product.
+- **A barcode starting with "20"** (common for in-store codes) was treated
+  as a weight label and showed "Not found" instead of the product; the
+  normal barcode lookup is now tried first.
+- **Expected cash counted every till in the company.** Sales are now
+  stamped with their till session, register and terminal, and Cash
+  Register / X / Z figures count only that till's sales (older sales fall
+  back to branch + opening hours).
+- **A cashier in one branch was shown, and could close, another branch's
+  open till.** POS and Cash Register now pick this terminal's session, then
+  this device's register, then this branch — never another branch.
+- **Refunds didn't give back redeemed loyalty points** and ignored the
+  credit part of split payments; both fixed. Cash handed back for a sale
+  from an earlier session is recorded as a cash-out on the current drawer.
+- **Split receipts** printed only "SPLIT"; each payment part is now listed.
+
+## Offline
+
+- **Selling offline.** Checkout used a Firestore transaction, which can't
+  run without a connection. When offline it now saves the sale locally
+  (stock via `increment()`, terminal-scoped receipt numbers like
+  `R-T-AB12CD-0001`) and Firestore syncs it on reconnect. Credit sales and
+  point redemptions are refused offline (balances can't be checked).
+- **The app itself now loads offline.** The React app never registered a
+  service worker; a new one precaches every file of the build (list written
+  at build time by a small Vite plugin), so the till reloads and opens any
+  page with no connection.
+- The install manifest pointed at an old page and wrong icon paths; fixed,
+  so "Add to home screen" opens the app.
+
+## Security rules
+
+- **Open Day was impossible for a new company**: the rule read
+  `openingFloatTarget`, which doesn't exist until Settings is saved, and a
+  missing field is an error in rules. Now defaults to RM200.
+- **Company switcher never worked**: the "which companies am I in?" lookup
+  had no rule; a user may now read only their own member records.
+- Cashiers' stock-only product edits may only **lower** stock; sales must be
+  recorded under the cashier's own id, as completed, with a non-negative
+  total; the receipt counter can only step forward by one.
+
+## Screens on every device
+
+- Earlier responsive work edited the old pre-React stylesheet, which the
+  app never loads. The real stylesheets now adapt: compact top bar,
+  scrolling tab rows, bottom-sheet dialogs, two-up KPI tiles, finger-sized
+  controls on touch screens, 16px inputs (no iOS zoom), safe-area padding.
+- POS on phones: cart first, keypad hidden (the phone keyboard does the
+  same), and a fixed **Total / Pay** bar at the bottom.
+- The POS action tiles, keypad and Total button — and red "danger" buttons
+  app-wide — rendered white because a generic button rule out-ranked them;
+  fixed.
+- Checked all 31 pages at 320, 375, 768, 1024 and 1440 px: nothing scrolls
+  sideways.
+
+## Smaller fixes
+
+- The search dropdown re-opened over the cart after every scan.
+- The sidebar now highlights the current page.
+- Staff's branch showed "No branch" after login.
+- Receipt numbers (not internal ids) in Reports, Order History, Cash Book
+  and Customer Ledger; Order History search finds receipt numbers.
+- Login background image path broken in production builds.
+- `—` / `…` shown literally on the Dashboard and Company Switch.
+- Purchase-order receiving now updates cost price as a weighted average.
+- POS "Exchange" opens Refunds (where Exchange lives) instead of a notice.
+
+## Still open (features, not fixed here)
+
+- Partial / line-level refunds (refunds are whole-sale only).
+- Receiving stock into product variants from a purchase order.
+- True per-branch stock (stock is company-wide).
+- Checkout still runs in the browser; the rules above limit abuse, but a
+  server-side checkout (Cloud Function) is the complete fix for price
+  tampering by a modified client.
+- Home Delivery tile, e-Invoice signing and the other items listed in
+  `FEATURE_GAP_ROADMAP.md` / `EINVOICE_SST_UPDATE.md`.

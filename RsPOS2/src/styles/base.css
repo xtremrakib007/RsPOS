@@ -32,7 +32,7 @@ button { font-family: inherit; cursor: pointer; }
   min-height: 100vh; display: flex; align-items: center; justify-content: center;
   background:
     linear-gradient(160deg, rgba(12,31,26,0.94) 0%, rgba(14,25,22,0.93) 55%, rgba(11,45,38,0.90) 100%),
-    url('/public/splash/splash.jpg') center 18% / cover no-repeat,
+    url('/splash/splash.jpg') center 18% / cover no-repeat,
     var(--night);
   padding: 24px;
 }
@@ -60,7 +60,7 @@ button { font-family: inherit; cursor: pointer; }
   flex: 1 1 44%; position: relative; overflow: hidden; display: flex; flex-direction: column;
   justify-content: flex-start; padding: 40px 44px; color: #e9efec;
   background:
-    url('/public/splash/splash.jpg') center center / contain no-repeat,
+    url('/splash/splash.jpg') center center / contain no-repeat,
     linear-gradient(180deg, #051133 0%, #01050f 100%);
 }
 .auth-visual-top {
@@ -175,7 +175,9 @@ button { font-family: inherit; cursor: pointer; }
 .sync-strip .count { font-family: var(--font-mono); font-weight: 600; }
 
 /* ---------- Buttons ---------- */
-.btn, .btn-primary, .btn-sm, button:not(.icon-btn):not(.pill):not(.tab):not(.nav-link) {
+/* :where() keeps this generic button look at element-level specificity, so
+   any component class (POS tiles, keypad, Total button, ...) overrides it. */
+.btn, .btn-primary, .btn-sm, button:where(:not(.icon-btn):not(.pill):not(.tab):not(.nav-link)) {
   border: 1px solid var(--line); background: var(--paper-raised); color: var(--ink);
   padding: 8px 14px; border-radius: var(--radius); font-size: 13px; font-weight: 500;
   display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
@@ -299,7 +301,7 @@ td.num, th.num { text-align: right; }
 .qty-stepper { display: flex; align-items: center; gap: 6px; }
 .qty-stepper button { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line); background: var(--paper); padding: 0; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
-.tab { padding: 8px 14px; font-size: 13px; color: var(--ink-soft); border-bottom: 2px solid transparent; background: none; border-radius: 0; }
+.tab { padding: 8px 14px; font-size: 13px; color: var(--ink-soft); border: none; border-bottom: 2px solid transparent; background: none; border-radius: 0; cursor: pointer; font-family: inherit; }
 .tab.active { color: var(--teal-dark); border-color: var(--teal); font-weight: 600; }
 
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
@@ -332,3 +334,97 @@ td.num, th.num { text-align: right; }
 
 /* ---------- Quotations (status badges reuse .badge from above) ---------- */
 .quote-status-draft { background: #e7e9e8; color: var(--ink-soft); }
+
+/* ==========================================================================
+   Responsive layer — phones, tablets, touch screens and very wide screens.
+   Everything above is the desktop design; this only adapts it.
+   ========================================================================== */
+
+/* Top bar: title shrinks/ellipsizes instead of pushing the user info off
+   screen; on phones the name/branch collapse to the role badge. */
+.topbar { gap: 10px; }
+.topbar-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-right { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 0 1 auto; }
+.topbar-user { font-size: 12px; color: var(--ink-soft); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Tab rows never wrap into a mess or widen the page — they scroll. */
+.tabs { overflow-x: auto; overflow-y: hidden; flex-wrap: nowrap; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.tabs .tab { flex: 0 0 auto; white-space: nowrap; }
+
+/* Media and long words can't widen the page. */
+img, svg, video, canvas { max-width: 100%; }
+h1, h2, h3, p, .hint, .modal-head { overflow-wrap: break-word; }
+.card { min-width: 0; }
+
+@media (max-width: 900px) {
+  .topbar { padding: 8px 12px; }
+  .content { padding: 16px; }
+  .topbar-branch, .topbar-sep-branch { display: none; }
+}
+
+@media (max-width: 600px) {
+  h1 { font-size: 21px; }
+  .content { padding: 12px; }
+  .card { padding: 14px; }
+  .topbar-right { gap: 8px; }
+  .topbar-user-name, .topbar-sep { display: none; }
+  .sync-strip { padding: 6px 8px; font-size: 11px; }
+  .field-row > .field, .form-row > div { min-width: 100%; }
+  .stat-value { font-size: 20px; }
+  /* Dialogs become bottom sheets that use the whole width. */
+  .modal-backdrop { padding: 0; align-items: flex-end; }
+  .modal { max-width: none; border-radius: 14px 14px 0 0; max-height: 92vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .modal-wide { max-width: none; }
+  table { font-size: 12px; }
+  th, td { padding: 7px 6px; }
+}
+
+@media (max-width: 380px) {
+  .topbar .badge { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Touch screens: finger-sized controls, and 16px inputs so iOS doesn't
+   zoom the page when a field is focused. */
+@media (pointer: coarse) {
+  .btn, .btn-primary, button:where(:not(.icon-btn):not(.pill):not(.tab):not(.nav-link)) { min-height: 40px; }
+  .btn-sm { min-height: 36px; padding: 7px 12px; }
+  .icon-btn { min-width: 36px; min-height: 36px; }
+  .tab { padding: 10px 14px; }
+  .pill { padding: 7px 12px; }
+  .nav-link { padding: 11px 10px; }
+  input, select, textarea { font-size: 16px; }
+}
+
+/* Very wide monitors: keep line lengths readable. */
+@media (min-width: 1800px) {
+  .content { max-width: 1680px; width: 100%; margin: 0 auto; }
+}
+
+/* Notched phones in standalone (installed) mode. */
+@supports (padding: env(safe-area-inset-left)) {
+  .topbar { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+}
+
+/* Toasts on phones: full width, and clear of the POS's fixed Pay bar. */
+@media (max-width: 600px) {
+  .toast-stack { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); align-items: stretch; }
+  body:has(.pos-sales) .toast-stack { bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+
+/* Scrollable tables show a soft edge shadow on the side that has more
+   columns, so it's obvious on a phone that the table scrolls sideways. */
+.table-wrap {
+  background:
+    linear-gradient(to right, var(--paper-raised) 30%, rgba(255,255,255,0)) left center / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--paper-raised) 30%, rgba(255,255,255,0)) right center / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(0,0,0,.14), rgba(0,0,0,0)) left center / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0,0,0,.14), rgba(0,0,0,0)) right center / 12px 100% no-repeat scroll;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Grids of number tiles (KPIs) stay two-up on phones/tablets instead of
+   one tile per row; grids of forms/cards still stack to one column. */
+@media (max-width: 900px) {
+  .grid-3:has(> .stat), .grid-4:has(> .stat) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3:has(> .stat) .stat, .grid-4:has(> .stat) .stat { padding: 12px; }
+}

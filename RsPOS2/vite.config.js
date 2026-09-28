@@ -1,12 +1,28 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// Writes /precache-manifest.json — every file in the build — so the service
+// worker (public/service-worker.js) can cache the whole app on install and
+// run it with no connection, including pages never opened before.
+function precacheManifest() {
+  return {
+    name: "rspos-precache-manifest",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const files = Object.keys(bundle)
+        .filter((f) => !f.endsWith(".map") && f !== "index.html")
+        .map((f) => "/" + f);
+      this.emitFile({ type: "asset", fileName: "precache-manifest.json", source: JSON.stringify(files) });
+    },
+  };
+}
+
 // RsPos was originally a no-bundler, ES-module app served straight off
 // static hosting (see _redirects — SPA fallback for a router). Vite keeps
 // that same "no backend, deploy the dist folder anywhere" deployment model
 // while giving us JSX + npm packages.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), precacheManifest()],
   server: { port: 5173 },
   build: {
     // vendor-firebase (auth + firestore w/ offline persistence + storage,

@@ -25,3 +25,6 @@ npm-debug.log*
 
 # large binary build artifacts — don't commit APK builds to the web repo
 *.apk
+
+# Firebase emulator secrets for local testing
+functions/.secret.local

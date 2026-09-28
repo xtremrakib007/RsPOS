@@ -74,21 +74,28 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
     const session = Session.get();
     try {
       await TenantDB.runTransaction(db, async (tx) => {
-        const productRefs = returnLines.map((l) => TenantDB.doc(db, "companies", session.companyId, "products", l.productId));
+        // One read and one write per product (a PO can list a product on
+        // more than one line; separate writes would overwrite each other).
+        const productIds = [...new Set(returnLines.map((l) => l.productId))];
+        const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", session.companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
         const supplierRef = TenantDB.doc(db, "companies", session.companyId, "suppliers", selectedPo.supplierId);
         const supplierSnap = await tx.get(supplierRef);
 
-        productSnaps.forEach((snap, i) => {
-          if (!snap.exists()) return;
-          const l = returnLines[i];
-          const newStock = Math.max(0, Number(snap.data().stockQty || 0) - l.qty);
-          tx.update(productRefs[i], { stockQty: newStock, updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
+        const stock = new Map();
+        productSnaps.forEach((snap, i) => { if (snap.exists()) stock.set(productIds[i], Number(snap.data().stockQty || 0)); });
+        returnLines.forEach((l) => {
+          if (!stock.has(l.productId)) return;
+          const newStock = Math.max(0, +(stock.get(l.productId) - l.qty).toFixed(3));
+          stock.set(l.productId, newStock);
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
             companyId: session.companyId, branchId: session.branchId || null, productId: l.productId, variantId: null,
             productName: l.name, type: "purchase_return", qtyChange: -l.qty, resultingStock: newStock,
             purchaseOrderId: selectedPo.id, createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
           });
+        });
+        productIds.forEach((id, i) => {
+          if (stock.has(id)) tx.update(productRefs[i], { stockQty: stock.get(id), updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
         });
 
         if (supplierSnap.exists()) {

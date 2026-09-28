@@ -59,7 +59,7 @@ function ViewSaleModal({ sale, onClose, onUpdated }) {
   }
 
   return (
-    <Modal title={`Receipt ${sale.id.slice(0, 8)}`} onClose={onClose}>
+    <Modal title={`Receipt ${sale.receiptNo || sale.id.slice(0, 8)}`} onClose={onClose}>
       <table><tbody>
         {sale.lines.map((l, i) => (
           <tr key={i}><td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.lineTotal)}</td></tr>
@@ -88,7 +88,9 @@ function OrderHistoryInner() {
 
   useEffect(() => TenantDB.watchDocs("sales", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(300)], setSales), []);
 
-  const filtered = sales.filter((s) => (!status || s.status === status) && (!term || s.id.toLowerCase().includes(term.toLowerCase().trim())));
+  const q = term.toLowerCase().trim();
+  const filtered = sales.filter((s) => (!status || s.status === status)
+    && (!q || s.id.toLowerCase().includes(q) || String(s.receiptNo || "").toLowerCase().includes(q)));
 
   return (
     <div className="content">
@@ -101,7 +103,7 @@ function OrderHistoryInner() {
             <option>completed</option>
             <option>refunded</option>
           </select>
-          <input className="search-input" placeholder="Search receipt ID…" value={term} onChange={(e) => setTerm(e.target.value)} />
+          <input className="search-input" placeholder="Search receipt number…" value={term} onChange={(e) => setTerm(e.target.value)} />
         </div>
         {!filtered.length ? (
           <div className="empty-state"><h3>No orders match</h3></div>
@@ -111,7 +113,7 @@ function OrderHistoryInner() {
             <tbody>
               {filtered.slice(0, 200).map((s) => (
                 <tr key={s.id}>
-                  <td className="mono">{s.id.slice(0, 8)}</td>
+                  <td className="mono">{s.receiptNo || s.id.slice(0, 8)}</td>
                   <td>{fmtDate(s.createdAt)}</td>
                   <td>{s.cashierName || ""}</td>
                   <td>{(s.paymentMethod || "").toUpperCase()}</td>

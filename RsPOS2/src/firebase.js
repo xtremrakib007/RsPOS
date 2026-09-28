@@ -19,14 +19,15 @@
 // admin SDK keys/service-account JSON, THOSE are real secrets and must
 // never be imported into client code.
 import { initializeApp } from "firebase/app";
-import { getAuth, setPersistence, browserLocalPersistence } from "firebase/auth";
+import { getAuth, setPersistence, browserLocalPersistence, connectAuthEmulator } from "firebase/auth";
 import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  connectFirestoreEmulator,
 } from "firebase/firestore";
-import { getStorage } from "firebase/storage";
-import { getFunctions } from "firebase/functions";
+import { getStorage, connectStorageEmulator } from "firebase/storage";
+import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -51,7 +52,21 @@ if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
 export const app = initializeApp(firebaseConfig);
 export const firebaseConfigObject = firebaseConfig;
 
-export const auth = getAuth(app);
+// Local development/testing against the Firebase Emulator Suite
+// (`firebase emulators:start`): set VITE_USE_EMULATORS=true. Never set in a
+// production build.
+export const USE_EMULATORS = import.meta.env.VITE_USE_EMULATORS === "true";
+const EMULATOR_HOST = import.meta.env.VITE_EMULATOR_HOST || "127.0.0.1";
+
+/** Points an Auth instance at the Auth emulator when emulators are on —
+ * also used by the secondary Auth instances in adminCreateAccount.js and
+ * managerApproval.js. */
+export function withAuthEmulator(authInstance) {
+  if (USE_EMULATORS) connectAuthEmulator(authInstance, `http://${EMULATOR_HOST}:9099`, { disableWarnings: true });
+  return authInstance;
+}
+
+export const auth = withAuthEmulator(getAuth(app));
 setPersistence(auth, browserLocalPersistence).catch((e) => console.error("setPersistence failed", e));
 
 // Offline-first Firestore: IndexedDB cache with multi-tab sync, per SRS 2.3.
@@ -61,7 +76,10 @@ export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 });
 
+if (USE_EMULATORS) connectFirestoreEmulator(db, EMULATOR_HOST, 8080);
+
 export const storage = getStorage(app);
+if (USE_EMULATORS) connectStorageEmulator(storage, EMULATOR_HOST, 9199);
 
 // Cloud Functions client — used by src/lib/einvoice.js for the two
 // server-side operations a browser-only client can't safely do itself:
@@ -71,3 +89,4 @@ export const storage = getStorage(app);
 // together if you deploy closer to Malaysia (e.g. asia-southeast1) for
 // lower latency to LHDN's API.
 export const functions = getFunctions(app);
+if (USE_EMULATORS) connectFunctionsEmulator(functions, EMULATOR_HOST, 5001);

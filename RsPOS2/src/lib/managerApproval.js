@@ -20,7 +20,7 @@
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
-import { firebaseConfigObject, db } from "../firebase.js";
+import { firebaseConfigObject, db, withAuthEmulator } from "../firebase.js";
 import { Session } from "./session.jsx";
 
 const APPROVER_ROLES = ["owner", "manager"];
@@ -38,7 +38,7 @@ export async function verifyManagerApproval(username, password) {
   if (pointer.companyId !== companyId) return { ok: false, error: "That account isn't a member of this company." };
 
   const tempApp = initializeApp(firebaseConfigObject, `approval-${Date.now()}`);
-  const tempAuth = getAuth(tempApp);
+  const tempAuth = withAuthEmulator(getAuth(tempApp));
   try {
     const cred = await signInWithEmailAndPassword(tempAuth, pointer.email, password);
     const memberSnap = await getDoc(doc(db, "companies", companyId, "members", cred.user.uid));

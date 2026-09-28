@@ -384,7 +384,12 @@ function PosInner() {
     return () => document.removeEventListener("click", onDocClick);
   }, []);
 
-  const debouncedRenderDropdown = useMemo(() => debounce((val) => {
+  // Reads the box's CURRENT value when the debounce fires: a scanner
+  // types a code and presses Enter (which clears the box) well inside the
+  // 150ms window, and re-opening the dropdown with that stale code would
+  // cover the cart after every scan.
+  const debouncedRenderDropdown = useMemo(() => debounce(() => {
+    const val = (searchRef.current?.value || "").trim();
     setTerm(val);
     setDropdownOpen(!!val);
   }, 150), []);
@@ -471,16 +476,18 @@ function PosInner() {
         resetSearch();
         return;
       }
-      if (decoded && !product) {
-        setNotFound(`PLU ${decoded.pluCode} (from weight-embedded barcode) — no product has this PLU set on its Products page.`);
-        return;
-      }
     }
+    // Not a weight label we recognise (or a normal product barcode that
+    // happens to start with an in-store prefix like "20") — try the
+    // catalogue before giving up.
     const hit = findByBarcode(products, code);
     if (hit) { addToCart(hit.product, hit.variant); resetSearch(); return; }
     const custHit = findCustomerByCode(customers, code);
     if (custHit) { selectCustomer(custHit); return; }
-    setNotFound(code);
+    const decoded = looksLikeWeightBarcode(code, wbCfg) ? decodeWeightBarcode(code, wbCfg) : null;
+    setNotFound(decoded
+      ? `${code} — no product has this barcode, and no product has PLU ${decoded.pluCode} (read from it as a weight label).`
+      : code);
   }
 
   async function holdSale() {
@@ -722,7 +729,7 @@ function PosInner() {
             <button className="ps-action-tile" type="button" onClick={() => navigate("/refunds")}>
               <span className="ico">&#8617;</span>Return
             </button>
-            <button className="ps-action-tile" type="button" onClick={() => toast.info("Exchange isn't a separate flow yet — process a return, then ring up the new sale.")}>
+            <button className="ps-action-tile" type="button" onClick={() => { toast.info("Find the original receipt, then press Exchange — it refunds it and starts the new sale."); navigate("/refunds"); }}>
               <span className="ico">&#8646;</span>Exchange
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setPriceCheckerOpen(true)}>
