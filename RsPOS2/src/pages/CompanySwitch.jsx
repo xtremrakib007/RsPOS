@@ -36,7 +36,7 @@ function CompanySwitchInner() {
   return (
     <Shell title="Switch company">
       <div className="page-pad">
-        {rows === null && <p className="hint">Loading\u2026</p>}
+        {rows === null && <p className="hint">Loading…</p>}
         {rows && rows.length <= 1 && <p className="hint">You're only a member of one company.</p>}
         {rows && rows.length > 1 && rows.map((r) => (
           <button key={r.companyId} className="btn btn-block" type="button"

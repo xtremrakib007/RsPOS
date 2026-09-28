@@ -37,7 +37,7 @@ function CashBookInner() {
     ]).then(([sales, expenses, payments, pettyTx]) => {
       const r = [];
       sales.filter((s) => s.paymentMethod === "cash" && s.status !== "voided").forEach((s) => r.push({
-        date: s.createdAt, type: "Cash sale", ref: s.id.slice(0, 8), note: s.cashierName || "", in: Number(s.total || 0), out: 0,
+        date: s.createdAt, type: "Cash sale", ref: s.receiptNo || s.id.slice(0, 8), note: s.cashierName || "", in: Number(s.total || 0), out: 0,
       }));
       expenses.filter((e) => !e.paymentMethod || e.paymentMethod === "cash").forEach((e) => r.push({
         date: e.createdAt, type: "Expense", ref: e.id.slice(0, 8), note: e.category || "", in: 0, out: Number(e.amount || 0),

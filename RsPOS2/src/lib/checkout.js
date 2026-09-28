@@ -29,7 +29,90 @@ import { TenantDB } from "./tenantDb.js";
 import { Cart } from "./cart.jsx";
 import { computeTax, resolveCompanyTax } from "./taxEngine.js";
 import { computeApplicablePromotions, linesWithPromotions } from "./promotions.js";
-import { doc, getDoc, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch } from "firebase/firestore";
+import { getOpenTill } from "./tillGuard.jsx";
+import { getTerminalId } from "./terminal.js";
+
+/** The product variant a cart line draws stock from, or null for the
+ * product's own stock. Weight-label lines carry a synthetic "wb-…" id
+ * (cart.jsx addWeighedItem) only to keep each label its own cart line —
+ * they sell from the base product's stock. */
+export function stockVariantId(line) {
+  const v = line?.variantId;
+  return v && !String(v).startsWith("wb-") ? v : null;
+}
+
+const round3 = (n) => +Number(n).toFixed(3);
+
+/** Works out the stock changes for `lines` against current product data,
+ * combining lines that touch the same product (two packs of rice, or a
+ * variant plus the base item) so each product gets exactly ONE write
+ * with the correct final figure. sign: -1 for a sale, +1 for a refund.
+ * Returns { work: Map(productId -> {stockQty, variants, touchedTop,
+ * touchedVariants}), insufficient: string[], resulting: number[] }. */
+export function planStockChanges(lines, dataById, sign) {
+  const work = new Map();
+  const insufficient = [];
+  const resulting = [];
+  for (const l of lines) {
+    const data = dataById.get(l.productId);
+    if (!data) {
+      if (sign < 0) insufficient.push(`${l.name} no longer exists`);
+      resulting.push(null);
+      continue;
+    }
+    if (!work.has(l.productId)) {
+      work.set(l.productId, {
+        stockQty: Number(data.stockQty || 0),
+        variants: (data.variants || []).map((v) => ({ ...v })),
+        touchedTop: false, touchedVariants: false,
+      });
+    }
+    const w = work.get(l.productId);
+    const qty = Number(l.qty) || 0;
+    const vid = stockVariantId(l);
+    if (vid) {
+      const v = w.variants.find((x) => x.id === vid);
+      const stock = v ? Number(v.stockQty || 0) : 0;
+      if (sign < 0 && stock < qty) insufficient.push(`${l.name} (${l.variantLabel || vid}): only ${stock} left, ${qty} requested`);
+      if (v) { v.stockQty = round3(stock + sign * qty); w.touchedVariants = true; resulting.push(v.stockQty); } else resulting.push(null);
+    } else {
+      if (sign < 0 && w.stockQty < qty) insufficient.push(`${l.name}: only ${w.stockQty} left, ${qty} requested`);
+      w.stockQty = round3(w.stockQty + sign * qty);
+      w.touchedTop = true;
+      resulting.push(w.stockQty);
+    }
+  }
+  return { work, insufficient, resulting };
+}
+
+/** Applies a planStockChanges() result inside a transaction: one update
+ * per product, carrying the final stock figure(s). */
+function writeStockPlan(tx, plan, productRefs, productIds, uid) {
+  productIds.forEach((id, i) => {
+    const w = plan.work.get(id);
+    if (!w) return;
+    const patch = { updatedAt: serverTimestamp(), updatedBy: uid };
+    if (w.touchedTop) patch.stockQty = w.stockQty;
+    if (w.touchedVariants) patch.variants = w.variants;
+    tx.update(productRefs[i], patch);
+  });
+}
+
+/** Firestore couldn't reach the server (device offline / network down). */
+function isOfflineError(e) {
+  return e?.code === "unavailable" || /offline|network/i.test(e?.message || "");
+}
+
+const OFFLINE_SEQ_KEY = "rspos.offlineReceiptSeq";
+
+/** Receipt number for a sale made offline: terminal-scoped so two
+ * offline tills can never hand out the same number. */
+function nextOfflineReceiptNo(terminalId) {
+  let n = 0;
+  try { n = Number(localStorage.getItem(OFFLINE_SEQ_KEY) || 0) + 1; localStorage.setItem(OFFLINE_SEQ_KEY, String(n)); } catch { n = Date.now() % 100000; }
+  return `R-${terminalId}-${String(n).padStart(4, "0")}`;
+}
 
 /**
  * @param {{ paymentMethod: 'cash'|'card'|'ewallet'|'duitnow'|'credit'|'split', amountTendered?: number, splits?: {method:string, amount:number}[], paymentReference?: string|null }} payment
@@ -101,7 +184,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
   const total = +(totalBeforeRedemption - redemptionDiscount).toFixed(2);
   const pointsPerCurrency = Number(companyData.loyalty?.pointsPerCurrency || 0);
 
-  const productRefs = lines.map((l) => doc(db, "companies", companyId, "products", l.productId));
+  const productIds = [...new Set(lines.map((l) => l.productId))];
+  const productRefs = productIds.map((id) => doc(db, "companies", companyId, "products", id));
   const customerRef = customerId ? doc(db, "companies", companyId, "customers", customerId) : null;
   const saleRef = doc(TenantDB.companyCollection("sales"));
   const movementRefs = lines.map(() => doc(TenantDB.companyCollection("inventoryMovements")));
@@ -122,9 +206,59 @@ export async function completeCheckout(payment, redeemedReward = null) {
     promoDiscount: promoResult.byLine[i] || 0,
   }));
 
-  const result = await TenantDB.runTransaction(db, async (tx) => {
+  // Which till session / register / terminal this sale belongs to, so
+  // Cash Register's expected-cash and X/Z figures count only this till's
+  // sales instead of every till in the company.
+  const till = await getOpenTill().catch(() => null);
+  const terminalId = getTerminalId();
+  const tillFields = {
+    cashSessionId: till?.id || null,
+    registerId: till?.registerId || null,
+    registerName: till?.registerName || null,
+    terminalId,
+  };
+  const movementDoc = (l, i, resultingStock) => ({
+    companyId, branchId,
+    productId: l.productId, variantId: stockVariantId(l),
+    productName: l.name,
+    type: "sale",
+    qtyChange: -l.qty,
+    resultingStock: resultingStock ?? null,
+    saleId: saleRef.id,
+    createdAt: serverTimestamp(),
+    createdBy: session.uid,
+  });
+  const saleDoc = (receiptNo, pointsAwarded, extra = {}) => ({
+    companyId, branchId,
+    customerId: customerId || null,
+    cashierId: session.uid,
+    cashierName: session.name,
+    receiptNo,
+    ...tillFields,
+    lines: saleLines,
+    subtotal, tax, taxBreakdown: { salesTax, serviceTax },
+    promotions: promoResult.applied, promoDiscount: promoResult.totalDiscount, couponCode: couponCode || null,
+    redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
+    total,
+    paymentMethod: payment.paymentMethod,
+    amountTendered: payment.amountTendered ?? total,
+    splits: payment.splits ?? null,
+    paymentReference: payment.paymentReference ?? null,
+    pointsAwarded,
+    // 'not_required' until Settings > E-Invoice (LHDN) is enabled for
+    // this company — see src/lib/einvoice.js / EINVOICE_SST_UPDATE.md.
+    // Submission is a separate, retryable step, never part of this write.
+    einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
+    status: "completed",
+    createdAt: serverTimestamp(),
+    createdBy: session.uid,
+    ...extra,
+  });
+
+  const runOnline = () => TenantDB.runTransaction(db, async (tx) => {
     // --- READS FIRST (Firestore transaction rule: all reads precede all writes) ---
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+    const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
     const customerSnap = customerRef ? await tx.get(customerRef) : null;
     const counterSnap = await tx.get(counterRef);
     const receiptNo = "R-" + String((counterSnap.exists() ? Number(counterSnap.data().value || 0) : 0) + 1).padStart(6, "0");
@@ -150,46 +284,13 @@ export async function completeCheckout(payment, redeemedReward = null) {
       }
     }
 
-    const insufficient = [];
-    const stockUpdates = [];
-    productSnaps.forEach((snap, i) => {
-      if (!snap.exists()) { insufficient.push(`${lines[i].name} no longer exists`); stockUpdates.push(null); return; }
-      const data = snap.data();
-      const variantId = lines[i].variantId;
-      if (variantId) {
-        const variants = data.variants || [];
-        const vIdx = variants.findIndex((v) => v.id === variantId);
-        const stock = vIdx >= 0 ? Number(variants[vIdx].stockQty || 0) : 0;
-        if (stock < lines[i].qty) insufficient.push(`${lines[i].name} (${lines[i].variantLabel || variantId}): only ${stock} left, ${lines[i].qty} requested`);
-        stockUpdates.push({ variants, vIdx, newQty: stock - lines[i].qty });
-      } else {
-        const stock = Number(data.stockQty || 0);
-        if (stock < lines[i].qty) insufficient.push(`${lines[i].name}: only ${stock} left, ${lines[i].qty} requested`);
-        stockUpdates.push({ newTopStock: stock - lines[i].qty });
-      }
-    });
-    if (insufficient.length) throw new Error("Insufficient stock — " + insufficient.join("; "));
+    const plan = planStockChanges(lines, dataById, -1);
+    if (plan.insufficient.length) throw new Error("Insufficient stock — " + plan.insufficient.join("; "));
 
     // --- WRITES ---
-    productSnaps.forEach((snap, i) => {
-      const upd = stockUpdates[i];
-      if (lines[i].variantId) {
-        const newVariants = upd.variants.map((v, idx) => idx === upd.vIdx ? { ...v, stockQty: upd.newQty } : v);
-        tx.update(productRefs[i], { variants: newVariants, updatedAt: serverTimestamp(), updatedBy: session.uid });
-      } else {
-        tx.update(productRefs[i], { stockQty: upd.newTopStock, updatedAt: serverTimestamp(), updatedBy: session.uid });
-      }
-      tx.set(movementRefs[i], {
-        companyId, branchId,
-        productId: lines[i].productId, variantId: lines[i].variantId || null,
-        productName: lines[i].name,
-        type: "sale",
-        qtyChange: -lines[i].qty,
-        resultingStock: lines[i].variantId ? upd.newQty : upd.newTopStock,
-        saleId: saleRef.id,
-        createdAt: serverTimestamp(),
-        createdBy: session.uid,
-      });
+    writeStockPlan(tx, plan, productRefs, productIds, session.uid);
+    lines.forEach((l, i) => {
+      tx.set(movementRefs[i], movementDoc(l, i, plan.resulting[i]));
     });
 
     let pointsAwarded = 0;
@@ -215,36 +316,58 @@ export async function completeCheckout(payment, redeemedReward = null) {
 
     tx.set(counterRef, { value: (counterSnap.exists() ? Number(counterSnap.data().value || 0) : 0) + 1, updatedAt: serverTimestamp() }, { merge: true });
 
-    tx.set(saleRef, {
-      companyId, branchId,
-      customerId: customerId || null,
-      cashierId: session.uid,
-      cashierName: session.name,
-      receiptNo,
-      lines: saleLines,
-      subtotal, tax, taxBreakdown: { salesTax, serviceTax },
-      promotions: promoResult.applied, promoDiscount: promoResult.totalDiscount, couponCode: couponCode || null,
-      redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
-      total,
-      paymentMethod: payment.paymentMethod,
-      amountTendered: payment.amountTendered ?? total,
-      splits: payment.splits ?? null,
-      paymentReference: payment.paymentReference ?? null,
-      pointsAwarded,
-      // 'not_required' until Settings > E-Invoice (LHDN) is enabled for
-      // this company — see src/lib/einvoice.js / EINVOICE_SST_UPDATE.md.
-      // A sale completes exactly as before whether or not e-Invoice is
-      // configured; submission is a separate, retryable step, not part of
-      // this transaction, since LHDN's API is an external network call
-      // this atomic stock/loyalty/credit transaction should never block on.
-      einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
-      status: "completed",
-      createdAt: serverTimestamp(),
-      createdBy: session.uid,
-    });
+    tx.set(saleRef, saleDoc(receiptNo, pointsAwarded));
 
-    return { total, pointsAwarded, receiptNo };
+    return { total, pointsAwarded, receiptNo, offline: false };
   });
+
+  /** Offline sale: no transaction is possible without the server, so the
+   * sale is written as a batch that Firestore keeps in its local queue and
+   * sends when the connection returns. Stock uses increment() (safe to
+   * merge later); variant stock is updated from the cached product. Credit
+   * sales and point redemptions need live balances, so they're refused. */
+  const runOffline = async () => {
+    if (payment.paymentMethod === "credit" || (payment.splits || []).some((sp) => sp.method === "credit")) {
+      throw new Error("Credit sales need an internet connection — take another payment method, or wait until the till is back online.");
+    }
+    if (redeemedReward) throw new Error("Redeeming points needs an internet connection — remove the reward, or wait until the till is back online.");
+    const snaps = await Promise.all(productRefs.map((ref) => getDocFromCache(ref).catch(() => null)));
+    const dataById = new Map(snaps.filter((sn) => sn && sn.exists()).map((sn) => [sn.id, sn.data()]));
+    const plan = planStockChanges(lines, dataById, -1);
+    const batch = writeBatch(db);
+    productIds.forEach((id, i) => {
+      const w = plan.work.get(id);
+      if (!w) return;
+      const qtyTop = lines.filter((l) => l.productId === id && !stockVariantId(l)).reduce((sum, l) => sum + Number(l.qty || 0), 0);
+      const patch = { updatedAt: serverTimestamp(), updatedBy: session.uid };
+      if (w.touchedTop) patch.stockQty = increment(-round3(qtyTop));
+      if (w.touchedVariants) patch.variants = w.variants;
+      batch.update(productRefs[i], patch);
+    });
+    lines.forEach((l, i) => batch.set(movementRefs[i], movementDoc(l, i, plan.resulting[i])));
+    const pointsAwarded = customerRef && pointsPerCurrency > 0 ? Math.floor(total / pointsPerCurrency) : 0;
+    if (customerRef && pointsAwarded) {
+      batch.update(customerRef, { loyaltyPoints: increment(pointsAwarded), updatedAt: serverTimestamp(), updatedBy: session.uid });
+    }
+    const receiptNo = nextOfflineReceiptNo(terminalId);
+    batch.set(saleRef, saleDoc(receiptNo, pointsAwarded, { offline: true, stockWarnings: plan.insufficient.length ? plan.insufficient : null }));
+    // Resolves only once the server has the batch — don't wait for that;
+    // the local cache (and every screen reading it) already has the sale.
+    batch.commit().catch((e) => console.error("Offline sale failed to sync:", e));
+    return { total, pointsAwarded, receiptNo, offline: true };
+  };
+
+  let result;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    result = await runOffline();
+  } else {
+    try {
+      result = await runOnline();
+    } catch (e) {
+      if (!isOfflineError(e)) throw e;
+      result = await runOffline();
+    }
+  }
 
   const change = payment.paymentMethod === "cash"
     ? +(Number(payment.amountTendered || 0) - result.total).toFixed(2)
@@ -257,22 +380,27 @@ export async function completeCheckout(payment, redeemedReward = null) {
     redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
     total: result.total, paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? result.total,
+    splits: payment.splits ?? null, ...tillFields, offline: result.offline,
     paymentReference: payment.paymentReference ?? null, createdAt: Date.now(),
     einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
   };
 
   Cart.clear();
-  return { saleId: saleRef.id, change, total: result.total, pointsAwarded: result.pointsAwarded, sale };
+  return { saleId: saleRef.id, change, total: result.total, pointsAwarded: result.pointsAwarded, sale, offline: result.offline };
 }
 
 /** Voids/refunds a completed sale in full: marks it refunded, restocks every
- * line (variant-aware), and reverses any loyalty points/credit balance it
- * created. Used by Refunds.jsx. */
-export async function refundSale(saleId) {
+ * line (variant-aware, combined per product), reverses the loyalty points
+ * it earned AND gives back points it redeemed, reverses a credit sale's
+ * balance, and — when cash is handed back from a different till session
+ * than the one the sale was rung up in — records that cash leaving the
+ * current drawer so its expected cash stays right. Used by Refunds.jsx. */
+export async function refundSale(saleId, opts = {}) {
   const session = Session.get();
   if (!session) throw new Error("No active session");
   const companyId = session.companyId;
   const saleRef = doc(db, "companies", companyId, "sales", saleId);
+  const till = opts.till !== undefined ? opts.till : await getOpenTill().catch(() => null);
 
   const result = await TenantDB.runTransaction(db, async (tx) => {
     const saleSnap = await tx.get(saleRef);
@@ -280,24 +408,22 @@ export async function refundSale(saleId) {
     const sale = saleSnap.data();
     if (sale.status !== "completed") throw new Error(`Sale is already ${sale.status}`);
 
-    const productRefs = sale.lines.map((l) => doc(db, "companies", companyId, "products", l.productId));
+    const productIds = [...new Set(sale.lines.map((l) => l.productId))];
+    const productRefs = productIds.map((id) => doc(db, "companies", companyId, "products", id));
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
     const customerRef = sale.customerId ? doc(db, "companies", companyId, "customers", sale.customerId) : null;
     const customerSnap = customerRef ? await tx.get(customerRef) : null;
+    const tillRef = till?.id ? doc(db, "companies", companyId, "cashRegisterSessions", till.id) : null;
+    const tillSnap = tillRef ? await tx.get(tillRef) : null;
 
-    productSnaps.forEach((snap, i) => {
-      if (!snap.exists()) return;
-      const l = sale.lines[i];
-      const data = snap.data();
-      if (l.variantId) {
-        const variants = (data.variants || []).map((v) => v.id === l.variantId ? { ...v, stockQty: Number(v.stockQty || 0) + l.qty } : v);
-        tx.update(productRefs[i], { variants, updatedAt: serverTimestamp(), updatedBy: session.uid });
-      } else {
-        tx.update(productRefs[i], { stockQty: Number(data.stockQty || 0) + l.qty, updatedAt: serverTimestamp(), updatedBy: session.uid });
-      }
+    const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
+    const plan = planStockChanges(sale.lines, dataById, +1);
+    writeStockPlan(tx, plan, productRefs, productIds, session.uid);
+    sale.lines.forEach((l, i) => {
+      if (!dataById.has(l.productId)) return;
       tx.set(doc(TenantDB.companyCollection("inventoryMovements")), {
-        companyId, branchId: sale.branchId, productId: l.productId, variantId: l.variantId || null,
-        productName: l.name, type: "refund", qtyChange: l.qty, saleId,
+        companyId, branchId: sale.branchId, productId: l.productId, variantId: stockVariantId(l),
+        productName: l.name, type: "refund", qtyChange: l.qty, resultingStock: plan.resulting[i] ?? null, saleId,
         createdAt: serverTimestamp(), createdBy: session.uid,
       });
     });
@@ -305,13 +431,34 @@ export async function refundSale(saleId) {
     if (customerSnap && customerSnap.exists()) {
       const c = customerSnap.data();
       const patch = {};
-      if (sale.pointsAwarded) patch.loyaltyPoints = Math.max(0, Number(c.loyaltyPoints || 0) - sale.pointsAwarded);
-      if (sale.paymentMethod === "credit") patch.creditBalance = Math.max(0, Number(c.creditBalance || 0) - sale.total);
+      const points = Number(c.loyaltyPoints || 0) - Number(sale.pointsAwarded || 0) + Number(sale.redeemedReward?.pointsCost || 0);
+      if (points !== Number(c.loyaltyPoints || 0)) patch.loyaltyPoints = Math.max(0, points);
+      const creditPaid = sale.paymentMethod === "credit" ? Number(sale.total || 0)
+        : (sale.splits || []).filter((sp) => sp.method === "credit").reduce((sum, sp) => sum + Number(sp.amount || 0), 0);
+      if (creditPaid) patch.creditBalance = Math.max(0, +(Number(c.creditBalance || 0) - creditPaid).toFixed(2));
       if (Object.keys(patch).length) { patch.updatedAt = serverTimestamp(); patch.updatedBy = session.uid; tx.update(customerRef, patch); }
     }
 
-    tx.update(saleRef, { status: "refunded", refundedAt: serverTimestamp(), refundedBy: session.uid });
-    return { total: sale.total };
+    // Cash handed back. If the sale belongs to the till session that's
+    // open now, dropping it from that session's sales (status → refunded)
+    // already corrects expected cash; otherwise the cash leaves THIS
+    // drawer and is recorded as a cash-out on it.
+    const cashPaid = sale.paymentMethod === "cash" ? Number(sale.total || 0)
+      : (sale.splits || []).filter((sp) => sp.method === "cash").reduce((sum, sp) => sum + Number(sp.amount || 0), 0);
+    let cashOutRecorded = false;
+    if (cashPaid > 0 && tillSnap?.exists() && tillSnap.data().status === "open" && sale.cashSessionId !== till.id) {
+      const cashOut = [...(tillSnap.data().cashOut || []), {
+        amount: +cashPaid.toFixed(2), reason: `Refund ${sale.receiptNo || saleId}`, at: new Date().toISOString(), by: session.name,
+      }];
+      tx.update(tillRef, { cashOut, updatedAt: serverTimestamp(), updatedBy: session.uid });
+      cashOutRecorded = true;
+    }
+
+    tx.update(saleRef, {
+      status: "refunded", refundedAt: serverTimestamp(), refundedBy: session.uid,
+      refundCashSessionId: till?.id || null,
+    });
+    return { total: sale.total, cashPaid, cashOutRecorded };
   });
 
   return result;

@@ -101,7 +101,7 @@ function DashboardInner() {
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {kpis && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
               {kpis?.lowStock.slice(0, 8).map((p) => (
-                <li key={p.id}>{p.name} \u2014 {stockQtyOf(p)} left</li>
+                <li key={p.id}>{p.name} — {stockQtyOf(p)} left</li>
               ))}
             </ul>
           </div>

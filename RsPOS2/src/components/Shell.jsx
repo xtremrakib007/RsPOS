@@ -6,7 +6,7 @@
 // itself still lives in each route's own <RequireAuth roles=... page=...>
 // — this component never gates data, only what's shown in the nav.
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useSession, Session } from "../lib/session.jsx";
 import { can } from "../lib/permissions.js";
 import { TenantDB } from "../lib/tenantDb.js";
@@ -160,9 +160,9 @@ export function Shell({ title, children }) {
           <React.Fragment key={s.label}>
             <div className="nav-group">{s.label}</div>
             {s.items.map((i) => (
-              <Link key={i.path} className="nav-link" to={i.path} onClick={() => setSidebarOpen(false)}>
+              <NavLink key={i.path} className="nav-link" to={i.path} onClick={() => setSidebarOpen(false)}>
                 <span className="ico" dangerouslySetInnerHTML={{ __html: i.ico }} />{i.label}
-              </Link>
+              </NavLink>
             ))}
           </React.Fragment>
         ))}
@@ -175,10 +175,14 @@ export function Shell({ title, children }) {
         <div className="topbar" style={topbarStyle}>
           <button className="menu-toggle" type="button" aria-label="Menu" onClick={() => setSidebarOpen((v) => !v)}>&#9776;</button>
           <div className="topbar-title">{title || ""}</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div className="topbar-right">
             <SyncStrip />
-            <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
-              {session ? (session.name || session.email) : ""} &middot; <span className="badge badge-muted">{ROLE_LABELS[role] || role || ""}</span> &middot; {session?.branchName || "No branch"}
+            <div className="topbar-user" title={`${session ? (session.name || session.email) : ""} · ${ROLE_LABELS[role] || role || ""} · ${session?.branchName || "No branch"}`}>
+              <span className="topbar-user-name">{session ? (session.name || session.email) : ""}</span>
+              <span className="topbar-sep"> &middot; </span>
+              <span className="badge badge-muted">{ROLE_LABELS[role] || role || ""}</span>
+              <span className="topbar-sep topbar-sep-branch"> &middot; </span>
+              <span className="topbar-branch">{session?.branchName || "No branch"}</span>
             </div>
           </div>
         </div>

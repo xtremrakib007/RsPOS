@@ -84,7 +84,7 @@ async function activateCompany(uid, companyId, extra = {}) {
   current = {
     uid, companyId, role: m.role, name: m.name, email: m.email,
     branchId: extra.branchId || m.branchId || null,
-    branchName: extra.branchName || null,
+    branchName: extra.branchName || m.branchName || null,
     companyName: companyData.name || "",
     currency: companyData.currency || "MYR",
     permissions: mergePermissions(m.role, rolePermDoc, m.permissionOverrides),

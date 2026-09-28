@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { doc, getDoc } from "firebase/firestore";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
+import { pickOpenTill } from "../lib/tillGuard.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { Session, useSession } from "../lib/session.jsx";
@@ -22,10 +23,25 @@ const REGISTER_STORAGE_KEY = "rspos:registerId";
 
 function cashTotal(entries) { return (entries || []).reduce((s, e) => s + Number(e.amount || 0), 0); }
 
-async function salesSummaryFor(session) {
-  const sales = await TenantDB.listDocs("sales", [
-    TenantDB.where("createdAt", ">=", session.createdAt), TenantDB.where("status", "==", "completed"),
+/** Completed sales that belong to one till session. Sales are stamped
+ * with cashSessionId at checkout; older sales (from before that field
+ * existed) fall back to "same branch, during the session's opening
+ * hours" so historic reports still add up. */
+async function salesForSession(session) {
+  const tsMs = (t) => (t?.toMillis ? t.toMillis() : t ? new Date(t).getTime() : null);
+  const [stamped, byTime] = await Promise.all([
+    TenantDB.listDocs("sales", [TenantDB.where("cashSessionId", "==", session.id), TenantDB.where("status", "==", "completed")]).catch(() => []),
+    TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", session.createdAt), TenantDB.where("status", "==", "completed")]).catch(() => []),
   ]);
+  const closedAt = tsMs(session.closedAt);
+  const legacy = byTime.filter((s) => !s.cashSessionId && !s.terminalId
+    && (!session.branchId || !s.branchId || s.branchId === session.branchId)
+    && (!closedAt || tsMs(s.createdAt) <= closedAt));
+  return [...stamped, ...legacy];
+}
+
+async function salesSummaryFor(session) {
+  const sales = await salesForSession(session);
   const byMethod = {};
   const add = (method, amount) => { byMethod[method] = +((byMethod[method] || 0) + amount).toFixed(2); };
   sales.forEach((s) => {
@@ -36,9 +52,7 @@ async function salesSummaryFor(session) {
 }
 
 async function expectedCashFor(session) {
-  const sales = await TenantDB.listDocs("sales", [
-    TenantDB.where("createdAt", ">=", session.createdAt), TenantDB.where("status", "==", "completed"),
-  ]);
+  const sales = await salesForSession(session);
   const cashSales = sales.reduce((sum, s) => {
     if (s.paymentMethod === "cash") return sum + Number(s.total || 0);
     if (s.paymentMethod === "split") return sum + (s.splits || []).filter((sp) => sp.method === "cash").reduce((x, sp) => x + Number(sp.amount || 0), 0);
@@ -409,7 +423,8 @@ function CashRegisterInner() {
   useEffect(() => TenantDB.watchDocs("registers", [TenantDB.orderBy("name")], setRegisters), []);
   useEffect(() => TenantDB.watchDocs("cashRegisterSessions", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setAllSessions), []);
 
-  const openSession = allSessions.find((s) => s.status === "open") || null;
+  // This till's own open session — never another branch's or terminal's.
+  const openSession = pickOpenTill(allSessions);
 
   return (
     <Shell title="Cash Register">

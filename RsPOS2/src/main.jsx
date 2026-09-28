@@ -18,3 +18,11 @@ ReactDOM.createRoot(document.getElementById("root")).render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+// Offline app shell (public/service-worker.js). Production builds only —
+// in dev it would cache modules Vite serves fresh on every edit.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js").catch((e) => console.warn("Service worker registration failed", e));
+  });
+}

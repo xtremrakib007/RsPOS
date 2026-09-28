@@ -125,19 +125,39 @@ function PurchaseOrdersInner() {
         const poSnap = await tx.get(poRef);
         if (!poSnap.exists() || poSnap.data().status !== "ordered") throw new Error("This order can no longer be received.");
 
-        const productRefs = order.lines.map((l) => TenantDB.doc(db, "companies", companyId, "products", l.productId));
+        // One read and ONE write per product, even if the PO lists the same
+        // product on several lines — separate writes from the same snapshot
+        // would overwrite each other and receive only the last line.
+        const productIds = [...new Set(order.lines.map((l) => l.productId))];
+        const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
-
+        const work = new Map();
         productSnaps.forEach((snap, i) => {
-          if (!snap.exists()) return;
-          const l = order.lines[i];
-          const newStock = Number(snap.data().stockQty || 0) + l.qty;
-          tx.update(productRefs[i], { stockQty: newStock, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid });
+          if (snap.exists()) work.set(productIds[i], { stock: Number(snap.data().stockQty || 0), cost: Number(snap.data().costPrice || 0) });
+        });
+
+        order.lines.forEach((l) => {
+          const w = work.get(l.productId);
+          if (!w) return;
+          const qty = Number(l.qty) || 0;
+          const unitCost = Number(l.unitCost);
+          // Weighted-average cost: existing stock at its cost plus this
+          // delivery at the PO's unit cost. Keeps Dashboard/Reports profit
+          // right as supplier prices change. A zero/blank cost is ignored.
+          if (qty > 0 && unitCost > 0) {
+            const base = Math.max(0, w.stock);
+            w.cost = base > 0 ? +(((base * w.cost) + (qty * unitCost)) / (base + qty)).toFixed(4) : unitCost;
+          }
+          w.stock = +(w.stock + qty).toFixed(3);
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
             companyId, branchId: s.branchId || null, productId: l.productId, variantId: null,
-            productName: l.name, type: "purchase", qtyChange: l.qty, resultingStock: newStock,
+            productName: l.name, type: "purchase", qtyChange: qty, resultingStock: w.stock,
             purchaseOrderId: order.id, createdAt: TenantDB.serverTimestamp(), createdBy: s.uid,
           });
+        });
+        productIds.forEach((id, i) => {
+          const w = work.get(id);
+          if (w) tx.update(productRefs[i], { stockQty: w.stock, costPrice: w.cost, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid });
         });
 
         tx.set(TenantDB.doc(TenantDB.companyCollection("goodsReceivedNotes")), {

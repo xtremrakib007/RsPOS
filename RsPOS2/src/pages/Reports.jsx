@@ -50,7 +50,7 @@ function ReportsInner() {
     setReport({
       title: "Sales report", summary,
       header: ["Date", "Receipt", "Cashier", "Payment", "Total", "Status"],
-      rows: sales.map((s) => [fmtDateOnly(s.createdAt), s.id.slice(0, 8), s.cashierName || "", s.paymentMethod || "", bare(s.total), s.status]),
+      rows: sales.map((s) => [fmtDateOnly(s.createdAt), s.receiptNo || s.id.slice(0, 8), s.cashierName || "", s.paymentMethod || "", bare(s.total), s.status]),
     });
   }
 
@@ -135,7 +135,7 @@ function ReportsInner() {
       title: "Tax report", summary,
       header: ["Date", "Receipt", "Subtotal", "Sales Tax", "Service Tax", "Total tax"],
       rows: sales.filter((s) => Number(s.tax || 0) > 0).map((s) => [
-        fmtDateOnly(s.createdAt), s.id.slice(0, 8), bare(s.subtotal),
+        fmtDateOnly(s.createdAt), s.receiptNo || s.id.slice(0, 8), bare(s.subtotal),
         bare(s.taxBreakdown?.salesTax ?? s.tax ?? 0), bare(s.taxBreakdown?.serviceTax ?? 0), bare(s.tax),
       ]),
     });

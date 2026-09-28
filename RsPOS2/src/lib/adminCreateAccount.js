@@ -27,7 +27,7 @@
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
-import { firebaseConfigObject, db } from "../firebase.js";
+import { firebaseConfigObject, db, withAuthEmulator } from "../firebase.js";
 
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9._-]{1,28})[a-z0-9]$/;
 
@@ -72,7 +72,7 @@ export function isSyntheticEmail(email) {
 export async function createAccountForOther(email, password) {
   const tempApp = initializeApp(firebaseConfigObject, `admin-create-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   try {
-    const tempAuth = getAuth(tempApp);
+    const tempAuth = withAuthEmulator(getAuth(tempApp));
     const cred = await createUserWithEmailAndPassword(tempAuth, email, password);
     const uid = cred.user.uid;
     await signOut(tempAuth); // belt-and-braces; deleteApp below is what actually matters

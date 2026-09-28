@@ -203,7 +203,10 @@ service cloud.firestore {
         // completing a sale — without this, a cashier could never actually
         // finish a checkout.
         allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) ||
-          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['stockQty', 'variants', 'updatedAt', 'updatedBy']));
+          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['stockQty', 'variants', 'updatedAt', 'updatedBy']) &&
+            // A sale only ever LOWERS stock; restocking (refunds, receiving,
+            // adjustments) is done by supervisor+ roles with full rights.
+            request.resource.data.get('stockQty', 0) <= resource.data.get('stockQty', 0));
         allow delete: if isOwnerOrManager(companyId);
       }
 
@@ -355,7 +358,13 @@ service cloud.firestore {
 
       match /sales/{saleId} {
         allow read: if isMember(companyId);
-        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId) &&
+          // Recorded under the person actually ringing it up, as a normal
+          // completed sale with a sane total — a sale can't be created
+          // pre-refunded, back-dated to another cashier, or negative.
+          request.resource.data.cashierId == request.auth.uid &&
+          request.resource.data.status == 'completed' &&
+          request.resource.data.total is number && request.resource.data.total >= 0;
         // voids/refunds must go through update, restricted to owner|manager|supervisor
         allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']);
         allow delete: if false; // sales are never hard-deleted, only refunded
@@ -370,7 +379,13 @@ service cloud.firestore {
       // transaction that writes the sale.
       match /counters/{counterId} {
         allow read: if isMember(companyId);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']);
+        // Receipt numbers only ever step forward by one — no resetting or
+        // skipping back to reuse a receipt number.
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) &&
+          request.resource.data.value == 1;
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) &&
+          request.resource.data.value == resource.data.get('value', 0) + 1;
+        allow delete: if false;
       }
 
       match /quotations/{quoteId} {
@@ -427,11 +442,11 @@ service cloud.firestore {
         // was correctly validating against RM300.
         allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && stampedOnCreate(companyId) &&
           (request.resource.data.status != 'open' ||
-            request.resource.data.openingFloat == (
-              get(/databases/$(database)/documents/companies/$(companyId)).data.openingFloatTarget != null
-                ? get(/databases/$(database)/documents/companies/$(companyId)).data.openingFloatTarget
-                : 200
-            ));
+            // .get() with a default: reading a field that was never set is an
+            // evaluation error in rules (not null), which used to reject every
+            // Open Day for a company that hadn't saved this setting yet.
+            request.resource.data.openingFloat ==
+              get(/databases/$(database)/documents/companies/$(companyId)).data.get('openingFloatTarget', 200));
         allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && preservesAuditFields();
         allow delete: if false;
       }
@@ -527,6 +542,13 @@ service cloud.firestore {
         allow read: if isMember(companyId);
         allow write: if isOwnerOrManager(companyId);
       }
+    }
+
+    // Collection-group lookup of "which companies am I in?" (session.jsx
+    // resolveMemberships → company switcher). A signed-in user may read only
+    // member docs that are their own, in any company.
+    match /{path=**}/members/{memberId} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
     // Fail-safe default: any unlisted/forgotten collection defaults to

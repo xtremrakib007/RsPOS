@@ -21,7 +21,7 @@ function buildRows(sales, creditTx) {
   sales.forEach((s) => {
     const isCredit = s.paymentMethod === "credit";
     rows.push({
-      date: s.createdAt, type: "Sale", ref: s.id.slice(0, 8),
+      date: s.createdAt, type: "Sale", ref: s.receiptNo || s.id.slice(0, 8),
       note: isCredit ? "Credit sale" : `Paid — ${s.paymentMethod || ""}`,
       debit: isCredit ? Number(s.total || 0) : 0, credit: 0, affectsBalance: isCredit,
     });

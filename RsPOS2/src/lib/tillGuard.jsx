@@ -9,6 +9,7 @@
 import React, { useEffect, useState } from "react";
 import { TenantDB } from "./tenantDb.js";
 import { Session } from "./session.jsx";
+import { getTerminalId } from "./terminal.js";
 
 /** Returns the open cashRegisterSessions doc for the current branch, or
  * null. Branch-scoped, but only enforced when BOTH sides actually have a
@@ -23,11 +24,27 @@ import { Session } from "./session.jsx";
  * block," not a mismatch; the filter only actually excludes a till when
  * both sides have a real, different branch selected. */
 export async function getOpenTill() {
-  const branchId = Session.get()?.branchId || null;
   const openSessions = await TenantDB.listDocs("cashRegisterSessions", [
     TenantDB.where("status", "==", "open"),
   ]).catch(() => []);
-  return openSessions.find((s) => !branchId || !s.branchId || s.branchId === branchId) || null;
+  return pickOpenTill(openSessions);
+}
+
+/** Of the company's open till sessions, the one this device should use:
+ * the session opened on THIS terminal, else this device's remembered
+ * register, else any open session in the user's branch (a missing branch
+ * on either side isn't treated as a conflict — see above). Never another
+ * branch's till. Shared by the POS (getOpenTill) and Cash Register. */
+export function pickOpenTill(sessions) {
+  const branchId = Session.get()?.branchId || null;
+  const open = (sessions || []).filter((s) => s.status === "open");
+  const inBranch = open.filter((s) => !branchId || !s.branchId || s.branchId === branchId);
+  const terminalId = getTerminalId();
+  let registerId = null;
+  try { registerId = localStorage.getItem("rspos:registerId"); } catch { /* storage unavailable */ }
+  return inBranch.find((s) => s.terminalId === terminalId)
+    || (registerId && inBranch.find((s) => s.registerId === registerId))
+    || inBranch[0] || null;
 }
 
 /** Hook form for components: resolves once on mount (and whenever the

@@ -2,7 +2,8 @@
 // this site without prompting the cashier on every print (see
 // src/lib/qzTray.js and ../HARDWARE_SETUP.md). The private key never
 // reaches the browser: it lives in Secret Manager as QZ_PRIVATE_KEY and
-// only this function reads it. Only signed-in users can get a signature.
+// only this function reads it. Only an active member of some company (or
+// a superadmin) can get a signature.
 "use strict";
 
 const crypto = require("crypto");
@@ -11,14 +12,25 @@ const { defineSecret } = require("firebase-functions/params");
 const { getFirestore } = require("firebase-admin/firestore");
 
 const QZ_PRIVATE_KEY = defineSecret("QZ_PRIVATE_KEY");
-const db = getFirestore();
 
-exports.qzSign = onCall({ secrets: [QZ_PRIVATE_KEY] }, (request) => {
+/** True when `uid` is an active member of at least one company. Member
+ * docs live at companies/{companyId}/members/{uid} and carry their own
+ * uid as a field (the same collection-group lookup src/lib/session.jsx
+ * uses at login). */
+async function isActiveMember(uid) {
+  const db = getFirestore();
+  const [members, superAdmin] = await Promise.all([
+    db.collectionGroup("members").where("uid", "==", uid).get(),
+    db.doc(`superAdmins/${uid}`).get(),
+  ]);
+  return superAdmin.exists || members.docs.some((d) => d.data()?.active === true);
+}
+
+exports.qzSign = onCall({ secrets: [QZ_PRIVATE_KEY] }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
-  const uid = request.auth.uid;
-  const membershipSnap = await db.collectionGroup("members").where("__name__", "==", uid).limit(1).get();
-  const member = membershipSnap.docs.find((doc) => doc.data()?.active === true);
-  if (!member) throw new HttpsError("permission-denied", "Active company membership required.");
+  if (!(await isActiveMember(request.auth.uid))) {
+    throw new HttpsError("permission-denied", "Active company membership required.");
+  }
   const toSign = request.data?.request;
   if (typeof toSign !== "string" || !toSign || toSign.length > 65536) {
     throw new HttpsError("invalid-argument", "Missing request to sign.");
