@@ -1,23 +1,51 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
-import App from "./App.jsx";
-import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
-import { installCrashReporter } from "./lib/crashReporter.js";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
-installCrashReporter();
+const rootEl = document.getElementById("root");
 
-ReactDOM.createRoot(document.getElementById("root")).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </ErrorBoundary>
-  </React.StrictMode>
-);
+/** Shown instead of a blank page when the app can't even start — most
+ * often a build made without a .env (missing Firebase config). Plain DOM,
+ * since React itself may be what failed to load. */
+function showStartupError(err) {
+  console.error("RsPos failed to start", err);
+  const message = String(err?.message || err || "Unknown error");
+  const missingConfig = /Missing Firebase config/i.test(message);
+  rootEl.innerHTML = `
+    <div style="max-width:520px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.5;color:#1b2420">
+      <h1 style="font-size:22px;margin:0 0 12px">RsPos couldn't start</h1>
+      ${missingConfig
+        ? `<p>This copy of the app was built without its Firebase settings.</p>
+           <p>In the <code>RsPOS2</code> folder, copy <code>.env.example</code> to <code>.env</code>, fill in the values from
+           Firebase console → Project settings → General → Your apps → Web app, then run <code>npm run build</code> and deploy again.</p>`
+        : `<p>Something went wrong while loading the app. Try reloading the page; if it keeps happening, send this message to your administrator:</p>`}
+      <pre style="white-space:pre-wrap;background:#f1f3f2;border:1px solid #d5dbd8;border-radius:8px;padding:12px;font-size:12px"></pre>
+      <button type="button" style="margin-top:12px;padding:10px 16px;border-radius:8px;border:1px solid #0f6e5c;background:#0f6e5c;color:#fff;font-size:15px" onclick="location.reload()">Reload</button>
+    </div>`;
+  rootEl.querySelector("pre").textContent = message;
+}
+
+// Load the app dynamically so an error while its modules initialise (for
+// example firebase.js refusing to start without config) shows a readable
+// message on screen instead of leaving the page blank.
+Promise.all([
+  import("react"),
+  import("react-dom/client"),
+  import("react-router-dom"),
+  import("./App.jsx"),
+  import("./components/ErrorBoundary.jsx"),
+  import("./lib/crashReporter.js"),
+]).then(([React, ReactDOM, { BrowserRouter }, { default: App }, { ErrorBoundary }, { installCrashReporter }]) => {
+  installCrashReporter();
+  ReactDOM.createRoot(rootEl).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
+}).catch(showStartupError);
 
 // Offline app shell (public/service-worker.js). Production builds only —
 // in dev it would cache modules Vite serves fresh on every edit.
