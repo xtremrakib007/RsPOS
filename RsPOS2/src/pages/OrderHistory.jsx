@@ -118,7 +118,11 @@ function OrderHistoryInner() {
                   <td>{s.cashierName || ""}</td>
                   <td>{(s.paymentMethod || "").toUpperCase()}</td>
                   <td className="num money">{fmtMoney(s.total)}</td>
-                  <td><span className={`badge ${s.status === "completed" ? "badge-ok" : "badge-bad"}`}>{s.status}</span></td>
+                  <td>
+                    {s.status === "completed" && s.refundedTotal
+                      ? <span className="badge badge-warn" title={`${fmtMoney(s.refundedTotal)} refunded`}>part-refunded</span>
+                      : <span className={`badge ${s.status === "completed" ? "badge-ok" : "badge-bad"}`}>{s.status}</span>}
+                  </td>
                   <td>{s.einvoiceStatus && s.einvoiceStatus !== "not_required" ? <span className={`badge ${EINVOICE_STATUS_BADGE[s.einvoiceStatus] || "badge-muted"}`}>{EINVOICE_STATUS_LABELS[s.einvoiceStatus] || s.einvoiceStatus}</span> : <span className="hint">—</span>}</td>
                   <td style={{ textAlign: "right" }}><button className="btn btn-sm" type="button" onClick={() => setViewing(s)}>View</button></td>
                 </tr>

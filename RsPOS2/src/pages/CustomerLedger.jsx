@@ -12,6 +12,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney, fmtDate, downloadCsv, debounce, useToast } from "../lib/ui.jsx";
 import { useSession } from "../lib/session.jsx";
 import { sendWhatsAppPaymentReminder } from "../lib/print.js";
+import { paidByMethod, refundEvents } from "../lib/saleMath.js";
 
 function displayName(c) { return c.name || c.companyName || "Unnamed"; }
 function tsOf(v) { return v?.toMillis ? v.toMillis() : +new Date(v || 0); }
@@ -19,11 +20,17 @@ function tsOf(v) { return v?.toMillis ? v.toMillis() : +new Date(v || 0); }
 function buildRows(sales, creditTx) {
   const rows = [];
   sales.forEach((s) => {
-    const isCredit = s.paymentMethod === "credit";
+    const onCredit = paidByMethod(s).credit || 0;
+    const isCredit = onCredit > 0;
     rows.push({
       date: s.createdAt, type: "Sale", ref: s.receiptNo || s.id.slice(0, 8),
       note: isCredit ? "Credit sale" : `Paid — ${s.paymentMethod || ""}`,
-      debit: isCredit ? Number(s.total || 0) : 0, credit: 0, affectsBalance: isCredit,
+      debit: onCredit, credit: 0, affectsBalance: isCredit,
+    });
+    // A refund of a credit sale takes that amount back off the balance.
+    refundEvents(s).forEach((ev) => {
+      const back = Number(ev.byMethod?.credit || 0);
+      if (back > 0) rows.push({ date: ev.at, type: "Refund", ref: s.receiptNo || s.id.slice(0, 8), note: "Credit sale refunded", debit: 0, credit: back, affectsBalance: true });
     });
   });
   creditTx.forEach((t) => {

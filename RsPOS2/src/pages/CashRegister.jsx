@@ -9,6 +9,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { pickOpenTill } from "../lib/tillGuard.jsx";
+import { paidByMethod, refundedInSession } from "../lib/saleMath.js";
 import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { Session, useSession } from "../lib/session.jsx";
@@ -30,34 +31,40 @@ function cashTotal(entries) { return (entries || []).reduce((s, e) => s + Number
 async function salesForSession(session) {
   const tsMs = (t) => (t?.toMillis ? t.toMillis() : t ? new Date(t).getTime() : null);
   const [stamped, byTime] = await Promise.all([
-    TenantDB.listDocs("sales", [TenantDB.where("cashSessionId", "==", session.id), TenantDB.where("status", "==", "completed")]).catch(() => []),
+    // Refunded sales too: a sale refunded later still took money in this
+    // session; takingsByMethod() subtracts only refunds made in this session.
+    TenantDB.listDocs("sales", [TenantDB.where("cashSessionId", "==", session.id)]).catch(() => []),
     TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", session.createdAt), TenantDB.where("status", "==", "completed")]).catch(() => []),
   ]);
   const closedAt = tsMs(session.closedAt);
   const legacy = byTime.filter((s) => !s.cashSessionId && !s.terminalId
     && (!session.branchId || !s.branchId || s.branchId === session.branchId)
     && (!closedAt || tsMs(s.createdAt) <= closedAt));
-  return [...stamped, ...legacy];
+  // A sale fully refunded before refund history existed has no record of
+  // when its money went back — leave it out, as cash-up always did.
+  const current = stamped.filter((x) => x.status === "completed" || (x.status === "refunded" && Array.isArray(x.refunds) && x.refunds.length));
+  return [...current, ...legacy];
 }
 
-async function salesSummaryFor(session) {
-  const sales = await salesForSession(session);
+/** Takings of one till session per payment method: each sale's payments,
+ * less money refunded from it while this same session was open (a refund
+ * from a later session is a cash-out on that later drawer instead). */
+function takingsByMethod(sales, session) {
   const byMethod = {};
-  const add = (method, amount) => { byMethod[method] = +((byMethod[method] || 0) + amount).toFixed(2); };
-  sales.forEach((s) => {
-    if (s.paymentMethod === "split") (s.splits || []).forEach((sp) => add(sp.method, Number(sp.amount || 0)));
-    else add(s.paymentMethod, Number(s.total || 0));
-  });
+  for (const s of sales) {
+    for (const [m, v] of Object.entries(paidByMethod(s))) {
+      byMethod[m] = +((byMethod[m] || 0) + v - refundedInSession(s, m, session.id)).toFixed(2);
+    }
+  }
   return byMethod;
 }
 
+async function salesSummaryFor(session) {
+  return takingsByMethod(await salesForSession(session), session);
+}
+
 async function expectedCashFor(session) {
-  const sales = await salesForSession(session);
-  const cashSales = sales.reduce((sum, s) => {
-    if (s.paymentMethod === "cash") return sum + Number(s.total || 0);
-    if (s.paymentMethod === "split") return sum + (s.splits || []).filter((sp) => sp.method === "cash").reduce((x, sp) => x + Number(sp.amount || 0), 0);
-    return sum;
-  }, 0);
+  const cashSales = takingsByMethod(await salesForSession(session), session).cash || 0;
   return Number(session.openingFloat || 0) + cashSales + cashTotal(session.cashIn) - cashTotal(session.cashOut);
 }
 

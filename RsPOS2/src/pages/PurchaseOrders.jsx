@@ -12,6 +12,7 @@ import { useSession, Session } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
+import { planStockChanges, stockVariantId } from "../lib/checkout.js";
 
 function statusClass(status) {
   return { draft: "badge-muted", ordered: "badge-warn", received: "badge-ok", cancelled: "badge-bad" }[status] || "badge-muted";
@@ -23,7 +24,7 @@ function ViewOrderModal({ order, onClose }) {
       <table><thead><tr><th>Product</th><th className="num">Qty</th><th className="num">Unit cost</th><th className="num">Line total</th></tr></thead>
         <tbody>
           {order.lines.map((l, i) => (
-            <tr key={i}><td>{l.name}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
+            <tr key={i}><td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
           ))}
         </tbody>
       </table>
@@ -40,12 +41,20 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
   const [error, setError] = useState("");
   const total = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitCost || 0), 0);
 
+  const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+  const lineFor = (p) => ({ productId: p.id, variantId: p.variants?.length ? p.variants[0].id : null, qty: 1, unitCost: p.costPrice || 0 });
+
   function addLine() {
     if (!products.length) { toast.err("Add a product first."); return; }
-    setLines([...lines, { productId: products[0].id, qty: 1, unitCost: products[0].costPrice || 0 }]);
+    setLines([...lines, lineFor(products[0])]);
   }
   function updateLine(i, patch) {
-    setLines(lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+    setLines(lines.map((l, idx) => {
+      if (idx !== i) return l;
+      // Switching product resets the variant and cost to that product's.
+      if (patch.productId && patch.productId !== l.productId) return { ...lineFor(productById[patch.productId]), qty: l.qty };
+      return { ...l, ...patch };
+    }));
   }
   function removeLine(i) {
     setLines(lines.filter((_, idx) => idx !== i));
@@ -53,11 +62,17 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
 
   async function save() {
     if (!lines.length) { setError("Add at least one product."); return; }
+    if (lines.some((l) => !(Number(l.qty) > 0))) { setError("Every line needs a quantity above 0."); return; }
+    if (lines.some((l) => productById[l.productId]?.variants?.length && !l.variantId)) { setError("Choose a size/variant for each product that has variants."); return; }
     const supplier = suppliers.find((s) => s.id === supplierId);
     const payload = {
       supplierId, supplierName: supplier?.name || "",
       status: "ordered",
-      lines: lines.map((l) => ({ productId: l.productId, name: products.find((p) => p.id === l.productId)?.name || "", qty: l.qty, unitCost: l.unitCost })),
+      lines: lines.map((l) => {
+        const p = productById[l.productId];
+        const v = l.variantId ? (p?.variants || []).find((x) => x.id === l.variantId) : null;
+        return { productId: l.productId, variantId: v?.id || null, variantLabel: v?.label || null, name: p?.name || "", qty: Number(l.qty), unitCost: l.unitCost };
+      }),
       total,
     };
     try {
@@ -83,7 +98,15 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
               {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
-          <div className="field"><label>Qty</label><input type="number" min="1" value={l.qty || 1} onChange={(e) => updateLine(i, { qty: parseInt(e.target.value) || 0 })} /></div>
+          {productById[l.productId]?.variants?.length > 0 && (
+            <div className="field"><label>Variant</label>
+              <select value={l.variantId || ""} onChange={(e) => updateLine(i, { variantId: e.target.value || null })}>
+                {productById[l.productId].variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="field"><label>Qty{["kg", "g"].includes(String(productById[l.productId]?.unit || "").toLowerCase()) ? ` (${productById[l.productId].unit})` : ""}</label>
+            <input type="number" min="0" step="any" value={l.qty ?? ""} onChange={(e) => updateLine(i, { qty: e.target.value === "" ? "" : parseFloat(e.target.value) })} /></div>
           <div className="field"><label>Unit cost</label><input type="number" step="0.01" value={l.unitCost ?? ""} onChange={(e) => updateLine(i, { unitCost: parseFloat(e.target.value) || 0 })} /></div>
           <button className="btn btn-sm btn-ghost" type="button" onClick={() => removeLine(i)}>&#10005;</button>
         </div>
@@ -126,38 +149,43 @@ function PurchaseOrdersInner() {
         if (!poSnap.exists() || poSnap.data().status !== "ordered") throw new Error("This order can no longer be received.");
 
         // One read and ONE write per product, even if the PO lists the same
-        // product on several lines — separate writes from the same snapshot
-        // would overwrite each other and receive only the last line.
+        // product (or several of its variants) on several lines — separate
+        // writes from the same snapshot would overwrite each other.
         const productIds = [...new Set(order.lines.map((l) => l.productId))];
         const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
-        const work = new Map();
-        productSnaps.forEach((snap, i) => {
-          if (snap.exists()) work.set(productIds[i], { stock: Number(snap.data().stockQty || 0), cost: Number(snap.data().costPrice || 0) });
-        });
+        const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
+        const plan = planStockChanges(order.lines, dataById, +1);
 
-        order.lines.forEach((l) => {
-          const w = work.get(l.productId);
-          if (!w) return;
+        // Weighted-average cost: stock already on hand at its cost plus this
+        // delivery at the PO's unit cost. Keeps Dashboard/Reports profit right
+        // as supplier prices change. A zero/blank cost is ignored.
+        const cost = new Map();
+        dataById.forEach((d, id) => {
+          const variants = d.variants || [];
+          const onHand = variants.length ? variants.reduce((n, v) => n + Number(v.stockQty || 0), 0) : Number(d.stockQty || 0);
+          cost.set(id, { onHand: Math.max(0, onHand), cost: Number(d.costPrice || 0) });
+        });
+        order.lines.forEach((l, i) => {
+          const c = cost.get(l.productId);
+          if (!c) return;
           const qty = Number(l.qty) || 0;
           const unitCost = Number(l.unitCost);
-          // Weighted-average cost: existing stock at its cost plus this
-          // delivery at the PO's unit cost. Keeps Dashboard/Reports profit
-          // right as supplier prices change. A zero/blank cost is ignored.
-          if (qty > 0 && unitCost > 0) {
-            const base = Math.max(0, w.stock);
-            w.cost = base > 0 ? +(((base * w.cost) + (qty * unitCost)) / (base + qty)).toFixed(4) : unitCost;
-          }
-          w.stock = +(w.stock + qty).toFixed(3);
+          if (qty > 0 && unitCost > 0) c.cost = c.onHand > 0 ? +(((c.onHand * c.cost) + (qty * unitCost)) / (c.onHand + qty)).toFixed(4) : unitCost;
+          c.onHand += qty;
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
-            companyId, branchId: s.branchId || null, productId: l.productId, variantId: null,
-            productName: l.name, type: "purchase", qtyChange: qty, resultingStock: w.stock,
+            companyId, branchId: s.branchId || null, productId: l.productId, variantId: stockVariantId(l),
+            productName: l.name, type: "purchase", qtyChange: qty, resultingStock: plan.resulting[i] ?? null,
             purchaseOrderId: order.id, createdAt: TenantDB.serverTimestamp(), createdBy: s.uid,
           });
         });
         productIds.forEach((id, i) => {
-          const w = work.get(id);
-          if (w) tx.update(productRefs[i], { stockQty: w.stock, costPrice: w.cost, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid });
+          const w = plan.work.get(id);
+          if (!w) return;
+          const patch = { costPrice: cost.get(id).cost, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid };
+          if (w.touchedTop) patch.stockQty = w.stockQty;
+          if (w.touchedVariants) patch.variants = w.variants;
+          tx.update(productRefs[i], patch);
         });
 
         tx.set(TenantDB.doc(TenantDB.companyCollection("goodsReceivedNotes")), {

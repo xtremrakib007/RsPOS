@@ -11,11 +11,76 @@ import { useNavigate } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
-import { useToast, fmtMoney, fmtDate, debounce } from "../lib/ui.jsx";
+import { Modal, useToast, fmtMoney, fmtDate, debounce } from "../lib/ui.jsx";
 import { Cart } from "../lib/cart.jsx";
-import { refundSale } from "../lib/checkout.js";
+import { refundSaleLines } from "../lib/checkout.js";
+import { refundableLines, planRefund, saleNet } from "../lib/saleMath.js";
 import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
+
+/** Pick which items (and how many of each) to refund. Every line starts
+ * at its full remaining quantity, so "Refund" with no changes refunds the
+ * rest of the sale; lower a quantity to 0 to keep that item. */
+function RefundModal({ sale, exchange, onClose, onDone }) {
+  const toast = useToast();
+  const rows = refundableLines(sale).filter((r) => r.remaining > 0);
+  const [qtys, setQtys] = useState(() => Object.fromEntries(rows.map((r) => [r.index, r.remaining])));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const selections = rows.map((r) => ({ index: r.index, qty: Number(qtys[r.index]) || 0 })).filter((x) => x.qty > 0);
+  let plan = null;
+  let planError = "";
+  try { plan = selections.length ? planRefund(sale, selections) : null; } catch (e) { planError = e.message; }
+
+  async function submit() {
+    if (!plan) { toast.err(planError || "Choose at least one item to refund."); return; }
+    setBusy(true);
+    try {
+      const res = await refundSaleLines(sale.id, selections, { reason });
+      onDone(res);
+    } catch (e) {
+      toast.err("Refund failed: " + e.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`${exchange ? "Exchange" : "Refund"} — ${sale.receiptNo || sale.id.slice(0, 8)}`} wide onClose={onClose}>
+      <p className="hint">Set how many of each item the customer is returning. Items set to 0 stay sold.</p>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Item</th><th className="num">Sold</th><th className="num">Left to refund</th><th className="num">Refund qty</th><th className="num">Value</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.index}>
+              <td>{r.line.name}{r.line.variantLabel ? ` (${r.line.variantLabel})` : ""}</td>
+              <td className="num">{r.qty}</td>
+              <td className="num">{r.remaining}</td>
+              <td className="num" style={{ width: 110 }}>
+                <input type="number" min="0" max={r.remaining} step={Number.isInteger(r.remaining) ? 1 : 0.001} value={qtys[r.index]}
+                  aria-label={`Refund quantity for ${r.line.name}`}
+                  onChange={(e) => setQtys({ ...qtys, [r.index]: e.target.value })} />
+              </td>
+              <td className="num money">{fmtMoney(r.unitValue * (Number(qtys[r.index]) || 0))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div>
+      <div className="field" style={{ marginTop: 12 }}><label>Reason (optional)</label><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. damaged, wrong size" /></div>
+      {planError && <div className="error-banner">{planError}</div>}
+      {plan && (
+        <div className="info-banner">
+          Refund <strong className="money">{fmtMoney(plan.amount)}</strong>
+          {" — "}{Object.entries(plan.byMethod).filter(([, v]) => v > 0).map(([m, v]) => `${m} ${fmtMoney(v)}`).join(", ")}
+          {plan.closesSale ? ". This refunds the rest of the sale." : `. ${fmtMoney(saleNet(sale) - plan.amount)} stays sold.`}
+        </div>
+      )}
+      <button className="btn btn-danger btn-block" type="button" disabled={busy || !plan} onClick={submit}>
+        {busy ? "Refunding…" : exchange ? "Refund & start exchange sale" : "Refund"}
+      </button>
+    </Modal>
+  );
+}
 
 function RefundsInner() {
   const toast = useToast();
@@ -25,6 +90,7 @@ function RefundsInner() {
   const [term, setTerm] = useState("");
   const [termInput, setTermInput] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [refunding, setRefunding] = useState(null); // { sale, exchange }
   const searchInputRef = useRef(null);
 
   useEffect(() => {
@@ -48,26 +114,16 @@ function RefundsInner() {
         (s.cashierName || "").toLowerCase().includes(term.toLowerCase()))
     : sales;
 
-  async function doRefund(saleId) {
-    if (!confirm("Refund this sale in full? Stock will be restored and any loyalty points or credit reversed.")) return;
-    try {
-      await refundSale(saleId);
-      toast.ok("Sale refunded");
-    } catch (err) {
-      toast.err("Refund failed: " + err.message);
-    }
-  }
-
-  async function doExchange(sale) {
-    if (!confirm("Refund this sale and start a new sale for the exchange?")) return;
-    try {
-      await refundSale(sale.id);
+  function refundDone(res, { sale, exchange }) {
+    setRefunding(null);
+    const note = res.cashOutRecorded ? " Cash recorded as paid out of this drawer." : "";
+    if (exchange) {
       Cart.clear();
       if (sale.customerId) Cart.setCustomer(sale.customerId);
-      toast.ok("Refunded — starting the exchange sale");
+      toast.ok(`Refunded ${fmtMoney(res.amount)} — starting the exchange sale.${note}`);
       navigate("/pos");
-    } catch (err) {
-      toast.err("Refund failed: " + err.message);
+    } else {
+      toast.ok(`Refunded ${fmtMoney(res.amount)}${res.closesSale ? " — sale fully refunded" : ""}.${note}`);
     }
   }
 
@@ -101,12 +157,16 @@ function RefundsInner() {
                   <td>{fmtDate(s.createdAt)}</td>
                   <td>{(s.lines || []).length}</td>
                   <td className="num money">{fmtMoney(s.total)}</td>
-                  <td><span className={`badge ${s.status === "completed" ? "badge-ok" : "badge-bad"}`}>{s.status}</span></td>
+                  <td>
+                    {s.status === "completed" && s.refundedTotal
+                      ? <span className="badge badge-warn" title={`${fmtMoney(s.refundedTotal)} refunded`}>part-refunded</span>
+                      : <span className={`badge ${s.status === "completed" ? "badge-ok" : "badge-bad"}`}>{s.status}</span>}
+                  </td>
                   <td style={{ textAlign: "right" }}>
                     {s.status === "completed" && (
                       <>
-                        <button className="btn btn-sm btn-danger" type="button" onClick={() => doRefund(s.id)}>Refund</button>{" "}
-                        <button className="btn btn-sm" type="button" onClick={() => doExchange(s)}>Exchange</button>
+                        <button className="btn btn-sm btn-danger" type="button" onClick={() => setRefunding({ sale: s, exchange: false })}>Refund</button>{" "}
+                        <button className="btn btn-sm" type="button" onClick={() => setRefunding({ sale: s, exchange: true })}>Exchange</button>
                       </>
                     )}
                   </td>
@@ -116,6 +176,10 @@ function RefundsInner() {
           </table></div>
         )}
       </div>
+      {refunding && (
+        <RefundModal sale={refunding.sale} exchange={refunding.exchange}
+          onClose={() => setRefunding(null)} onDone={(res) => refundDone(res, refunding)} />
+      )}
       {scanning && (
         <CameraScannerModal
           onScan={(code) => { setTermInput(code); setTerm(code); toast.ok("Scanned — showing matching sale(s)"); setScanning(false); }}

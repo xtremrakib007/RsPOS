@@ -8,6 +8,7 @@ import { Shell } from "../components/Shell.jsx";
 import { useSession, landingPageFor } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney } from "../lib/ui.jsx";
+import { saleNet, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
 
 function startOfToday() {
   const d = new Date();
@@ -37,20 +38,17 @@ async function loadKpis() {
   const costByProduct = {};
   products.forEach((p) => { costByProduct[p.id] = Number(p.costPrice || 0); });
 
-  const totalToday = salesToday.reduce((sum, s) => sum + Number(s.total || 0), 0);
-  const profitToday = salesToday.reduce((sum, s) => {
-    const cost = (s.lines || []).reduce((c, l) => c + (costByProduct[l.productId] || 0) * l.qty, 0);
-    return sum + (Number(s.subtotal || 0) - cost);
-  }, 0);
+  const totalToday = salesToday.reduce((sum, s) => sum + saleNet(s), 0);
+  const profitToday = salesToday.reduce((sum, s) => sum + (netSubtotal(s) - netCost(s, costByProduct)), 0);
   const stockValue = products.reduce((sum, p) => sum + stockQtyOf(p) * Number(p.costPrice || 0), 0);
   const lowStock = products.filter((p) => stockQtyOf(p) <= Number(p.reorderLevel ?? 0));
 
   const qtyByProduct = {};
-  salesWeek.forEach((s) => (s.lines || []).forEach((l) => { qtyByProduct[l.name] = (qtyByProduct[l.name] || 0) + l.qty; }));
+  salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => { qtyByProduct[l.name] = (qtyByProduct[l.name] || 0) + netQty(s, i); }));
   const topSellers = Object.entries(qtyByProduct).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
   const spendByCustomer = {};
-  salesWeek.forEach((s) => { if (s.customerId) spendByCustomer[s.customerId] = (spendByCustomer[s.customerId] || 0) + Number(s.total || 0); });
+  salesWeek.forEach((s) => { if (s.customerId) spendByCustomer[s.customerId] = (spendByCustomer[s.customerId] || 0) + saleNet(s); });
   const custById = Object.fromEntries(customers.map((c) => [c.id, c]));
   const topCustomers = Object.entries(spendByCustomer).sort((a, b) => b[1] - a[1]).slice(0, 6);
 

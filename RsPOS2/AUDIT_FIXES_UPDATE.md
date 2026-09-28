@@ -92,13 +92,36 @@ and re-run.
 - Purchase-order receiving now updates cost price as a weighted average.
 - POS "Exchange" opens Refunds (where Exchange lives) instead of a notice.
 
-## Still open (features, not fixed here)
+## Follow-up — partial refunds and variant receiving
 
-- Partial / line-level refunds (refunds are whole-sale only).
-- Receiving stock into product variants from a purchase order.
+- **Partial refunds.** Refunds → Refund (or Exchange) now opens a window
+  listing each item with how many are left to refund; set the quantities
+  and it shows the money back per payment method before confirming. A sale
+  stays "completed" (shown as *part-refunded*) until every unit is back.
+  Each unit's refund value includes its share of promotions, tax and any
+  points discount, so refunding everything always adds up exactly to what
+  was paid. Earned points are reversed in proportion; points spent on a
+  reward come back when the sale is fully refunded. Credit sales lower the
+  customer's balance. Cash refunded in the sale's own till session lowers
+  that session's expected cash; from a later session it's recorded as a
+  cash-out on the current drawer. Reports, Dashboard, Customers, Cash
+  Book and Customer Ledger all use net-of-refund figures (shared helpers
+  in `src/lib/saleMath.js`); Cash Book and Customer Ledger also show the
+  refunds themselves, and Cash Book now counts the cash part of splits.
+- **Cost at time of sale.** Each sale line records its unit cost, so
+  Profit & Loss and the Dashboard's gross profit don't shift when a
+  product's cost price changes later.
+- **Purchase orders into variants.** PO lines for products with variants
+  pick the size/colour, and receiving and supplier returns update that
+  variant's stock. Quantities can be decimals (12.5 kg). Supplier returns
+  track what's left per product *and* variant, and can't return more than
+  is in stock.
+
+## Still open (need a decision, not fixed here)
+
 - True per-branch stock (stock is company-wide).
 - Checkout still runs in the browser; the rules above limit abuse, but a
   server-side checkout (Cloud Function) is the complete fix for price
-  tampering by a modified client.
+  tampering by a modified client — at the cost of offline selling.
 - Home Delivery tile, e-Invoice signing and the other items listed in
   `FEATURE_GAP_ROADMAP.md` / `EINVOICE_SST_UPDATE.md`.

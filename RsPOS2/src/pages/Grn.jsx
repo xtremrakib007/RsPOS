@@ -16,7 +16,7 @@ function ViewGrnModal({ g, onClose }) {
       <table><thead><tr><th>Product</th><th className="num">Qty received</th><th className="num">Unit cost</th><th className="num">Line total</th></tr></thead>
         <tbody>
           {g.lines.map((l, i) => (
-            <tr key={i}><td>{l.name}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
+            <tr key={i}><td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
           ))}
         </tbody>
       </table>

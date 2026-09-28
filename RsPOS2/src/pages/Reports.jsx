@@ -8,6 +8,7 @@ import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney, fmtDateOnly, downloadCsv, useToast } from "../lib/ui.jsx";
 import { downloadXlsx } from "../lib/xlsxExport.js";
+import { saleNet, saleRefunded, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
 
 const TABS = [
   ["sales", "Sales"], ["inventory", "Inventory"], ["purchases", "Purchases"],
@@ -39,7 +40,7 @@ function ReportsInner() {
     const { fromDate, toDate } = dateRange();
     const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
     const completed = sales.filter((s) => s.status === "completed");
-    const revenue = completed.reduce((s, x) => s + Number(x.total || 0), 0);
+    const revenue = completed.reduce((s, x) => s + saleNet(x), 0);
     const summary = (
       <div className="grid grid-3" style={{ marginBottom: 14 }}>
         <div className="stat"><div className="stat-label">Revenue</div><div className="stat-value money">{fmtMoney(revenue)}</div></div>
@@ -49,8 +50,8 @@ function ReportsInner() {
     );
     setReport({
       title: "Sales report", summary,
-      header: ["Date", "Receipt", "Cashier", "Payment", "Total", "Status"],
-      rows: sales.map((s) => [fmtDateOnly(s.createdAt), s.receiptNo || s.id.slice(0, 8), s.cashierName || "", s.paymentMethod || "", bare(s.total), s.status]),
+      header: ["Date", "Receipt", "Cashier", "Payment", "Total", "Refunded", "Status"],
+      rows: sales.map((s) => [fmtDateOnly(s.createdAt), s.receiptNo || s.id.slice(0, 8), s.cashierName || "", s.paymentMethod || "", bare(s.total), saleRefunded(s) ? bare(saleRefunded(s)) : "", s.status === "completed" && s.refundedTotal ? "part-refunded" : s.status]),
     });
   }
 
@@ -88,8 +89,8 @@ function ReportsInner() {
       TenantDB.listDocs("expenses", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
     ]);
     const costByProduct = Object.fromEntries(products.map((p) => [p.id, Number(p.costPrice || 0)]));
-    const revenue = sales.reduce((s, x) => s + Number(x.subtotal || 0), 0);
-    const cogs = sales.reduce((s, x) => s + (x.lines || []).reduce((c, l) => c + (costByProduct[l.productId] || 0) * l.qty, 0), 0);
+    const revenue = sales.reduce((s, x) => s + netSubtotal(x), 0);
+    const cogs = sales.reduce((s, x) => s + netCost(x, costByProduct), 0);
     const grossProfit = revenue - cogs;
     const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
     const netProfit = grossProfit - totalExpenses;
@@ -151,7 +152,7 @@ function ReportsInner() {
     sales.forEach((s) => {
       const key = s.branchId || "unknown";
       if (!byBranch[key]) byBranch[key] = { revenue: 0, tx: 0 };
-      byBranch[key].revenue += Number(s.total || 0);
+      byBranch[key].revenue += saleNet(s);
       byBranch[key].tx += 1;
     });
     const branchName = Object.fromEntries(branches.map((b) => [b.id, b.name]));
@@ -183,11 +184,12 @@ function ReportsInner() {
       const b = byCashier[key];
       if (s.status === "completed") {
         b.sales += 1;
-        b.revenue += Number(s.total || 0);
-        b.items += (s.lines || []).reduce((n, l) => n + Number(l.qty || 0), 0);
-      } else if (s.status === "refunded") {
+        b.revenue += saleNet(s);
+        b.items += (s.lines || []).reduce((n, l, i) => n + netQty(s, i), 0);
+      }
+      if (saleRefunded(s) > 0) {
         b.refunds += 1;
-        b.refundAmount += Number(s.total || 0);
+        b.refundAmount += saleRefunded(s);
       }
     });
     const rows = Object.values(byCashier).sort((a, b) => b.revenue - a.revenue);
@@ -247,7 +249,7 @@ function ReportsInner() {
       const { fromDate, toDate } = dateRange();
       const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]);
       const spendById = {};
-      sales.forEach((s) => { if (s.customerId) spendById[s.customerId] = (spendById[s.customerId] || 0) + Number(s.total || 0); });
+      sales.forEach((s) => { if (s.customerId) spendById[s.customerId] = (spendById[s.customerId] || 0) + saleNet(s); });
       const ranked = customers
         .map((c) => ({ c, spend: spendById[c.id] || 0, orders: sales.filter((s) => s.customerId === c.id).length }))
         .filter((r) => r.spend > 0)
