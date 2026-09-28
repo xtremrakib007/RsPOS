@@ -203,7 +203,7 @@ service cloud.firestore {
         // completing a sale — without this, a cashier could never actually
         // finish a checkout.
         allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) ||
-          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['stockQty', 'variants', 'updatedAt', 'updatedBy']) &&
+          (hasRole(companyId, ['cashier', 'sales_rep']) && onlyTouches(['stockQty', 'branchStock', 'variants', 'updatedAt', 'updatedBy']) &&
             // A sale only ever LOWERS stock; restocking (refunds, receiving,
             // adjustments) is done by supervisor+ roles with full rights.
             request.resource.data.get('stockQty', 0) <= resource.data.get('stockQty', 0));

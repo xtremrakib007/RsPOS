@@ -9,6 +9,8 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney, fmtDateOnly, downloadCsv, useToast } from "../lib/ui.jsx";
 import { downloadXlsx } from "../lib/xlsxExport.js";
 import { saleNet, saleRefunded, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
+import { branchTotal, companyTotal } from "../lib/stock.js";
+import { loadStockContext } from "../lib/stockOps.js";
 
 const TABS = [
   ["sales", "Sales"], ["inventory", "Inventory"], ["purchases", "Purchases"],
@@ -56,15 +58,19 @@ function ReportsInner() {
   }
 
   async function loadInventory() {
-    const products = await TenantDB.listDocs("products", [TenantDB.orderBy("name")]);
-    const totalValue = products.reduce((s, p) => s + (Number(p.costPrice || 0) * (p.variants?.length ? p.variants.reduce((x, v) => x + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0))), 0);
+    const [products, { branches, homeId }] = await Promise.all([
+      TenantDB.listDocs("products", [TenantDB.orderBy("name")]),
+      loadStockContext(),
+    ]);
+    const multi = branches.length > 1;
+    const totalValue = products.reduce((s, p) => s + Number(p.costPrice || 0) * companyTotal(p), 0);
     const summary = <p className="hint">As of now (inventory is a live snapshot, not date-ranged). Total stock value at cost: <strong className="money">{fmtMoney(totalValue)}</strong></p>;
     setReport({
       title: "Inventory report", summary,
-      header: ["Product", "SKU", "Stock", "Reorder level", "Cost", "Stock value"],
+      header: ["Product", "SKU", ...(multi ? branches.map((b) => b.name) : []), multi ? "Total" : "Stock", "Reorder level", "Cost", "Stock value"],
       rows: products.map((p) => {
-        const stock = p.variants?.length ? p.variants.reduce((x, v) => x + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
-        return [p.name, p.sku || "", stock, p.reorderLevel ?? 0, bare(p.costPrice || 0), bare(stock * (p.costPrice || 0))];
+        const stock = companyTotal(p);
+        return [p.name, p.sku || "", ...(multi ? branches.map((b) => branchTotal(p, b.id, homeId)) : []), stock, p.reorderLevel ?? 0, bare(p.costPrice || 0), bare(stock * (p.costPrice || 0))];
       }),
     });
   }

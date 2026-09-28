@@ -6,7 +6,7 @@
 // with its own barcode), plus bulk-receiving unit conversions and a
 // spreadsheet bulk-import flow.
 import React, { useEffect, useRef, useState } from "react";
-import { writeBatch, serverTimestamp } from "firebase/firestore";
+import { writeBatch, serverTimestamp, doc, getDoc, runTransaction } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
@@ -17,6 +17,8 @@ import { db, storage } from "../firebase.js";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
 import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
 import { TAX_CATEGORIES } from "../lib/taxEngine.js";
+import { bucketFor } from "../lib/stock.js";
+import { homeBranchFor } from "../lib/checkout.js";
 
 const IMPORT_COLUMNS = ["name", "sku", "barcode", "plu", "category", "brand", "unit", "costPrice", "price", "wholesalePrice", "taxCategory", "taxRateOverride", "supplierName", "reorderLevel", "stockQty"];
 
@@ -37,12 +39,14 @@ function pluInUse(products, code, excludeId) {
   return products.some((p) => p.id !== excludeId && p.plu === code);
 }
 
-function VariantRow({ v, onChange, onRemove }) {
+function VariantRow({ v, existing, onChange, onRemove }) {
   return (
     <div className="field-row" style={{ alignItems: "flex-end" }}>
       <div className="field"><label>Label</label><input value={v.label || ""} placeholder="e.g. Red / Large" onChange={(e) => onChange({ ...v, label: e.target.value })} /></div>
       <div className="field"><label>Price override</label><input type="number" step="0.01" value={v.priceOverride ?? ""} placeholder="base price" onChange={(e) => onChange({ ...v, priceOverride: e.target.value })} /></div>
-      <div className="field"><label>Stock</label><input type="number" value={v.stockQty ?? 0} onChange={(e) => onChange({ ...v, stockQty: e.target.value })} /></div>
+      {existing
+        ? <div className="field"><label>Stock</label><input value={v.stockQty ?? 0} disabled title="Change stock from Inventory (adjust or transfer)" /></div>
+        : <div className="field"><label>Opening stock</label><input type="number" step="any" value={v.stockQty ?? 0} onChange={(e) => onChange({ ...v, stockQty: e.target.value })} /></div>}
       <div className="field"><label>Barcode</label><input className="mono" value={v.barcode || ""} placeholder="optional" onChange={(e) => onChange({ ...v, barcode: e.target.value })} /></div>
       <button className="btn btn-sm btn-ghost" type="button" onClick={onRemove}>&#x2715;</button>
     </div>
@@ -103,7 +107,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       ...v,
       label: (v.label || "").trim(),
       priceOverride: v.priceOverride === "" || v.priceOverride == null ? null : parseFloat(v.priceOverride),
-      stockQty: parseInt(v.stockQty, 10) || 0,
+      stockQty: Number(v.stockQty) || 0,
       barcode: (v.barcode || "").trim(),
     }));
     const cleanUnitConversions = unitConversions
@@ -131,8 +135,34 @@ function ProductEditor({ product, products, suppliers, onClose }) {
     setSaving(true);
     try {
       let id = product?.id;
-      if (isNew) id = await TenantDB.createDoc("products", payload);
-      else await TenantDB.updateDocById("products", id, payload);
+      // Opening stock lands in the user's branch (or the home branch).
+      const companySnap = await getDoc(doc(db, "companies", session.companyId)).catch(() => null);
+      const homeId = await homeBranchFor(session.companyId, companySnap?.data?.() || {});
+      const bucket = bucketFor(session.branchId || homeId);
+      if (isNew) {
+        payload.branchStock = payload.stockQty ? { [bucket]: payload.stockQty } : {};
+        payload.variants = payload.variants.map((v) => ({ ...v, branchStock: v.stockQty ? { [bucket]: v.stockQty } : {} }));
+        id = await TenantDB.createDoc("products", payload);
+      } else {
+        // Stock is never set from this form once a product exists (it's
+        // per branch — Inventory adjusts/transfers it). Re-read the product
+        // in a transaction so variants keep their CURRENT stock, not the
+        // numbers from when this form was opened (sales since then would
+        // otherwise be undone); only brand-new variants take opening stock.
+        const ref = doc(db, "companies", session.companyId, "products", id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          const cur = snap.exists() ? snap.data() : {};
+          const curVariants = Object.fromEntries((cur.variants || []).map((v) => [v.id, v]));
+          const { stockQty: _ignored, ...rest } = payload;
+          rest.variants = payload.variants.map((v) => {
+            const was = curVariants[v.id];
+            if (was) return { ...v, stockQty: was.stockQty ?? 0, ...(was.branchStock ? { branchStock: was.branchStock } : {}) };
+            return { ...v, branchStock: v.stockQty ? { [bucket]: v.stockQty } : {} };
+          });
+          tx.update(ref, { ...rest, updatedAt: serverTimestamp(), updatedBy: session.uid });
+        });
+      }
 
       if (pendingImageFile) {
         const path = `companies/${session.companyId}/products/${id}/image.jpg`;
@@ -191,7 +221,9 @@ function ProductEditor({ product, products, suppliers, onClose }) {
         </div>
         <div className="field"><label>Minimum stock</label><input type="number" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} /></div>
         {!variants.length
-          ? <div className="field"><label>Opening / current stock</label><input type="number" value={stockQty} onChange={(e) => setStockQty(e.target.value)} /></div>
+          ? (isNew
+            ? <div className="field"><label>Opening stock</label><input type="number" step="any" value={stockQty} onChange={(e) => setStockQty(e.target.value)} /></div>
+            : <div className="field"><label>Stock (all branches)</label><input value={stockQty} disabled title="Change stock from Inventory (adjust or transfer)" /></div>)
           : <div className="field"><label>Stock</label><input value="tracked per variant below" disabled /></div>}
       </div>
       <div className="checkbox-row"><input type="checkbox" id="pe-track-serials" checked={trackSerials} onChange={(e) => setTrackSerials(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-track-serials">Track by serial number (Inventory &gt; Serials)</label></div>
@@ -210,7 +242,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       </div>
 
       <h3 style={{ marginTop: 16 }}>Variants <span className="hint">(leave empty for a simple product — Size, Colour, Weight, Pack Size, Carton, Unit)</span></h3>
-      {variants.map((v, i) => <VariantRow key={v.id || i} v={v} onChange={(next) => updateVariant(i, next)} onRemove={() => removeVariant(i)} />)}
+      {variants.map((v, i) => <VariantRow key={v.id || i} v={v} existing={!isNew && (product?.variants || []).some((x) => x.id === v.id)} onChange={(next) => updateVariant(i, next)} onRemove={() => removeVariant(i)} />)}
       <button className="btn btn-sm" type="button" onClick={addVariant}>+ Add variant</button>
 
       {error && <div className="error-banner">{error}</div>}
@@ -261,6 +293,8 @@ function mapRow(raw, rowNum, suppliers) {
  * batch limit is 500 — 400 leaves headroom). */
 async function bulkCreateProducts(rows) {
   const s = Session.get();
+  const companySnap = await getDoc(doc(db, "companies", s.companyId)).catch(() => null);
+  const bucket = bucketFor(s.branchId || await homeBranchFor(s.companyId, companySnap?.data?.() || {}));
   const CHUNK = 400;
   let created = 0;
   for (let i = 0; i < rows.length; i += CHUNK) {
@@ -269,7 +303,7 @@ async function bulkCreateProducts(rows) {
     for (const row of chunk) {
       const ref = TenantDB.doc(TenantDB.collection("products"));
       batch.set(ref, {
-        ...row.doc, companyId: s.companyId,
+        ...row.doc, branchStock: row.doc.stockQty ? { [bucket]: row.doc.stockQty } : {}, companyId: s.companyId,
         createdAt: serverTimestamp(), createdBy: s.uid,
         updatedAt: serverTimestamp(), updatedBy: s.uid,
       });

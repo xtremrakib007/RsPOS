@@ -40,12 +40,22 @@ import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
 import "../styles/pos-sales.css";
+import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
+import { homeBranchFor } from "../lib/checkout.js";
 
 const MAX_PRODUCT_RESULTS = 6;
 const MAX_CUSTOMER_RESULTS = 5;
 
+// Stock shown at the till is THIS branch's stock (stock.js). PosInner
+// sets this once it knows the branch and the company's home branch.
+let stockWhere = { branchId: null, homeId: NO_BRANCH };
+
 function totalStock(p) {
-  return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
+  return branchTotal(p, stockWhere.branchId, stockWhere.homeId);
+}
+
+function variantStock(p, v) {
+  return branchQty(p, stockWhere.branchId, stockWhere.homeId, v.id);
 }
 
 /** True for products priced per weight (Unit set to "kg" or "g" on
@@ -207,7 +217,7 @@ function PriceCheckerModal({ products, onClose }) {
           <div className="stat">
             <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}</div>
             <div className="stat-value money">{fmtMoney(result.variant?.priceOverride ?? result.hit.price)}</div>
-            <div className="stat-sub">{result.variant ? Number(result.variant.stockQty || 0) : totalStock(result.hit)} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+            <div className="stat-sub">{result.variant ? variantStock(result.hit, result.variant) : totalStock(result.hit)} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
           </div>
         )}
       </div>
@@ -277,6 +287,7 @@ function PosInner() {
   const [requestingIncrease, setRequestingIncrease] = useState(false);
   const [discountLine, setDiscountLine] = useState(null);
   const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
+  const [, setStockReady] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
 
@@ -330,9 +341,14 @@ function PosInner() {
     const companyId = session?.companyId;
     if (!companyId) return;
     getDoc(doc(db, "companies", companyId))
-      .then((snap) => setCompanyTax(resolveCompanyTax(snap.exists() ? snap.data() : {})))
+      .then(async (snap) => {
+        const data = snap.exists() ? snap.data() : {};
+        setCompanyTax(resolveCompanyTax(data));
+        stockWhere = { branchId: session?.branchId || null, homeId: await homeBranchFor(companyId, data) };
+        setStockReady((n) => n + 1); // re-render stock figures with this branch
+      })
       .catch(() => setCompanyTax({ salesTaxRate: 0, serviceTaxRate: 0 }));
-  }, [session?.companyId]);
+  }, [session?.companyId, session?.branchId]);
   const productHits = term ? matchProducts(products, term) : [];
   const customerHits = term ? matchCustomers(customers, term) : [];
   const combinedHits = useMemo(() => [
@@ -436,7 +452,7 @@ function PosInner() {
       setWeighingFor({ product, variant: variant || null });
       return;
     }
-    const stock = variant ? Number(variant.stockQty || 0) : Number(product.stockQty || 0);
+    const stock = variant ? variantStock(product, variant) : totalStock(product);
     const existing = Cart.getState().lines.find((l) => Cart.lineKey(l.productId, l.variantId) === Cart.lineKey(product.id, variant?.id));
     const nextQty = (existing?.qty || 0) + 1;
     if (nextQty > stock) {

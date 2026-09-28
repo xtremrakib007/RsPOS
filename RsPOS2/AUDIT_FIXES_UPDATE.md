@@ -117,11 +117,42 @@ and re-run.
   track what's left per product *and* variant, and can't return more than
   is in stock.
 
-## Still open (need a decision, not fixed here)
+## Follow-up — per-branch stock
 
-- True per-branch stock (stock is company-wide).
-- Checkout still runs in the browser; the rules above limit abuse, but a
-  server-side checkout (Cloud Function) is the complete fix for price
-  tampering by a modified client — at the cost of offline selling.
+Each product (and each variant) now has its own count per branch
+(`branchStock`), with the company total (`stockQty`) kept as the sum in the
+same write, so anything that only needs a total keeps working
+(`src/lib/stock.js`).
+
+- **Existing stock** is assigned to the company's home branch — the one the
+  owner's company started with (the oldest branch). This happens once,
+  automatically, the first time an owner or manager opens Inventory, and a
+  notice says so; the home branch is saved on the company. Use Inventory →
+  Transfers to move stock to other branches.
+- **Where stock moves:** a sale takes stock from the till's branch (a branch
+  can't sell what it doesn't hold); a refund puts goods back at the branch
+  doing the refund; a purchase order has a *Deliver to branch* and receives
+  there; supplier returns leave from that branch; adjustments, batch and
+  serial receiving pick a branch.
+- **Transfers now move stock** between branches in one transaction (they
+  used to be a paper record only), and can't take more than a branch holds.
+- **Inventory → Stock levels** shows one branch (yours by default) or all
+  branches side by side; variants can now be adjusted there too (they
+  couldn't before), and quantities can be decimals.
+- **POS** shows and checks this branch's stock. **Low-stock alerts**
+  (Notifications, Dashboard) are per branch; the Inventory report has a
+  column per branch.
+- **Safer edits:** Inventory adjustments are transactional (two people
+  adjusting at once no longer overwrite each other), and saving a product
+  keeps its current stock instead of the numbers from when the form was
+  opened. Stock is changed from Inventory, not the product form (opening
+  stock for a new product or variant goes to your branch).
+- Offline sales still work: they lower the branch count with merge-safe
+  increments that sync later.
+
+## Still open
+
+- Checkout runs in the browser by choice (keeps offline selling); the rules
+  above limit abuse. A server-checked path could be added later.
 - Home Delivery tile, e-Invoice signing and the other items listed in
   `FEATURE_GAP_ROADMAP.md` / `EINVOICE_SST_UPDATE.md`.

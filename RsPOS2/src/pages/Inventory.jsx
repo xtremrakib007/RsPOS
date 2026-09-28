@@ -11,6 +11,10 @@ import { Shell } from "../components/Shell.jsx";
 import { useSession } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtDate, downloadCsv } from "../lib/ui.jsx";
+import { db } from "../firebase.js";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { branchQty, branchTotal, resolveHomeBranchId, legacyMigrationPatch, NO_BRANCH } from "../lib/stock.js";
+import { changeStock, transferStock, migrateLegacyStock } from "../lib/stockOps.js";
 
 const ADJUST_REASONS = ["Damaged", "Recount / stock take", "Shrinkage", "Theft / loss", "Return to stock", "Other"];
 const EXPIRY_WARN_DAYS = 30;
@@ -19,38 +23,57 @@ function totalStock(p) {
   return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
 }
 
+/** Branch context for every Inventory tab: which branches exist, which
+ * one legacy stock belongs to, and which one the Stock levels tab shows. */
+const StockCtx = React.createContext({ branches: [], homeId: "main", branchId: "", branchName: () => "" });
+
 function AdjustModal({ product, onClose }) {
   const toast = useToast();
-  const { session } = useSession();
+  const { branches, homeId, branchId: viewBranch, branchName } = React.useContext(StockCtx);
+  const hasVariants = !!product.variants?.length;
+  const [branchId, setBranchId] = useState(viewBranch && viewBranch !== "all" ? viewBranch : (branches[0]?.id || homeId));
+  const [variantId, setVariantId] = useState(hasVariants ? product.variants[0].id : null);
   const [qty, setQty] = useState("");
   const [category, setCategory] = useState(ADJUST_REASONS[0]);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const variant = hasVariants ? product.variants.find((v) => v.id === variantId) : null;
+  const current = branchQty(product, branchId, homeId, variantId);
 
   async function save() {
-    const change = parseInt(qty);
+    const change = Number(qty);
     const reason = note.trim() ? `${category} — ${note.trim()}` : category;
     if (!change) { setError("Enter a non-zero adjustment."); return; }
-    const newStock = Number(product.stockQty || 0) + change;
-    if (newStock < 0) { setError("Adjustment would make stock negative."); return; }
+    setSaving(true);
     try {
-      await TenantDB.updateDocById("products", product.id, { stockQty: newStock });
-      await TenantDB.createDoc("inventoryMovements", {
-        productId: product.id, variantId: null, productName: product.name,
-        type: "adjustment", qtyChange: change, resultingStock: newStock, reason,
-        branchId: session?.branchId || null,
-      });
+      await changeStock([{ productId: product.id, variantId, variantLabel: variant?.label, name: product.name, branchId, qty: change }], { type: "adjustment", reason });
       toast.ok("Stock adjusted");
       onClose();
     } catch (err) {
-      setError("Failed: " + err.message);
+      setError(err.message);
+      setSaving(false);
     }
   }
 
   return (
     <Modal title={`Adjust stock — ${product.name}`} onClose={onClose}>
-      <p className="hint">Current stock: <strong>{product.stockQty ?? 0}</strong></p>
-      <div className="field"><label>Adjustment</label><input type="number" placeholder="e.g. -5 or 20" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
+      {branches.length > 1 && (
+        <div className="field"><label>Branch</label>
+          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+      )}
+      {hasVariants && (
+        <div className="field"><label>Variant</label>
+          <select value={variantId} onChange={(e) => setVariantId(e.target.value)}>
+            {product.variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+          </select>
+        </div>
+      )}
+      <p className="hint">Current stock at {branchName(branchId)}: <strong>{current}</strong></p>
+      <div className="field"><label>Adjustment</label><input type="number" step="any" placeholder="e.g. -5 or 20" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
       <div className="field"><label>Reason category</label>
         <select value={category} onChange={(e) => setCategory(e.target.value)}>
           {ADJUST_REASONS.map((r) => <option key={r}>{r}</option>)}
@@ -58,39 +81,59 @@ function AdjustModal({ product, onClose }) {
       </div>
       <div className="field"><label>Note (optional)</label><input placeholder="e.g. box crushed in delivery" value={note} onChange={(e) => setNote(e.target.value)} /></div>
       {error && <div className="error-banner">{error}</div>}
-      <button className="btn btn-primary btn-block" type="button" onClick={save}>Apply adjustment</button>
+      <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Apply adjustment"}</button>
     </Modal>
   );
 }
 
 function LevelsTab({ products }) {
+  const { branches, homeId, branchId, setBranchId, branchName } = React.useContext(StockCtx);
   const [search, setSearch] = useState("");
   const [adjusting, setAdjusting] = useState(null);
   const term = search.toLowerCase().trim();
   const list = term ? products.filter((p) => p.name.toLowerCase().includes(term)) : products;
+  const all = branchId === "all";
+  const cols = all ? branches : [];
+  const qtyOf = (p) => (all ? totalStock(p) : branchTotal(p, branchId, homeId));
+
+  function exportCsv() {
+    const header = ["Product", "SKU", ...(all ? branches.map((b) => b.name) : [branchName(branchId)]), ...(all ? ["Total"] : []), "Reorder level"];
+    const rows = products.map((p) => [p.name, p.sku || "", ...(all ? branches.map((b) => branchTotal(p, b.id, homeId)) : [qtyOf(p)]), ...(all ? [totalStock(p)] : []), p.reorderLevel ?? 0]);
+    downloadCsv("stock-levels.csv", header, rows);
+  }
 
   return (
     <>
       <div className="toolbar">
         <input placeholder="Search products…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {branches.length > 1 && (
+          <select value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label="Branch" style={{ width: "auto" }}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value="all">All branches</option>
+          </select>
+        )}
         <div className="spacer"></div>
-        <button className="btn" type="button" onClick={() => downloadCsv("stock-levels.csv", ["Product", "SKU", "Stock", "Reorder level"], products.map((p) => [p.name, p.sku || "", totalStock(p), p.reorderLevel ?? 0]))}>Export CSV</button>
+        <button className="btn" type="button" onClick={exportCsv}>Export CSV</button>
       </div>
       {!list.length ? <div className="empty-state"><h3>No products</h3></div> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Product</th><th className="num">Stock</th><th className="num">Reorder level</th><th></th><th></th></tr></thead>
+          <thead><tr><th>Product</th>
+            {all ? cols.map((b) => <th key={b.id} className="num">{b.name}</th>) : null}
+            <th className="num">{all ? "Total" : `Stock${branches.length > 1 ? ` (${branchName(branchId)})` : ""}`}</th>
+            <th className="num">Reorder level</th><th></th><th></th></tr></thead>
           <tbody>
             {list.map((p) => {
-              const stock = totalStock(p);
+              const stock = qtyOf(p);
               const low = stock <= Number(p.reorderLevel ?? 0);
               return (
                 <tr key={p.id}>
                   <td>{p.name}{p.variants?.length ? <span className="badge badge-muted"> {p.variants.length} variants</span> : null}</td>
+                  {all ? cols.map((b) => <td key={b.id} className="num">{branchTotal(p, b.id, homeId)}</td>) : null}
                   <td className={`num ${low ? "text-danger" : ""}`}>{stock}</td>
                   <td className="num">{p.reorderLevel ?? 0}</td>
                   <td>{low && <span className="badge badge-warn">Reorder</span>}</td>
                   <td style={{ textAlign: "right" }}>
-                    {p.variants?.length ? <span className="hint">Adjust via Products</span> : <button className="btn btn-sm" type="button" onClick={() => setAdjusting(p)}>Adjust</button>}
+                    <button className="btn btn-sm" type="button" onClick={() => setAdjusting(p)}>Adjust</button>
                   </td>
                 </tr>
               );
@@ -125,6 +168,7 @@ function HistoryTab({ movements }) {
 function ReceiveBatchModal({ products, onClose }) {
   const toast = useToast();
   const { session } = useSession();
+  const stockCtx = React.useContext(StockCtx);
   const [productId, setProductId] = useState(products[0]?.id || "");
   const product = products.find((p) => p.id === productId);
   const conversions = product?.unitConversions || [];
@@ -143,20 +187,18 @@ function ReceiveBatchModal({ products, onClose }) {
   async function save() {
     if (!product || !(qtyEntered > 0)) { setError("Pick a product and enter a quantity greater than 0."); return; }
     const baseQty = qtyEntered * factor;
-    const newStock = Number(product.stockQty || 0) + baseQty;
+    const branchId = session?.branchId || stockCtx.branches[0]?.id || stockCtx.homeId;
     setSaving(true);
     try {
-      await TenantDB.updateDocById("products", product.id, { stockQty: newStock });
+      await changeStock([{ productId: product.id, name: product.name, branchId, qty: baseQty }], {
+        type: "purchase",
+        reason: batchNo.trim() ? `Batch ${batchNo.trim()} received` : "Batch received",
+        batchNo: batchNo.trim() || null, expiryDate: expiryDate || null,
+      });
       await TenantDB.createDoc("stockBatches", {
         productId: product.id, productName: product.name, batchNo: batchNo.trim() || null,
         expiryDate: expiryDate || null, qtyReceived: baseQty, qtyRemaining: baseQty, costPrice: Number(cost || 0),
-        branchId: session?.branchId || null,
-      });
-      await TenantDB.createDoc("inventoryMovements", {
-        productId: product.id, variantId: null, productName: product.name,
-        type: "purchase", qtyChange: baseQty, resultingStock: newStock,
-        reason: batchNo.trim() ? `Batch ${batchNo.trim()} received` : "Batch received",
-        batchNo: batchNo.trim() || null, expiryDate: expiryDate || null, branchId: session?.branchId || null,
+        branchId,
       });
       toast.ok("Batch received and stock updated");
       onClose();
@@ -233,6 +275,8 @@ function BatchesTab({ products, batches }) {
 
 function AddSerialsModal({ product, existingSerials, onClose }) {
   const toast = useToast();
+  const { session } = useSession();
+  const stockCtx = React.useContext(StockCtx);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -248,12 +292,8 @@ function AddSerialsModal({ product, existingSerials, onClose }) {
       for (const serialNo of lines) {
         await TenantDB.createDoc("productSerials", { productId: product.id, productName: product.name, serialNo, status: "in_stock" });
       }
-      const newStock = Number(product.stockQty || 0) + lines.length;
-      await TenantDB.updateDocById("products", product.id, { stockQty: newStock });
-      await TenantDB.createDoc("inventoryMovements", {
-        productId: product.id, variantId: null, productName: product.name,
-        type: "purchase", qtyChange: lines.length, resultingStock: newStock, reason: `${lines.length} serial number(s) added`,
-      });
+      await changeStock([{ productId: product.id, name: product.name, branchId: session?.branchId || stockCtx.branches[0]?.id || stockCtx.homeId, qty: lines.length }],
+        { type: "purchase", reason: `${lines.length} serial number(s) added` });
       toast.ok(`${lines.length} serial number(s) added`);
       onClose();
     } catch (err) {
@@ -326,16 +366,14 @@ function SerialsTab({ products, serials }) {
   );
 }
 
-// Stock transfers — LIMITATION carried from the original: stockQty is a
-// single company-wide number, not split per branch, so a transfer here is
-// a paperwork/audit record of custody moving between branches for
-// reporting purposes only; it deliberately does not touch product.stockQty.
+// Stock transfers move stock from one branch's count to another's in one
+// transaction (lib/stockOps.js transferStock) and keep a record here.
 function TransfersTab({ products, transfers, branches }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
 
   function newTransfer() {
-    if (branches.length < 2) { toast.err("Add at least two branches (Branches page) before logging a transfer."); return; }
+    if (branches.length < 2) { toast.err("Add at least two branches (Branches page) before transferring stock."); return; }
     setOpen(true);
   }
 
@@ -345,16 +383,16 @@ function TransfersTab({ products, transfers, branches }) {
         <div className="spacer"></div>
         <button className="btn btn-primary" type="button" onClick={newTransfer}>New transfer</button>
       </div>
-      <p className="hint" style={{ margin: "0 0 10px" }}>This logs which branch has custody of stock for reporting. Total stock quantity is still company-wide — a transfer here does not move stock between separate per-branch counts, because none exist yet.</p>
+      <p className="hint" style={{ margin: "0 0 10px" }}>A transfer takes stock off one branch and adds it to another straight away.</p>
       <div className="table-wrap"><table>
         <thead><tr><th>Date</th><th>Product</th><th className="num">Qty</th><th>From</th><th>To</th><th>Note</th></tr></thead>
         <tbody>
           {transfers.length ? transfers.map((t) => (
             <tr key={t.id}>
-              <td>{fmtDate(t.createdAt)}</td><td>{t.productName}</td><td className="num">{t.qty}</td>
-              <td>{t.fromBranchName || "—"}</td><td>{t.toBranchName || "—"}</td><td>{t.note || ""}</td>
+              <td>{fmtDate(t.createdAt)}</td><td>{t.productName}{t.variantLabel ? ` (${t.variantLabel})` : ""}</td><td className="num">{t.qty}</td>
+              <td>{t.fromBranchName || "—"}</td><td>{t.toBranchName || "—"}</td><td>{t.note || ""}{t.applied ? "" : <span className="hint"> (record only — before per-branch stock)</span>}</td>
             </tr>
-          )) : <tr><td colSpan="6"><span className="hint">No transfers logged yet.</span></td></tr>}
+          )) : <tr><td colSpan="6"><span className="hint">No transfers yet.</span></td></tr>}
         </tbody>
       </table></div>
       {open && <NewTransferModal products={products} branches={branches} onClose={() => setOpen(false)} />}
@@ -364,33 +402,34 @@ function TransfersTab({ products, transfers, branches }) {
 
 function NewTransferModal({ products, branches, onClose }) {
   const toast = useToast();
+  const { homeId } = React.useContext(StockCtx);
   const [productId, setProductId] = useState(products[0]?.id || "");
+  const product = products.find((p) => p.id === productId);
+  const [variantId, setVariantId] = useState(products[0]?.variants?.[0]?.id || null);
   const [fromId, setFromId] = useState(branches[0]?.id || "");
   const [toId, setToId] = useState(branches[1]?.id || branches[0]?.id || "");
   const [qty, setQty] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const variant = product?.variants?.find((v) => v.id === variantId) || null;
+  const available = product ? branchQty(product, fromId, homeId, variant ? variantId : null) : 0;
 
   async function save() {
-    const product = products.find((p) => p.id === productId);
     const fromBranch = branches.find((b) => b.id === fromId);
     const toBranch = branches.find((b) => b.id === toId);
-    const q = Number(qty || 0);
-    if (fromBranch?.id === toBranch?.id) { setError("From and To branches must be different."); return; }
-    if (!(q > 0)) { setError("Enter a quantity greater than 0."); return; }
     setSaving(true);
+    setError("");
     try {
-      await TenantDB.createDoc("stockTransfers", {
-        productId: product.id, productName: product.name,
-        fromBranchId: fromBranch.id, fromBranchName: fromBranch.name,
-        toBranchId: toBranch.id, toBranchName: toBranch.name,
-        qty: q, note: note.trim() || null, status: "completed",
+      await transferStock({
+        productId: product.id, name: product.name, variantId: variant?.id || null, variantLabel: variant?.label || null,
+        qty, fromBranchId: fromBranch?.id, toBranchId: toBranch?.id,
+        fromBranchName: fromBranch?.name, toBranchName: toBranch?.name, note: note.trim(),
       });
-      toast.ok("Transfer logged");
+      toast.ok(`Moved ${qty} ${product.name} to ${toBranch.name}`);
       onClose();
     } catch (err) {
-      setError("Failed: " + err.message);
+      setError(err.message);
       setSaving(false);
     }
   }
@@ -398,16 +437,24 @@ function NewTransferModal({ products, branches, onClose }) {
   return (
     <Modal title="New stock transfer" onClose={onClose}>
       <div className="field"><label>Product</label>
-        <select value={productId} onChange={(e) => setProductId(e.target.value)}>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select value={productId} onChange={(e) => { setProductId(e.target.value); setVariantId(products.find((p) => p.id === e.target.value)?.variants?.[0]?.id || null); }}>
+          {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
       </div>
+      {product?.variants?.length > 0 && (
+        <div className="field"><label>Variant</label>
+          <select value={variantId || ""} onChange={(e) => setVariantId(e.target.value)}>{product.variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+        </div>
+      )}
       <div className="field-row">
         <div className="field"><label>From branch</label><select value={fromId} onChange={(e) => setFromId(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
         <div className="field"><label>To branch</label><select value={toId} onChange={(e) => setToId(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
       </div>
-      <div className="field"><label>Quantity</label><input type="number" min="1" step="1" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
+      <p className="hint">Available at the "from" branch: <strong>{available}</strong></p>
+      <div className="field"><label>Quantity</label><input type="number" min="0" step="any" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
       <div className="field"><label>Note (optional)</label><input value={note} onChange={(e) => setNote(e.target.value)} /></div>
       {error && <div className="error-banner">{error}</div>}
-      <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Log transfer"}</button>
+      <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Moving…" : "Transfer stock"}</button>
     </Modal>
   );
 }
@@ -428,6 +475,39 @@ function InventoryInner() {
   useEffect(() => TenantDB.watchDocs("stockTransfers", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(200)], setTransfers), []);
   useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
 
+  // Per-branch stock: which branch legacy stock belongs to, and which
+  // branch the Stock levels tab shows (the user's own, by default).
+  const { session } = useSession();
+  const [company, setCompany] = useState(null);
+  useEffect(() => {
+    getDoc(doc(db, "companies", session.companyId)).then((snap) => setCompany(snap.data() || {})).catch(() => setCompany({}));
+  }, [session.companyId]);
+  const activeBranches = branches.filter((b) => b.isActive !== false);
+  const homeId = company ? resolveHomeBranchId(company, branches) : null;
+  const [viewBranch, setViewBranch] = useState("");
+  const branchId = viewBranch || session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH;
+  const branchName = (id) => (id === "all" ? "all branches" : activeBranches.find((b) => b.id === id)?.name || (id === NO_BRANCH ? "the shop" : "this branch"));
+
+  // One-time: write pre-branch stock down as the home branch's count, so
+  // every till reads the same per-branch numbers from then on.
+  const [migrated, setMigrated] = useState(null);
+  useEffect(() => {
+    if (!homeId || !products.length || !["owner", "manager"].includes(session.role)) return;
+    if (!products.some((p) => legacyMigrationPatch(p, homeId))) return;
+    (async () => {
+      try {
+        if (session.role === "owner" && !company.stockHomeBranchId && homeId !== NO_BRANCH) {
+          await updateDoc(doc(db, "companies", session.companyId), { stockHomeBranchId: homeId });
+        }
+        const n = await migrateLegacyStock(products, homeId);
+        if (n) setMigrated({ n, branch: branchName(homeId) });
+      } catch (e) {
+        console.warn("Stock migration failed", e);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeId, products.length]);
+
   const TABS = [
     ["levels", "Stock levels"], ["history", "History"], ["batches", "Batches & expiry"],
     ["serials", "Serial numbers"], ["transfers", "Transfers"],
@@ -442,13 +522,20 @@ function InventoryInner() {
             <button key={key} type="button" className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>{label}</button>
           ))}
         </div>
+        {migrated && (
+          <div className="info-banner" style={{ marginBottom: 14 }}>
+            Stock is now counted per branch. Existing stock for {migrated.n} product{migrated.n === 1 ? "" : "s"} was assigned to {migrated.branch} — use Transfers to move some to other branches.
+          </div>
+        )}
+        <StockCtx.Provider value={{ branches: activeBranches, homeId: homeId || NO_BRANCH, branchId, setBranchId: setViewBranch, branchName }}>
         <div className="card">
           {tab === "levels" && <LevelsTab products={products} />}
           {tab === "history" && <HistoryTab movements={movements} />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
           {tab === "serials" && <SerialsTab products={products} serials={serials} />}
-          {tab === "transfers" && <TransfersTab products={products} transfers={transfers} branches={branches} />}
+          {tab === "transfers" && <TransfersTab products={products} transfers={transfers} branches={activeBranches} />}
         </div>
+        </StockCtx.Provider>
       </div>
     </Shell>
   );

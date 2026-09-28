@@ -9,6 +9,8 @@ import { useSession, landingPageFor } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney } from "../lib/ui.jsx";
 import { saleNet, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
+import { lowStockByBranch } from "../lib/stock.js";
+import { loadStockContext } from "../lib/stockOps.js";
 
 function startOfToday() {
   const d = new Date();
@@ -26,13 +28,14 @@ function stockQtyOf(p) {
   return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
 }
 
-async function loadKpis() {
+async function loadKpis(branchId) {
   const todayStart = startOfToday();
-  const [salesToday, salesWeek, products, customers] = await Promise.all([
+  const [salesToday, salesWeek, products, customers, stockCtx] = await Promise.all([
     TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", todayStart), TenantDB.where("status", "==", "completed")]),
     TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", daysAgo(7)), TenantDB.where("status", "==", "completed")]),
     TenantDB.listDocs("products"),
     TenantDB.listDocs("customers"),
+    loadStockContext().catch(() => ({ branches: [], homeId: null })),
   ]);
 
   const costByProduct = {};
@@ -41,7 +44,10 @@ async function loadKpis() {
   const totalToday = salesToday.reduce((sum, s) => sum + saleNet(s), 0);
   const profitToday = salesToday.reduce((sum, s) => sum + (netSubtotal(s) - netCost(s, costByProduct)), 0);
   const stockValue = products.reduce((sum, p) => sum + stockQtyOf(p) * Number(p.costPrice || 0), 0);
-  const lowStock = products.filter((p) => stockQtyOf(p) <= Number(p.reorderLevel ?? 0));
+  // Low stock at the user's own branch when they have one, else anywhere.
+  const lowAll = lowStockByBranch(products, stockCtx.branches, stockCtx.homeId);
+  const mine = branchId ? lowAll.filter((x) => x.branchId === branchId) : [];
+  const lowStock = (mine.length || branchId ? mine : lowAll);
 
   const qtyByProduct = {};
   salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => { qtyByProduct[l.name] = (qtyByProduct[l.name] || 0) + netQty(s, i); }));
@@ -54,7 +60,7 @@ async function loadKpis() {
 
   return {
     totalToday, txToday: salesToday.length, profitToday, stockValue,
-    lowStock, topSellers, topCustomers, custById,
+    lowStock, topSellers, topCustomers, custById, stockBranches: stockCtx.branches.length,
   };
 }
 
@@ -64,7 +70,7 @@ function DashboardInner() {
 
   useEffect(() => {
     let cancelled = false;
-    function refresh() { loadKpis().then((k) => { if (!cancelled) setKpis(k); }); }
+    function refresh() { loadKpis(session?.branchId || null).then((k) => { if (!cancelled) setKpis(k); }); }
     refresh();
     // Refresh every 60s rather than a live listener — dashboard aggregates
     // don't need sub-second freshness and this avoids reading the whole
@@ -99,7 +105,7 @@ function DashboardInner() {
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {kpis && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
               {kpis?.lowStock.slice(0, 8).map((p) => (
-                <li key={p.id}>{p.name} — {stockQtyOf(p)} left</li>
+                <li key={`${p.product.id}-${p.branchId}`}>{p.product.name} — {p.qty} left{p.branchName && kpis.stockBranches > 1 ? ` at ${p.branchName}` : ""}</li>
               ))}
             </ul>
           </div>
