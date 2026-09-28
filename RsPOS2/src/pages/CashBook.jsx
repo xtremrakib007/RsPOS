@@ -10,6 +10,7 @@ import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney, fmtDate, downloadCsv } from "../lib/ui.jsx";
+import { paidByMethod, refundEvents } from "../lib/saleMath.js";
 
 function tsOf(v) { return v?.toMillis ? v.toMillis() : +new Date(v || 0); }
 
@@ -36,9 +37,15 @@ function CashBookInner() {
       TenantDB.listDocs("pettyCashTransactions", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
     ]).then(([sales, expenses, payments, pettyTx]) => {
       const r = [];
-      sales.filter((s) => s.paymentMethod === "cash" && s.status !== "voided").forEach((s) => r.push({
-        date: s.createdAt, type: "Cash sale", ref: s.receiptNo || s.id.slice(0, 8), note: s.cashierName || "", in: Number(s.total || 0), out: 0,
-      }));
+      sales.filter((s) => s.status !== "voided").forEach((s) => {
+        const cash = paidByMethod(s).cash || 0;
+        if (cash > 0) r.push({ date: s.createdAt, type: "Cash sale", ref: s.receiptNo || s.id.slice(0, 8), note: s.cashierName || "", in: cash, out: 0 });
+        // Cash handed back on refunds of this sale.
+        refundEvents(s).forEach((ev) => {
+          const back = Number(ev.byMethod?.cash || 0);
+          if (back > 0) r.push({ date: ev.at, type: "Cash refund", ref: s.receiptNo || s.id.slice(0, 8), note: ev.byName || "", in: 0, out: back });
+        });
+      });
       expenses.filter((e) => !e.paymentMethod || e.paymentMethod === "cash").forEach((e) => r.push({
         date: e.createdAt, type: "Expense", ref: e.id.slice(0, 8), note: e.category || "", in: 0, out: Number(e.amount || 0),
       }));

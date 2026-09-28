@@ -32,6 +32,7 @@ import { computeApplicablePromotions, linesWithPromotions } from "./promotions.j
 import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch } from "firebase/firestore";
 import { getOpenTill } from "./tillGuard.jsx";
 import { getTerminalId } from "./terminal.js";
+import { planRefund, refundableLines } from "./saleMath.js";
 
 /** The product variant a cart line draws stock from, or null for the
  * product's own stock. Weight-label lines carry a synthetic "wb-…" id
@@ -255,6 +256,15 @@ export async function completeCheckout(payment, redeemedReward = null) {
     ...extra,
   });
 
+  // Cost at the moment of sale, so profit reports stay right after the
+  // product's cost price changes (e.g. a new delivery at a new price).
+  const snapshotUnitCosts = (dataById) => {
+    saleLines.forEach((sl) => {
+      const d = dataById.get(sl.productId);
+      if (d) sl.unitCost = Number(d.costPrice || 0);
+    });
+  };
+
   const runOnline = () => TenantDB.runTransaction(db, async (tx) => {
     // --- READS FIRST (Firestore transaction rule: all reads precede all writes) ---
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
@@ -286,6 +296,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
 
     const plan = planStockChanges(lines, dataById, -1);
     if (plan.insufficient.length) throw new Error("Insufficient stock — " + plan.insufficient.join("; "));
+    snapshotUnitCosts(dataById);
 
     // --- WRITES ---
     writeStockPlan(tx, plan, productRefs, productIds, session.uid);
@@ -334,6 +345,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     const snaps = await Promise.all(productRefs.map((ref) => getDocFromCache(ref).catch(() => null)));
     const dataById = new Map(snaps.filter((sn) => sn && sn.exists()).map((sn) => [sn.id, sn.data()]));
     const plan = planStockChanges(lines, dataById, -1);
+    snapshotUnitCosts(dataById);
     const batch = writeBatch(db);
     productIds.forEach((id, i) => {
       const w = plan.work.get(id);
@@ -389,26 +401,43 @@ export async function completeCheckout(payment, redeemedReward = null) {
   return { saleId: saleRef.id, change, total: result.total, pointsAwarded: result.pointsAwarded, sale, offline: result.offline };
 }
 
-/** Voids/refunds a completed sale in full: marks it refunded, restocks every
- * line (variant-aware, combined per product), reverses the loyalty points
- * it earned AND gives back points it redeemed, reverses a credit sale's
- * balance, and — when cash is handed back from a different till session
- * than the one the sale was rung up in — records that cash leaving the
- * current drawer so its expected cash stays right. Used by Refunds.jsx. */
+/** Refunds a whole sale — everything not already refunded. Used by the
+ * Refunds page's quick "Refund all" and by exchanges. */
 export async function refundSale(saleId, opts = {}) {
+  return refundSaleLines(saleId, null, opts);
+}
+
+/**
+ * Refunds some or all of a completed sale. `selections` is
+ * [{ index, qty }] against sale.lines (null = everything still
+ * refundable). In one transaction it: restocks those units (variant-aware,
+ * combined per product), hands the money back across the sale's payment
+ * methods (see saleMath.planRefund), reverses a proportional share of the
+ * loyalty points the sale earned (and returns points spent on a reward
+ * when the sale is fully refunded), lowers the customer's credit balance
+ * for the credit part, records cash leaving the CURRENT drawer when the
+ * sale was rung up in a different till session, and appends the refund to
+ * the sale's `refunds` history. The sale stays "completed" until every
+ * unit is back, then becomes "refunded".
+ * Returns { amount, byMethod, closesSale, cashOutRecorded }.
+ */
+export async function refundSaleLines(saleId, selections, opts = {}) {
   const session = Session.get();
   if (!session) throw new Error("No active session");
   const companyId = session.companyId;
   const saleRef = doc(db, "companies", companyId, "sales", saleId);
   const till = opts.till !== undefined ? opts.till : await getOpenTill().catch(() => null);
+  const reason = (opts.reason || "").trim() || null;
 
-  const result = await TenantDB.runTransaction(db, async (tx) => {
+  return TenantDB.runTransaction(db, async (tx) => {
     const saleSnap = await tx.get(saleRef);
     if (!saleSnap.exists()) throw new Error("Sale not found");
     const sale = saleSnap.data();
-    if (sale.status !== "completed") throw new Error(`Sale is already ${sale.status}`);
+    const wanted = selections || refundableLines(sale).filter((r) => r.remaining > 0).map((r) => ({ index: r.index, qty: r.remaining }));
+    const plan = planRefund(sale, wanted);
 
-    const productIds = [...new Set(sale.lines.map((l) => l.productId))];
+    const returned = plan.lines.map((pl) => ({ ...sale.lines[pl.index], qty: pl.qty }));
+    const productIds = [...new Set(returned.map((l) => l.productId))];
     const productRefs = productIds.map((id) => doc(db, "companies", companyId, "products", id));
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
     const customerRef = sale.customerId ? doc(db, "companies", companyId, "customers", sale.customerId) : null;
@@ -417,13 +446,13 @@ export async function refundSale(saleId, opts = {}) {
     const tillSnap = tillRef ? await tx.get(tillRef) : null;
 
     const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
-    const plan = planStockChanges(sale.lines, dataById, +1);
-    writeStockPlan(tx, plan, productRefs, productIds, session.uid);
-    sale.lines.forEach((l, i) => {
+    const stockPlan = planStockChanges(returned, dataById, +1);
+    writeStockPlan(tx, stockPlan, productRefs, productIds, session.uid);
+    returned.forEach((l, i) => {
       if (!dataById.has(l.productId)) return;
       tx.set(doc(TenantDB.companyCollection("inventoryMovements")), {
         companyId, branchId: sale.branchId, productId: l.productId, variantId: stockVariantId(l),
-        productName: l.name, type: "refund", qtyChange: l.qty, resultingStock: plan.resulting[i] ?? null, saleId,
+        productName: l.name, type: "refund", qtyChange: l.qty, resultingStock: stockPlan.resulting[i] ?? null, saleId,
         createdAt: serverTimestamp(), createdBy: session.uid,
       });
     });
@@ -431,35 +460,45 @@ export async function refundSale(saleId, opts = {}) {
     if (customerSnap && customerSnap.exists()) {
       const c = customerSnap.data();
       const patch = {};
-      const points = Number(c.loyaltyPoints || 0) - Number(sale.pointsAwarded || 0) + Number(sale.redeemedReward?.pointsCost || 0);
+      const points = Number(c.loyaltyPoints || 0) - plan.pointsToReverse + plan.pointsToRestore;
       if (points !== Number(c.loyaltyPoints || 0)) patch.loyaltyPoints = Math.max(0, points);
-      const creditPaid = sale.paymentMethod === "credit" ? Number(sale.total || 0)
-        : (sale.splits || []).filter((sp) => sp.method === "credit").reduce((sum, sp) => sum + Number(sp.amount || 0), 0);
-      if (creditPaid) patch.creditBalance = Math.max(0, +(Number(c.creditBalance || 0) - creditPaid).toFixed(2));
+      const creditBack = Number(plan.byMethod.credit || 0);
+      if (creditBack) patch.creditBalance = Math.max(0, +(Number(c.creditBalance || 0) - creditBack).toFixed(2));
       if (Object.keys(patch).length) { patch.updatedAt = serverTimestamp(); patch.updatedBy = session.uid; tx.update(customerRef, patch); }
     }
 
-    // Cash handed back. If the sale belongs to the till session that's
-    // open now, dropping it from that session's sales (status → refunded)
-    // already corrects expected cash; otherwise the cash leaves THIS
-    // drawer and is recorded as a cash-out on it.
-    const cashPaid = sale.paymentMethod === "cash" ? Number(sale.total || 0)
-      : (sale.splits || []).filter((sp) => sp.method === "cash").reduce((sum, sp) => sum + Number(sp.amount || 0), 0);
+    // Cash handed back. In the sale's own till session, cash-up nets it off
+    // the sale itself (saleMath.refundedInSession); from any other session
+    // the cash leaves THIS drawer, so it's recorded as a cash-out here.
+    const cashBack = Number(plan.byMethod.cash || 0);
+    const sameSession = !!till?.id && sale.cashSessionId === till.id;
     let cashOutRecorded = false;
-    if (cashPaid > 0 && tillSnap?.exists() && tillSnap.data().status === "open" && sale.cashSessionId !== till.id) {
+    if (cashBack > 0 && !sameSession && tillSnap?.exists() && tillSnap.data().status === "open") {
       const cashOut = [...(tillSnap.data().cashOut || []), {
-        amount: +cashPaid.toFixed(2), reason: `Refund ${sale.receiptNo || saleId}`, at: new Date().toISOString(), by: session.name,
+        amount: cashBack, reason: `Refund ${sale.receiptNo || saleId}`, at: new Date().toISOString(), by: session.name,
       }];
       tx.update(tillRef, { cashOut, updatedAt: serverTimestamp(), updatedBy: session.uid });
       cashOutRecorded = true;
     }
 
+    const refundedQty = [...(sale.refundedQty || [])];
+    plan.lines.forEach((pl) => { refundedQty[pl.index] = +((refundedQty[pl.index] || 0) + pl.qty).toFixed(3); });
+    const refundedByMethod = { ...(sale.refundedByMethod || {}) };
+    for (const [m, v] of Object.entries(plan.byMethod)) refundedByMethod[m] = +((refundedByMethod[m] || 0) + v).toFixed(2);
+    const entry = {
+      at: new Date().toISOString(), by: session.uid, byName: session.name,
+      lines: plan.lines, amount: plan.amount, byMethod: plan.byMethod,
+      cashSessionId: sameSession ? till.id : (till?.id || null), cashOutRecorded, reason,
+    };
     tx.update(saleRef, {
-      status: "refunded", refundedAt: serverTimestamp(), refundedBy: session.uid,
-      refundCashSessionId: till?.id || null,
+      refundedQty,
+      refundedTotal: +(Number(sale.refundedTotal || 0) + plan.amount).toFixed(2),
+      refundedByMethod,
+      refundedPoints: Number(sale.refundedPoints || 0) + plan.pointsToReverse,
+      refunds: [...(sale.refunds || []), entry],
+      lastRefundAt: serverTimestamp(),
+      ...(plan.closesSale ? { status: "refunded", refundedAt: serverTimestamp(), refundedBy: session.uid, refundCashSessionId: till?.id || null } : {}),
     });
-    return { total: sale.total, cashPaid, cashOutRecorded };
+    return { amount: plan.amount, byMethod: plan.byMethod, closesSale: plan.closesSale, cashOutRecorded };
   });
-
-  return result;
 }

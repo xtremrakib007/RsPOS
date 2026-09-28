@@ -24,6 +24,7 @@ import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
 import { printCustomerLabels, sendWhatsAppPaymentReminder } from "../lib/print.js";
 import { creditStatus, RequestIncreaseModal } from "../lib/creditLimit.jsx";
 import { PRICE_TIERS } from "../lib/pricing.js";
+import { saleNet } from "../lib/saleMath.js";
 
 const IMPORT_COLUMNS = ["type", "name", "phone", "email", "icNumber", "companyName", "regNo", "groupName", "creditLimit", "city", "state"];
 
@@ -262,7 +263,7 @@ function ProfileModal({ cust, groups, onClose }) {
     return () => { cancelled = true; };
   }, [cust.id]);
 
-  const totalSpend = sales.filter((s) => s.status === "completed").reduce((s, x) => s + Number(x.total || 0), 0);
+  const totalSpend = sales.filter((s) => s.status === "completed").reduce((s, x) => s + saleNet(x), 0);
   const canRecordPayment = ["owner", "manager", "supervisor", "cashier", "sales_rep"].includes(session?.role);
   const canAdjustCredit = ["owner", "manager"].includes(session?.role);
 

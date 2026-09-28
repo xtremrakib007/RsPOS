@@ -13,6 +13,7 @@ import { Session } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
+import { planStockChanges, stockVariantId } from "../lib/checkout.js";
 
 function ViewReturnModal({ r, onClose }) {
   return (
@@ -20,7 +21,7 @@ function ViewReturnModal({ r, onClose }) {
       <table><thead><tr><th>Product</th><th className="num">Qty returned</th><th className="num">Unit cost</th><th className="num">Line total</th></tr></thead>
         <tbody>
           {r.lines.map((l, i) => (
-            <tr key={i}><td>{l.name}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
+            <tr key={i}><td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td><td className="num money">{fmtMoney(l.unitCost)}</td><td className="num money">{fmtMoney(l.qty * l.unitCost)}</td></tr>
           ))}
         </tbody>
       </table>
@@ -36,10 +37,12 @@ function ViewReturnModal({ r, onClose }) {
 function alreadyReturnedFor(returns, poId) {
   const totals = {};
   returns.filter((r) => r.poId === poId).forEach((r) => {
-    r.lines.forEach((l) => { totals[l.productId] = (totals[l.productId] || 0) + l.qty; });
+    r.lines.forEach((l) => { const k = lineKey(l); totals[k] = (totals[k] || 0) + l.qty; });
   });
   return totals;
 }
+
+const lineKey = (l) => `${l.productId}::${l.variantId || ""}`;
 
 function NewReturnModal({ receivedOrders, returns, onClose }) {
   const toast = useToast();
@@ -50,9 +53,19 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
 
   const selectedPo = receivedOrders.find((o) => o.id === poId) || null;
   const returnedSoFar = selectedPo ? alreadyReturnedFor(returns, selectedPo.id) : {};
-  const lines = selectedPo
-    ? selectedPo.lines.map((l) => ({ ...l, max: l.qty - (returnedSoFar[l.productId] || 0) })).filter((l) => l.max > 0)
-    : [];
+  // Already-returned quantities are used up line by line, per product AND
+  // variant, so returning size S never reduces what's left of size M.
+  const lines = [];
+  if (selectedPo) {
+    const left = { ...returnedSoFar };
+    selectedPo.lines.forEach((l) => {
+      const k = lineKey(l);
+      const used = Math.min(l.qty, left[k] || 0);
+      left[k] = (left[k] || 0) - used;
+      const max = +(l.qty - used).toFixed(3);
+      if (max > 0) lines.push({ ...l, max });
+    });
+  }
   const total = lines.reduce((s, l, i) => s + (Number(lineQtys[i]) || 0) * l.unitCost, 0);
 
   function onPoChange(id) {
@@ -60,7 +73,7 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
     setLineQtys([]);
   }
   function setQty(i, v, max) {
-    const q = Math.max(0, Math.min(max, parseInt(v) || 0));
+    const q = Math.max(0, Math.min(max, parseFloat(v) || 0));
     const next = [...lineQtys];
     next[i] = q;
     setLineQtys(next);
@@ -74,28 +87,32 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
     const session = Session.get();
     try {
       await TenantDB.runTransaction(db, async (tx) => {
-        // One read and one write per product (a PO can list a product on
-        // more than one line; separate writes would overwrite each other).
+        // One read and one write per product (a PO can list a product, or
+        // several of its variants, on more than one line).
         const productIds = [...new Set(returnLines.map((l) => l.productId))];
         const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", session.companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
         const supplierRef = TenantDB.doc(db, "companies", session.companyId, "suppliers", selectedPo.supplierId);
         const supplierSnap = await tx.get(supplierRef);
 
-        const stock = new Map();
-        productSnaps.forEach((snap, i) => { if (snap.exists()) stock.set(productIds[i], Number(snap.data().stockQty || 0)); });
-        returnLines.forEach((l) => {
-          if (!stock.has(l.productId)) return;
-          const newStock = Math.max(0, +(stock.get(l.productId) - l.qty).toFixed(3));
-          stock.set(l.productId, newStock);
+        const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
+        const plan = planStockChanges(returnLines, dataById, -1);
+        if (plan.insufficient.length) throw new Error("Can't return more than is in stock — " + plan.insufficient.join("; "));
+        returnLines.forEach((l, i) => {
+          if (!dataById.has(l.productId)) return;
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
-            companyId: session.companyId, branchId: session.branchId || null, productId: l.productId, variantId: null,
-            productName: l.name, type: "purchase_return", qtyChange: -l.qty, resultingStock: newStock,
+            companyId: session.companyId, branchId: session.branchId || null, productId: l.productId, variantId: stockVariantId(l),
+            productName: l.name, type: "purchase_return", qtyChange: -l.qty, resultingStock: plan.resulting[i] ?? null,
             purchaseOrderId: selectedPo.id, createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
           });
         });
         productIds.forEach((id, i) => {
-          if (stock.has(id)) tx.update(productRefs[i], { stockQty: stock.get(id), updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
+          const w = plan.work.get(id);
+          if (!w) return;
+          const patch = { updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid };
+          if (w.touchedTop) patch.stockQty = w.stockQty;
+          if (w.touchedVariants) patch.variants = w.variants;
+          tx.update(productRefs[i], patch);
         });
 
         if (supplierSnap.exists()) {
@@ -103,7 +120,7 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
         }
         tx.set(TenantDB.doc(TenantDB.companyCollection("purchaseReturns")), {
           companyId: session.companyId, poId: selectedPo.id, supplierId: selectedPo.supplierId, supplierName: selectedPo.supplierName,
-          lines: returnLines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, unitCost: l.unitCost })),
+          lines: returnLines.map((l) => ({ productId: l.productId, variantId: l.variantId || null, variantLabel: l.variantLabel || null, name: l.name, qty: l.qty, unitCost: l.unitCost })),
           total: returnTotal, reason: reason.trim(),
           createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
         });
@@ -129,10 +146,10 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
             <thead><tr><th>Product</th><th className="num">Received</th><th className="num">Available to return</th><th className="num">Return qty</th></tr></thead>
             <tbody>
               {lines.map((l, i) => (
-                <tr key={l.productId}>
-                  <td>{l.name}</td><td className="num mono">{l.qty}</td>
+                <tr key={i}>
+                  <td>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</td><td className="num mono">{l.qty}</td>
                   <td className="num mono">{l.max}</td>
-                  <td className="num"><input type="number" min="0" max={l.max} value={lineQtys[i] || 0} onChange={(e) => setQty(i, e.target.value, l.max)} style={{ width: 80 }} /></td>
+                  <td className="num"><input type="number" min="0" step="any" max={l.max} value={lineQtys[i] || 0} onChange={(e) => setQty(i, e.target.value, l.max)} style={{ width: 80 }} /></td>
                 </tr>
               ))}
             </tbody>
