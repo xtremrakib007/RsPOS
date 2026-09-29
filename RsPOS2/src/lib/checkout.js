@@ -29,13 +29,14 @@ import { TenantDB } from "./tenantDb.js";
 import { Cart } from "./cart.jsx";
 import { computeTax, resolveCompanyTax } from "./taxEngine.js";
 import { computeApplicablePromotions, linesWithPromotions } from "./promotions.js";
-import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch, FieldPath } from "firebase/firestore";
+import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch, FieldPath, Timestamp } from "firebase/firestore";
 import { NO_BRANCH, resolveHomeBranchId, workingCopy, workingQty, applyDelta, patchFor, bucketFor } from "./stock.js";
 import { getOpenTill } from "./tillGuard.jsx";
 import { getTerminalId } from "./terminal.js";
 import { planRefund, refundableLines } from "./saleMath.js";
 import { newEinvoiceToken } from "./einvoice.js";
 import { applyCashRounding, cashRoundingOn } from "./rounding.js";
+import { termsDays } from "./receivables.js";
 
 /** The product variant a cart line draws stock from, or null for the
  * product's own stock. Weight-label lines carry a synthetic "wb-…" id
@@ -143,7 +144,7 @@ function nextOfflineReceiptNo(terminalId) {
 export async function completeCheckout(payment, redeemedReward = null) {
   const session = Session.get();
   if (!session) throw new Error("No active session");
-  const { lines, customerId, couponCode, subtotal, approvals } = Cart.getState();
+  const { lines, customerId, couponCode, subtotal, approvals, delivery } = Cart.getState();
   if (!lines.length) throw new Error("Cart is empty");
 
   const companyId = session.companyId;
@@ -263,6 +264,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
     redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
     total, roundingAdj,
     ...(approvals?.length ? { approvals } : {}),
+    // Home delivery (Pos → Home Delivery): tracked on Deliveries.
+    ...(delivery?.address ? { delivery: { ...delivery, status: "pending", driverUid: null, driverName: null } } : {}),
     paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? total,
     splits: payment.splits ?? null,
@@ -351,7 +354,18 @@ export async function completeCheckout(payment, redeemedReward = null) {
 
     tx.set(counterRef, { value: (counterSnap.exists() ? Number(counterSnap.data().value || 0) : 0) + 1, updatedAt: serverTimestamp() }, { merge: true });
 
-    tx.set(saleRef, saleDoc(receiptNo, pointsAwarded));
+    // A credit sale is an invoice: stamp who it's billed to and when it's
+    // due (customer's credit days), so Invoices & Aging stays right even if
+    // the terms are changed later.
+    const invoiceFields = {};
+    if (payment.paymentMethod === "credit" && customerSnap?.exists()) {
+      const c = customerSnap.data();
+      const days = termsDays(c);
+      invoiceFields.customerName = c.name || c.companyName || null;
+      invoiceFields.termsDays = days;
+      invoiceFields.dueDate = Timestamp.fromMillis(Date.now() + days * 86400000);
+    }
+    tx.set(saleRef, saleDoc(receiptNo, pointsAwarded, invoiceFields));
 
     return { total, pointsAwarded, receiptNo, offline: false };
   });

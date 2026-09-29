@@ -120,9 +120,15 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
   const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
   const [headerColor, setHeaderColor] = useState(printerCfg.headerColor && printerCfg.headerColor !== "#14201d" ? printerCfg.headerColor : "#ffffff");
+  const [invoiceTitle, setInvoiceTitle] = useState(printerCfg.invoice?.invoiceTitle || "TAX INVOICE");
+  const [bankDetails, setBankDetails] = useState(printerCfg.invoice?.bankDetails || "");
+  const [invoiceFooter, setInvoiceFooter] = useState(printerCfg.invoice?.footer || "");
 
   async function save() {
-    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
+    const payload = {
+      paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo,
+      invoice: { invoiceTitle: invoiceTitle.trim() || "TAX INVOICE", bankDetails: bankDetails.trim(), footer: invoiceFooter.trim() },
+    };
     try {
       const exists = await TenantDB.getDocById("settings", "company");
       if (exists) await TenantDB.updateDocById("settings", "company", payload);
@@ -146,6 +152,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   }
 
   return (
+    <>
     <div className="card" style={{ maxWidth: 480 }}>
       <h2>Receipt printer</h2>
       <p className="hint">Printing goes through your browser's print dialog, which works with any 58mm/80mm thermal printer or regular printer already set up on this device or network — no pairing flow needed here. Paper width just controls the receipt layout width.</p>
@@ -182,6 +189,15 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
       <h2 style={{ marginTop: 0 }}>Cash drawer, scanner, label printer &amp; scale</h2>
       <p className="hint">Connect and configure the cash drawer, barcode scanner, barcode label printer, and weighing scale in <Link to="/hardware">Settings → Hardware &amp; Devices</Link>, which also includes a Hardware Test Center.</p>
     </div>
+    <div className="card" style={{ maxWidth: 480, marginTop: 14 }}>
+      <h2>A4 invoices &amp; statements</h2>
+      <p className="hint">Used on A4 tax invoices, delivery orders and statements of account (Accounting → Invoices &amp; Aging). The company name, address, SSM, TIN and SST numbers come from the Company profile.</p>
+      <div className="field"><label>Invoice title</label><input value={invoiceTitle} onChange={(e) => setInvoiceTitle(e.target.value)} placeholder="TAX INVOICE" /></div>
+      <div className="field"><label>Payment details <span className="hint">(bank, account no., DuitNow)</span></label><textarea rows={3} value={bankDetails} placeholder={"Maybank 5123 4567 8901\nRS Trading Sdn Bhd"} onChange={(e) => setBankDetails(e.target.value)} /></div>
+      <div className="field"><label>Invoice footer / terms</label><textarea rows={3} value={invoiceFooter} placeholder="Goods sold are not returnable. Interest of 1.5% per month on overdue accounts." onChange={(e) => setInvoiceFooter(e.target.value)} /></div>
+      <button className="btn btn-primary" type="button" onClick={save}>Save</button>
+    </div>
+    </>
   );
 }
 

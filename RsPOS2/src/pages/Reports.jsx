@@ -11,10 +11,46 @@ import { downloadXlsx } from "../lib/xlsxExport.js";
 import { saleNet, saleRefunded, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
 import { branchTotal, companyTotal } from "../lib/stock.js";
 import { loadStockContext } from "../lib/stockOps.js";
+import { profitByProduct } from "../lib/productProfit.js";
+import { DEFAULT_ACCOUNTS, salesJournal, journalCsvRows, xeroJournalRows } from "../lib/accountingExport.js";
+import { useSession } from "../lib/session.jsx";
+
+const ACCOUNT_LABELS = {
+  cash: "Cash", card: "Card", ewallet: "E-wallet", duitnow: "DuitNow QR", credit: "Credit sales (debtors)", other: "Other payments",
+  sales: "Sales", returns: "Sales returns", salesTax: "Sales tax (SST)", serviceTax: "Service tax", rounding: "Rounding",
+};
+
+function AccountCodes({ accounts, canEdit, onSaved }) {
+  const toast = useToast();
+  const [map, setMap] = useState(() => Object.fromEntries(Object.keys(DEFAULT_ACCOUNTS).map((k) => [k, { ...DEFAULT_ACCOUNTS[k], ...(accounts[k] || {}) }])));
+  async function save() {
+    try {
+      const exists = await TenantDB.getDocById("settings", "company");
+      if (exists) await TenantDB.updateDocById("settings", "company", { accounting: map });
+      else await TenantDB.createDoc("settings", { accounting: map }, "company");
+      toast.ok("Account codes saved");
+      onSaved(map);
+    } catch (e) { toast.err("Save failed: " + e.message); }
+  }
+  return (
+    <details style={{ margin: "8px 0 12px" }}>
+      <summary>Account codes (match your chart of accounts)</summary>
+      <div className="table-wrap" style={{ marginTop: 8 }}><table>
+        <thead><tr><th>For</th><th>Code</th><th>Account name</th></tr></thead>
+        <tbody>{Object.keys(DEFAULT_ACCOUNTS).map((k) => (
+          <tr key={k}><td>{ACCOUNT_LABELS[k]}</td>
+            <td><input aria-label={`${ACCOUNT_LABELS[k]} code`} style={{ width: 90 }} value={map[k].code} disabled={!canEdit} onChange={(e) => setMap((m) => ({ ...m, [k]: { ...m[k], code: e.target.value } }))} /></td>
+            <td><input aria-label={`${ACCOUNT_LABELS[k]} name`} value={map[k].name} disabled={!canEdit} onChange={(e) => setMap((m) => ({ ...m, [k]: { ...m[k], name: e.target.value } }))} /></td></tr>
+        ))}</tbody>
+      </table></div>
+      {canEdit && <button className="btn btn-sm btn-primary" type="button" onClick={save}>Save account codes</button>}
+    </details>
+  );
+}
 
 const TABS = [
   ["sales", "Sales"], ["inventory", "Inventory"], ["purchases", "Purchases"],
-  ["finance", "Finance"], ["tax", "Tax"], ["branch", "Branch comparison"],
+  ["finance", "Finance"], ["profit", "Profit by product"], ["prices", "Price changes"], ["accounting", "Accounting export"], ["tax", "Tax"], ["branch", "Branch comparison"],
   ["cashier", "Cashier performance"], ["customers", "Customers"],
 ];
 const CUSTOMER_VIEWS = [
@@ -25,6 +61,7 @@ const bare = (m) => fmtMoney(m).replace(/^\D+/, "");
 
 function ReportsInner() {
   const toast = useToast();
+  const { session } = useSession();
   const [tab, setTab] = useState("sales");
   const [customersView, setCustomersView] = useState("list");
   const [from, setFrom] = useState(() => new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
@@ -85,6 +122,71 @@ function ReportsInner() {
       header: ["Date", "Supplier", "Status", "Total"],
       rows: orders.map((o) => [fmtDateOnly(o.createdAt), o.supplierName, o.status, bare(o.total)]),
     });
+  }
+
+  async function loadProfit() {
+    const { fromDate, toDate } = dateRange();
+    const [sales, products] = await Promise.all([
+      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
+      TenantDB.listDocs("products"),
+    ]);
+    const rows = profitByProduct(sales, products);
+    const revenue = rows.reduce((s, r) => s + r.revenue, 0);
+    const profit = rows.reduce((s, r) => s + r.profit, 0);
+    const losing = rows.filter((r) => r.profit < 0).length;
+    const summary = (
+      <>
+        <div className="grid grid-3" style={{ marginBottom: 8 }}>
+          <div className="stat"><div className="stat-label">Sales (before tax)</div><div className="stat-value money">{fmtMoney(revenue)}</div></div>
+          <div className="stat"><div className="stat-label">Gross profit</div><div className="stat-value money">{fmtMoney(profit)}</div></div>
+          <div className="stat"><div className="stat-label">Margin</div><div className="stat-value mono">{revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : "0.0"}%</div></div>
+        </div>
+        <p className="hint">After refunds and discounts; cost is what the item cost when it was sold.{losing ? ` ${losing} product(s) sold below cost.` : ""}</p>
+      </>
+    );
+    setReport({
+      title: "Profit by product", summary,
+      header: ["Product", "SKU", "Category", "Qty sold", "Sales", "Cost", "Profit", "Margin %"],
+      rows: rows.map((r) => [r.name, r.sku, r.category, r.qty, bare(r.revenue), bare(r.cost), bare(r.profit), r.margin.toFixed(1)]),
+    });
+  }
+
+  async function loadPriceChanges() {
+    const { fromDate, toDate } = dateRange();
+    const changes = await TenantDB.listDocs("priceChanges", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
+    changes.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    const money = (v) => (v == null ? "" : bare(v));
+    setReport({
+      title: "Price changes", summary: <p className="hint">Every change to a product's selling or cost price (Products → Edit, import).</p>,
+      header: ["Date", "Product", "Old price", "New price", "Old cost", "New cost", "Changed by"],
+      rows: changes.map((c) => [fmtDateOnly(c.createdAt), c.productName, money(c.oldPrice), money(c.newPrice), money(c.oldCost), money(c.newCost), c.changedByName || ""]),
+    });
+  }
+
+  async function loadAccounting(accountsOverride) {
+    const { fromDate, toDate } = dateRange();
+    // Refunds made in the range may belong to older sales: look back 180 days.
+    const [sales, settings] = await Promise.all([
+      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", new Date(fromDate.getTime() - 180 * 86400000)), TenantDB.where("createdAt", "<=", toDate)]),
+      TenantDB.getDocById("settings", "company").catch(() => null),
+    ]);
+    const accounts = accountsOverride || settings?.accounting || {};
+    const lines = salesJournal(sales, fromDate.getTime(), toDate.getTime() + 1, accounts);
+    const generic = journalCsvRows(lines);
+    const debit = lines.reduce((t, l) => t + l.debit, 0);
+    const credit = lines.reduce((t, l) => t + l.credit, 0);
+    const summary = (
+      <>
+        <p className="hint">One balanced journal per day: payments received (Dr) against sales, SST and rounding (Cr); refunds reversed on the day they were made. Import with <b>Export CSV</b> (AutoCount / SQL Account journal) or the Xero file below.</p>
+        <div className="toolbar" style={{ padding: 0 }}>
+          <span className="hint">Total debit <b className="money">{fmtMoney(debit)}</b> · credit <b className="money">{fmtMoney(credit)}</b></span>
+          <div className="spacer"></div>
+          <button className="btn btn-sm" type="button" onClick={() => { const x = xeroJournalRows(lines); downloadCsv("xero-manual-journal.csv", x.header, x.rows, toast); }}>Xero journal CSV</button>
+        </div>
+        <AccountCodes key={JSON.stringify(accounts)} accounts={accounts} canEdit={["owner", "manager"].includes(session?.role)} onSaved={(m) => loadAccounting(m)} />
+      </>
+    );
+    setReport({ title: "Accounting export — sales journal", summary, header: generic.header, rows: generic.rows });
   }
 
   async function loadFinance() {
@@ -313,7 +415,7 @@ function ReportsInner() {
   }
 
   const loaders = useMemo(() => ({
-    sales: loadSales, inventory: loadInventory, purchases: loadPurchases, finance: loadFinance,
+    sales: loadSales, inventory: loadInventory, purchases: loadPurchases, finance: loadFinance, profit: loadProfit, prices: loadPriceChanges, accounting: () => loadAccounting(),
     tax: loadTax, branch: loadBranch, cashier: loadCashier, customers: () => loadCustomers(customersView),
   }), [from, to, customersView]);
 

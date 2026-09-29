@@ -11,6 +11,7 @@
 // or WhatsApp-sending *this* sale afterward is still one click away from
 // Order History, so nothing is lost, only moved out of the hot path.
 import React, { useState } from "react";
+import { publishDisplay, lastDisplayMessage } from "../lib/customerDisplay.js";
 import { useSession } from "../lib/session.jsx";
 import { Modal, useToast, fmtMoney } from "../lib/ui.jsx";
 import { Cart } from "../lib/cart.jsx";
@@ -105,6 +106,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
     setSubmitting(true);
     try {
       const res = await completeCheckout(payment, redeemedReward || null);
+      publishDisplay({ ...(lastDisplayMessage() || {}), type: "done", total: res.total ?? res.sale.total, change: res.change || 0 });
       // Fire-and-forget so a slow/missing drawer never holds up the next
       // customer — but a failure is surfaced, since the cashier then needs
       // to open the drawer by hand.

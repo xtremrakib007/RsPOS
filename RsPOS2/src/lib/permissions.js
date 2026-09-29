@@ -22,11 +22,11 @@
 //   3. members/{uid}.permissionOverrides       — admin's per-user override
 
 export const PAGE_KEYS = [
-  "pos", "held-sales", "order-history", "refunds", "quotations",
+  "pos", "held-sales", "order-history", "refunds", "quotations", "deliveries",
   "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels",
   "customers", "employees", "loyalty", "promotions",
   "reports", "audit-log",
-  "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice",
+  "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice",
   "settings", "hardware", "backup",
 ];
 
@@ -36,6 +36,7 @@ export const PAGE_LABELS = {
   "order-history": "Order History",
   "refunds": "Refunds",
   "quotations": "Quotations",
+  "deliveries": "Deliveries",
   "products": "Products",
   "inventory": "Inventory",
   "purchase-orders": "Purchase Orders",
@@ -52,6 +53,7 @@ export const PAGE_LABELS = {
   "promotions": "Promotions",
   "reports": "Reports",
   "audit-log": "Audit Log",
+  "invoices": "Invoices & Aging",
   "customer-ledger": "Customer Ledger",
   "supplier-ledger": "Supplier Ledger",
   "cash-book": "Cash Book",
@@ -68,15 +70,15 @@ export const PAGE_LABELS = {
 // Owner isn't listed here — an owner always has every page, full stop, so
 // they can never accidentally lock themselves out.
 const ROLE_BASELINE = {
-  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "settings", "hardware"],
-  supervisor: ["pos", "held-sales", "order-history", "refunds", "quotations", "products", "inventory", "cash-register", "customers", "loyalty", "promotions"],
-  cashier: ["pos", "held-sales", "order-history", "quotations", "cash-register", "customers", "loyalty", "promotions"],
+  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "settings", "hardware"],
+  supervisor: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "cash-register", "customers", "loyalty", "promotions"],
+  cashier: ["pos", "held-sales", "order-history", "quotations", "deliveries", "cash-register", "customers", "loyalty", "promotions"],
   sales_rep: ["pos", "held-sales", "order-history", "quotations", "customers", "loyalty", "promotions"],
   storekeeper: ["products", "inventory", "purchase-orders", "grn", "suppliers", "purchase-returns", "barcode-labels"],
-  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
-  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
+  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
+  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
   viewer: ["order-history", "inventory", "reports"],
-  delivery_driver: [],
+  delivery_driver: ["deliveries"],
 };
 
 function baselineFor(role) {

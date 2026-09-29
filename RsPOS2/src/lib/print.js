@@ -367,14 +367,13 @@ export function sendWhatsAppPaymentReminder(customer, opts = {}) {
  * sized to the label stock (Settings → Hardware → Barcode Label Printer),
  * so thermal label printers advance exactly one label per tag.
  * @param {{ sizeMm?: string, template?: string }} [opts] */
-export async function printBarcodeLabels(product, count, companyName, opts = {}) {
+function priceTagHtml(product, companyName, opts = {}) {
   const code = product.barcode || product.sku || "";
-  const [wMm, hMm] = parseLabelSize(opts.sizeMm);
   const showSku = opts.template !== "barcode-price-only" && !!product.sku;
   const showPlu = opts.template !== "barcode-price-only" && !!product.plu;
   const showUnit = opts.template !== "barcode-price-only" && !!product.unit;
   const svg = barcodeSvg(code, { height: 32, width: 1.2 });
-  const label = `
+  return `
     <div class="price-tag">
       ${companyName ? `<div class="pt-company">${escapeHtml(companyName)}</div>` : ""}
       <div class="pt-name">${escapeHtml(product.name)}</div>
@@ -384,9 +383,21 @@ export async function printBarcodeLabels(product, count, companyName, opts = {})
       ${showPlu ? `<div class="pt-code">PLU ${escapeHtml(product.plu)}</div>` : ""}
       <div class="pt-price">${fmtMoney(product.price)}${showUnit ? `/${escapeHtml(product.unit)}` : ""}</div>
     </div>`;
-  const n = Math.max(1, Math.min(200, count || 1));
-  const body = Array.from({ length: n }, () => label).join("");
-  await outputHtml(buildDocument(`Labels — ${product.name}`, body, labelPageCss(wMm, hMm)), "label", { widthMm: wMm, heightMm: hMm });
+}
+
+export async function printBarcodeLabels(product, count, companyName, opts = {}) {
+  await printLabelBatch([{ product, count }], companyName, opts, `Labels — ${product.name}`);
+}
+
+/** Several products' labels in one print job: items = [{ product, count }]. */
+export async function printLabelBatch(items, companyName, opts = {}, title = "Shelf labels") {
+  const [wMm, hMm] = parseLabelSize(opts.sizeMm);
+  const body = items.map(({ product, count }) => {
+    const label = priceTagHtml(product, companyName, opts);
+    const n = Math.max(1, Math.min(200, count || 1));
+    return Array.from({ length: n }, () => label).join("");
+  }).join("");
+  await outputHtml(buildDocument(title, body, labelPageCss(wMm, hMm)), "label", { widthMm: wMm, heightMm: hMm });
 }
 
 function parseLabelSize(sizeMm) {
@@ -603,4 +614,181 @@ export async function printQuotation(quote, meta = {}) {
     </div>`;
 
   await outputHtml(buildDocument(`Quotation ${quote.id || ""}`, body, "@page { size: A4; margin: 15mm; } body { font-size: 12px; }"), "document");
+}
+
+// ---------------------------------------------------------------------------
+// A4 business documents for credit / wholesale customers: tax invoice,
+// delivery order (quantities only, signature boxes) and statement of
+// account. All three use the company profile (address, SSM, SST/TIN) and
+// Settings → Invoices (footer, bank details).
+// ---------------------------------------------------------------------------
+const A4_CSS = `@page { size: A4; margin: 14mm; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; }
+  .a4-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .a4-head h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .04em; }
+  .a4-co { font-size: 11px; line-height: 1.4; }
+  .a4-co .name { font-size: 15px; font-weight: 700; }
+  .a4-meta { border-collapse: collapse; font-size: 11px; }
+  .a4-meta td { padding: 2px 6px; }
+  .a4-meta td:first-child { color: #555; }
+  .a4-party { display: flex; gap: 16px; margin: 14px 0; }
+  .a4-party > div { flex: 1; border: 1px solid #ccc; padding: 8px 10px; line-height: 1.4; }
+  .a4-party .cap { font-size: 10px; text-transform: uppercase; color: #666; letter-spacing: .05em; }
+  table.a4-lines { width: 100%; border-collapse: collapse; }
+  table.a4-lines th { background: #eee; text-align: left; font-size: 10.5px; }
+  table.a4-lines th, table.a4-lines td { border: 1px solid #ccc; padding: 5px 6px; }
+  table.a4-lines .n { text-align: right; white-space: nowrap; }
+  .a4-totals { margin-left: auto; width: 45%; border-collapse: collapse; margin-top: 8px; }
+  .a4-totals td { padding: 3px 6px; }
+  .a4-totals td:last-child { text-align: right; }
+  .a4-totals .grand td { font-weight: 700; font-size: 13px; border-top: 2px solid #000; }
+  .a4-foot { margin-top: 18px; font-size: 10.5px; line-height: 1.45; white-space: pre-line; }
+  .a4-sign { display: flex; gap: 40px; margin-top: 50px; }
+  .a4-sign > div { flex: 1; border-top: 1px solid #000; padding-top: 4px; font-size: 10.5px; }
+  .a4-aging { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  .a4-aging th, .a4-aging td { border: 1px solid #ccc; padding: 5px; text-align: right; }
+  .a4-aging th { background: #eee; font-size: 10px; }`;
+
+async function loadDocContext(opts = {}) {
+  const { cfg, profile } = await loadReceiptContext(opts);
+  return { cfg, profile, inv: cfg.invoice || {} };
+}
+
+function companyBlock(profile, opts) {
+  const name = opts.companyName || profile.name || "RsPos";
+  return `<div class="a4-co">
+    ${profile.logoUrl ? `<img src="${escapeHtml(profile.logoUrl)}" style="max-height:48px;max-width:180px;margin-bottom:4px" /><br/>` : ""}
+    <div class="name">${escapeHtml(name)}</div>
+    ${profile.registrationNo ? `<div>(${escapeHtml(profile.registrationNo)})</div>` : ""}
+    ${profile.address ? `<div>${escapeHtml(profile.address)}</div>` : ""}
+    ${profile.phone ? `<div>Tel: ${escapeHtml(profile.phone)}</div>` : ""}
+    ${profile.einvoice?.tin ? `<div>TIN: ${escapeHtml(profile.einvoice.tin)}</div>` : ""}
+    ${profile.taxNo ? `<div>SST No: ${escapeHtml(profile.taxNo)}</div>` : ""}
+  </div>`;
+}
+
+function addressText(c = {}) {
+  if (c.billingAddress) return c.billingAddress;
+  if (c.companyAddress) return c.companyAddress;
+  const a = c.address;
+  if (!a) return "";
+  if (typeof a === "string") return a;
+  return [a.line1, a.line2, [a.postcode, a.city].filter(Boolean).join(" "), a.state].filter(Boolean).join(", ");
+}
+
+function partyBlock(caption, customer = {}, fallbackName = "") {
+  const c = customer || {};
+  const addr = addressText(c);
+  const tin = c.tin || c.einvoiceBuyer?.tin;
+  return `<div><div class="cap">${escapeHtml(caption)}</div>
+    <div class="bold">${escapeHtml(c.name || c.companyName || fallbackName || "Cash customer")}</div>
+    ${c.regNo ? `<div>(${escapeHtml(c.regNo)})</div>` : ""}
+    ${c.contactPerson ? `<div>Attn: ${escapeHtml(c.contactPerson)}</div>` : ""}
+    ${addr ? `<div>${escapeHtml(addr)}</div>` : ""}
+    ${c.phone ? `<div>Tel: ${escapeHtml(c.phone)}</div>` : ""}
+    ${tin ? `<div>TIN: ${escapeHtml(tin)}</div>` : ""}
+    ${c.sstNo ? `<div>SST No: ${escapeHtml(c.sstNo)}</div>` : ""}
+  </div>`;
+}
+
+function lineLabel(l) {
+  return `${escapeHtml(l.name)}${l.variantLabel ? ` (${escapeHtml(l.variantLabel)})` : ""}${l.unitLabel ? ` — ${escapeHtml(l.unitLabel)}` : ""}`;
+}
+
+/** A4 tax invoice for a sale (normally a credit sale to a business). */
+export async function printInvoiceA4(sale, opts = {}) {
+  const { profile, inv } = await loadDocContext(opts);
+  const customer = opts.customer || null;
+  const no = sale.receiptNo || sale.id || "";
+  const rows = (sale.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${lineLabel(l)}${l.sku ? `<br/><span style="color:#666">${escapeHtml(l.sku)}</span>` : ""}</td>
+    <td class="n">${l.qty}</td><td class="n">${fmtMoney(l.price)}</td><td class="n">${fmtMoney(l.lineTotal ?? l.qty * l.price)}</td></tr>`).join("");
+  const refunded = Number(sale.refundTotal || 0);
+  const body = `
+    <div class="a4-head">${companyBlock(profile, opts)}
+      <div><h1>${escapeHtml(opts.title || inv.invoiceTitle || "TAX INVOICE")}</h1>
+        <table class="a4-meta">
+          <tr><td>Invoice No.</td><td class="bold">${escapeHtml(no)}</td></tr>
+          <tr><td>Date</td><td>${fmtDate(sale.createdAt || Date.now())}</td></tr>
+          ${opts.terms ? `<tr><td>Terms</td><td>${escapeHtml(opts.terms)}</td></tr>` : ""}
+          ${opts.dueDate ? `<tr><td>Due date</td><td>${fmtDate(opts.dueDate).split(",")[0]}</td></tr>` : ""}
+          ${sale.poNumber ? `<tr><td>Your PO</td><td>${escapeHtml(sale.poNumber)}</td></tr>` : ""}
+          ${sale.cashierName ? `<tr><td>Salesperson</td><td>${escapeHtml(sale.cashierName)}</td></tr>` : ""}
+          ${sale.einvoiceUuid ? `<tr><td>e-Invoice UIN</td><td>${escapeHtml(sale.einvoiceUuid)}</td></tr>` : ""}
+        </table>
+      </div>
+    </div>
+    <div class="a4-party">${partyBlock("Bill to", customer, sale.customerName)}
+      ${sale.delivery?.address ? `<div><div class="cap">Deliver to</div>${escapeHtml(sale.delivery.name || "")}<div>${escapeHtml(sale.delivery.address)}</div>${sale.delivery.phone ? `<div>Tel: ${escapeHtml(sale.delivery.phone)}</div>` : ""}</div>` : ""}
+    </div>
+    <table class="a4-lines"><thead><tr><th style="width:28px">#</th><th>Description</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">Amount (RM)</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="a4-totals">
+      <tr><td>Subtotal</td><td>${fmtMoney(sale.subtotal)}</td></tr>
+      ${(sale.promotions || []).map((p) => `<tr><td>${escapeHtml(p.name)}</td><td>-${fmtMoney(p.discount)}</td></tr>`).join("")}
+      ${sale.taxBreakdown?.salesTax ? `<tr><td>Sales Tax</td><td>${fmtMoney(sale.taxBreakdown.salesTax)}</td></tr>` : ""}
+      ${sale.taxBreakdown?.serviceTax ? `<tr><td>Service Tax</td><td>${fmtMoney(sale.taxBreakdown.serviceTax)}</td></tr>` : ""}
+      ${!sale.taxBreakdown && sale.tax ? `<tr><td>Tax</td><td>${fmtMoney(sale.tax)}</td></tr>` : ""}
+      ${Number(sale.roundingAdj) ? `<tr><td>Rounding Adj.</td><td>${fmtMoney(sale.roundingAdj)}</td></tr>` : ""}
+      <tr class="grand"><td>Total</td><td>${fmtMoney(sale.total)}</td></tr>
+      ${refunded ? `<tr><td>Less credit notes</td><td>-${fmtMoney(refunded)}</td></tr>` : ""}
+      ${opts.paid ? `<tr><td>Paid</td><td>-${fmtMoney(opts.paid)}</td></tr>` : ""}
+      ${opts.balance != null ? `<tr class="bold"><td>Balance due</td><td>${fmtMoney(opts.balance)}</td></tr>` : ""}
+    </table>
+    ${inv.bankDetails ? `<div class="a4-foot"><b>Payment to:</b>\n${escapeHtml(inv.bankDetails)}</div>` : ""}
+    ${inv.footer ? `<div class="a4-foot">${escapeHtml(inv.footer)}</div>` : ""}
+    <div class="a4-sign"><div>Authorised signature</div><div>Received by (name, signature &amp; chop)</div></div>`;
+  await outputHtml(buildDocument(`Invoice ${no}`, body, A4_CSS), "document");
+}
+
+/** A4 delivery order: what's delivered, no prices, signature boxes. */
+export async function printDeliveryOrder(sale, opts = {}) {
+  const { profile } = await loadDocContext(opts);
+  const d = sale.delivery || {};
+  const no = `DO-${sale.receiptNo || sale.id || ""}`;
+  const rows = (sale.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${lineLabel(l)}</td><td class="n">${l.qty}</td><td style="width:90px"></td></tr>`).join("");
+  const body = `
+    <div class="a4-head">${companyBlock(profile, opts)}
+      <div><h1>DELIVERY ORDER</h1>
+        <table class="a4-meta">
+          <tr><td>DO No.</td><td class="bold">${escapeHtml(no)}</td></tr>
+          <tr><td>Invoice / receipt</td><td>${escapeHtml(sale.receiptNo || sale.id || "")}</td></tr>
+          <tr><td>Date</td><td>${fmtDate(d.date || sale.createdAt || Date.now()).split(",")[0]}</td></tr>
+          ${d.driverName ? `<tr><td>Driver</td><td>${escapeHtml(d.driverName)}</td></tr>` : ""}
+        </table>
+      </div>
+    </div>
+    <div class="a4-party">${partyBlock("Customer", opts.customer, sale.customerName)}
+      <div><div class="cap">Deliver to</div>${escapeHtml(d.name || "")}<div>${escapeHtml(d.address || "—")}</div>${d.phone ? `<div>Tel: ${escapeHtml(d.phone)}</div>` : ""}${d.note ? `<div style="margin-top:4px"><i>${escapeHtml(d.note)}</i></div>` : ""}</div>
+    </div>
+    <table class="a4-lines"><thead><tr><th style="width:28px">#</th><th>Description</th><th class="n">Qty</th><th>Received ✓</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="a4-foot">Goods received in good order and condition.</div>
+    <div class="a4-sign"><div>Delivered by</div><div>Received by (name, signature, chop &amp; date)</div></div>`;
+  await outputHtml(buildDocument(no, body, A4_CSS), "document");
+}
+
+/** A4 statement of account: opening balance, the period's invoices,
+ * payments and credit notes, closing balance and the aging of what's open. */
+export async function printStatement(customer, statement, aging, opts = {}) {
+  const { profile, inv } = await loadDocContext(opts);
+  const rows = statement.lines.map((l) => `<tr><td>${fmtDate(l.at).split(",")[0]}</td><td>${escapeHtml(l.type)}</td><td>${escapeHtml(l.ref)}</td>
+    <td class="n">${l.debit ? fmtMoney(l.debit) : ""}</td><td class="n">${l.credit ? fmtMoney(l.credit) : ""}</td><td class="n">${fmtMoney(l.balance)}</td></tr>`).join("");
+  const body = `
+    <div class="a4-head">${companyBlock(profile, opts)}
+      <div><h1>STATEMENT OF ACCOUNT</h1>
+        <table class="a4-meta">
+          <tr><td>Period</td><td>${escapeHtml(opts.periodLabel || "")}</td></tr>
+          <tr><td>Statement date</td><td>${fmtDate(Date.now()).split(",")[0]}</td></tr>
+          ${opts.terms ? `<tr><td>Terms</td><td>${escapeHtml(opts.terms)}</td></tr>` : ""}
+          ${customer.creditLimit ? `<tr><td>Credit limit</td><td>${fmtMoney(customer.creditLimit)}</td></tr>` : ""}
+        </table>
+      </div>
+    </div>
+    <div class="a4-party">${partyBlock("Account", customer)}</div>
+    <table class="a4-lines"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr></thead>
+      <tbody><tr><td colspan="5"><i>Balance brought forward</i></td><td class="n">${fmtMoney(statement.opening)}</td></tr>${rows}</tbody></table>
+    <table class="a4-totals"><tr class="grand"><td>Amount due</td><td>${fmtMoney(statement.closing)}</td></tr></table>
+    <table class="a4-aging"><thead><tr><th>Not yet due</th><th>1–30 days</th><th>31–60 days</th><th>61–90 days</th><th>Over 90 days</th><th>Total outstanding</th></tr></thead>
+      <tbody><tr><td>${fmtMoney(aging.current)}</td><td>${fmtMoney(aging.d30)}</td><td>${fmtMoney(aging.d60)}</td><td>${fmtMoney(aging.d90)}</td><td>${fmtMoney(aging.d90plus)}</td><td class="bold">${fmtMoney(aging.total)}</td></tr></tbody></table>
+    ${inv.bankDetails ? `<div class="a4-foot"><b>Payment to:</b>\n${escapeHtml(inv.bankDetails)}</div>` : ""}
+    <div class="a4-foot">Please let us know within 14 days if anything on this statement is not correct.</div>`;
+  await outputHtml(buildDocument(`Statement ${customer.name || ""}`, body, A4_CSS), "document");
 }

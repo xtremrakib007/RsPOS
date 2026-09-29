@@ -20,6 +20,7 @@ import { ToastProvider } from "./lib/ui.jsx";
 
 const Login = lazy(() => import("./pages/Login.jsx"));
 const EInvoiceRequest = lazy(() => import("./pages/EInvoiceRequest.jsx"));
+const CustomerDisplay = lazy(() => import("./pages/CustomerDisplay.jsx"));
 const EInvoice = lazy(() => import("./pages/EInvoice.jsx"));
 const PasswordReset = lazy(() => import("./pages/PasswordReset.jsx"));
 const AccessDenied = lazy(() => import("./pages/AccessDenied.jsx"));
@@ -36,6 +37,8 @@ const Grn = lazy(() => import("./pages/Grn.jsx"));
 const SupplierInvoices = lazy(() => import("./pages/SupplierInvoices.jsx"));
 const PurchaseReturns = lazy(() => import("./pages/PurchaseReturns.jsx"));
 const CustomerLedger = lazy(() => import("./pages/CustomerLedger.jsx"));
+const Invoices = lazy(() => import("./pages/Invoices.jsx"));
+const Deliveries = lazy(() => import("./pages/Deliveries.jsx"));
 const SupplierLedger = lazy(() => import("./pages/SupplierLedger.jsx"));
 const CashBook = lazy(() => import("./pages/CashBook.jsx"));
 const PettyCash = lazy(() => import("./pages/PettyCash.jsx"));
@@ -75,6 +78,7 @@ export default function App() {
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/login" element={<Login />} />
             <Route path="/e-invoice" element={<EInvoiceRequest />} />
+            <Route path="/customer-display" element={<CustomerDisplay />} />
             <Route path="/password-reset" element={<PasswordReset />} />
             <Route path="/access-denied" element={<AccessDenied />} />
             <Route path="/company-switch" element={<CompanySwitch />} />
@@ -89,6 +93,7 @@ export default function App() {
             <Route path="/order-history" element={<OrderHistory />} />
             <Route path="/refunds" element={<Refunds />} />
             <Route path="/quotations" element={<Quotations />} />
+            <Route path="/deliveries" element={<Deliveries />} />
 
             {/* Operations */}
             <Route path="/products" element={<Products />} />
@@ -110,6 +115,7 @@ export default function App() {
 
             {/* Accounting */}
             <Route path="/customer-ledger" element={<CustomerLedger />} />
+            <Route path="/invoices" element={<Invoices />} />
             <Route path="/supplier-ledger" element={<SupplierLedger />} />
             <Route path="/cash-book" element={<CashBook />} />
             <Route path="/petty-cash" element={<PettyCash />} />
