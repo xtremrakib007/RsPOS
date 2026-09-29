@@ -14,6 +14,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtMoney, fmtDate, debounce } from "../lib/ui.jsx";
 import { Cart } from "../lib/cart.jsx";
 import { refundSaleLines } from "../lib/checkout.js";
+import { saleOnEinvoice, submitRefundNote } from "../lib/einvoice.js";
 import { refundableLines, planRefund, saleNet } from "../lib/saleMath.js";
 import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
@@ -116,6 +117,16 @@ function RefundsInner() {
 
   function refundDone(res, { sale, exchange }) {
     setRefunding(null);
+    // A refund on a sale that's already on an LHDN e-invoice needs a
+    // refund note — sent straight away when the MyInvois API is set up.
+    if (saleOnEinvoice(sale)) {
+      const index = (sale.refunds || []).length;
+      submitRefundNote(sale.id, index)
+        .then((r) => (r.status === "rejected"
+          ? toast.err(`LHDN rejected the refund note: ${r.error || "see E-Invoice → Refund notes"}`)
+          : toast.ok("Refund note sent to LHDN.")))
+        .catch(() => toast.info("This sale is on an LHDN e-Invoice — issue its refund note from E-Invoice → Refund notes."));
+    }
     const note = res.cashOutRecorded ? " Cash recorded as paid out of this drawer." : "";
     if (exchange) {
       Cart.clear();
