@@ -484,38 +484,51 @@ function ImportModal({ suppliers, onClose }) {
 function ProductsInner() {
   const toast = useToast();
   const [products, setProducts] = useState([]);
+  const [pageRows, setPageRows] = useState([]);
+  const [pageCursor, setPageCursor] = useState(null);
+  const [cursorHistory, setCursorHistory] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(true);
   const [suppliers, setSuppliers] = useState([]);
   const [search, setSearch] = useState("");
-  const [editing, setEditing] = useState(undefined); // undefined = closed, null = new, product = edit
+  const [editing, setEditing] = useState(undefined);
   const [showImport, setShowImport] = useState(false);
   const [prefillBarcode, setPrefillBarcode] = useState(null);
 
-  useEffect(() => {
-     let cancelled = false;
-     const timer = setTimeout(async () => {
-       setLoadingPage(true);
-       try {
-         const term = search.trim();
-         const constraints = term
-           ? [TenantDB.where("name", ">=", term), TenantDB.where("name", "<", term + "\uf8ff"), TenantDB.orderBy("name")]
-           : [TenantDB.orderBy("name")];
-         const result = await TenantDB.listPage("products", constraints, 100, null);
-         if (!cancelled) {
-           setPageRows(result.rows); setPageCursor(result.cursor); setCursorHistory([]);
-           setHasMore(result.hasMore); setProducts(result.rows);
-         }
-       } catch (err) {
-         if (!cancelled) { setPageRows([]); setProducts([]); setHasMore(false); toast.err("Couldn't load products: " + err.message); }
-       } finally {
-         if (!cancelled) setLoadingPage(false);
-       }
-     }, 250);
-     return () => { cancelled = true; clearTimeout(timer); };
-   }, [search]);
-  useEffect(() => { TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers).catch(() => setSuppliers([])); }, []);
+  function constraintsFor(term) {
+    const value = term.trim();
+    if (!value) return [TenantDB.orderBy("name")];
+    return [TenantDB.where("name", ">=", value), TenantDB.where("name", "<", value + "\\uf8ff"), TenantDB.orderBy("name")];
+  }
 
-  // If Inventory's "Add product" quick-link stashed a scanned barcode for
-  // a not-yet-existing product, prefill it into a fresh New Product editor.
+  async function loadPage(cursor = null, history = []) {
+    setLoadingPage(true);
+    try {
+      const result = await TenantDB.listPage("products", constraintsFor(search), 100, cursor);
+      setPageRows(result.rows);
+      setProducts(result.rows);
+      setPageCursor(result.cursor);
+      setHasMore(result.hasMore);
+      setCursorHistory(history);
+    } catch (err) {
+      setPageRows([]);
+      setProducts([]);
+      setHasMore(false);
+      toast.err("Couldn't load products: " + err.message);
+    } finally {
+      setLoadingPage(false);
+    }
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => loadPage(null, []), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers).catch(() => setSuppliers([]));
+  }, []);
+
   useEffect(() => {
     const stashed = sessionStorage.getItem("rspos:prefillBarcode");
     if (stashed) {
@@ -525,16 +538,24 @@ function ProductsInner() {
     }
   }, []);
 
+  async function goNext() {
+    if (!pageCursor || !hasMore || loadingPage) return;
+    await loadPage(pageCursor, [...cursorHistory, pageCursor]);
+  }
+
+  async function goPrevious() {
+    if (loadingPage || !cursorHistory.length) return;
+    const history = [...cursorHistory];
+    history.pop();
+    const cursor = history.length ? history[history.length - 1] : null;
+    await loadPage(cursor, history);
+  }
+
   async function del(product) {
     if (!confirm(`Delete "${product.name}"? This cannot be undone.`)) return;
     try { await TenantDB.deleteDocById("products", product.id); toast.ok("Product deleted"); }
     catch (err) { toast.err("Delete failed: " + err.message); }
   }
-
-  const term = search.toLowerCase().trim();
-  const filtered = term
-    ? products.filter((p) => p.name.toLowerCase().includes(term) || (p.sku || "").toLowerCase().includes(term) || (p.barcode || "").includes(term))
-    : products;
 
   return (
     <Shell title="Products">
@@ -542,40 +563,49 @@ function ProductsInner() {
         <div className="toolbar">
           <h1 style={{ margin: 0 }}>Products</h1>
           <div className="spacer"></div>
-          <input className="search-input" id="product-search" placeholder="Search name, SKU, or barcode…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="search-input" id="product-search" placeholder="Search product name (prefix)…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button className="btn" type="button" onClick={() => setShowImport(true)}>Import</button>
-          <button className="btn btn-primary" type="button" onClick={() => { setEditing(null); }}>+ Add product</button>
+          <button className="btn btn-primary" type="button" onClick={() => setEditing(null)}>+ Add product</button>
         </div>
-        {!filtered.length ? (
-          <div className="empty-state"><h3>No products yet</h3><p>Add your first product to start selling.</p></div>
+        {loadingPage ? (
+          <div className="empty-state"><h3>Loading products…</h3></div>
+        ) : !pageRows.length ? (
+          <div className="empty-state"><h3>No products found</h3><p>{search.trim() ? "Try another product name." : "Add your first product to start selling."}</p></div>
         ) : (
-          <div className="table-wrap"><table>
-            <thead><tr><th></th><th>Name</th><th>SKU</th><th>Category</th><th>Brand</th><th className="num">Price</th><th className="num">Stock</th><th>Variants</th><th></th></tr></thead>
-            <tbody>
-              {filtered.map((p) => {
-                const stock = totalStock(p);
-                const low = stock <= Number(p.reorderLevel ?? 0);
-                return (
-                  <tr key={p.id}>
-                    <td>{p.imageUrl
-                      ? <img src={p.imageUrl} alt="" style={{ width: 34, height: 34, objectFit: "cover", borderRadius: 6, border: "1px solid var(--line)" }} />
-                      : <div style={{ width: 34, height: 34, borderRadius: 6, background: "var(--paper)", border: "1px solid var(--line)" }}></div>}</td>
-                    <td>{p.name}</td>
-                    <td className="mono">{p.sku || ""}</td>
-                    <td>{p.category || ""}</td>
-                    <td>{p.brand || ""}</td>
-                    <td className="num money">{fmtMoney(p.price)}</td>
-                    <td className={`num ${low ? "text-danger" : ""}`}>{stock}{low ? " ⚠" : ""}</td>
-                    <td>{(p.variants && p.variants.length) ? <span className="badge badge-muted">{p.variants.length} variants</span> : "—"}</td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <button className="btn btn-sm" type="button" onClick={() => setEditing(p)}>Edit</button>{" "}
-                      <button className="btn btn-sm btn-ghost" type="button" onClick={() => del(p)}>Delete</button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table></div>
+          <>
+            <div className="table-wrap"><table>
+              <thead><tr><th></th><th>Name</th><th>SKU</th><th>Category</th><th>Brand</th><th className="num">Price</th><th className="num">Stock</th><th>Variants</th><th></th></tr></thead>
+              <tbody>
+                {pageRows.map((p) => {
+                  const stock = totalStock(p);
+                  const low = stock <= Number(p.reorderLevel ?? 0);
+                  return (
+                    <tr key={p.id}>
+                      <td>{p.imageUrl
+                        ? <img src={p.imageUrl} alt="" style={{ width: 34, height: 34, objectFit: "cover", borderRadius: 6, border: "1px solid var(--line)" }} />
+                        : <div style={{ width: 34, height: 34, borderRadius: 6, background: "var(--paper)", border: "1px solid var(--line)" }}></div>}</td>
+                      <td>{p.name}</td>
+                      <td className="mono">{p.sku || ""}</td>
+                      <td>{p.category || ""}</td>
+                      <td>{p.brand || ""}</td>
+                      <td className="num money">{fmtMoney(p.price)}</td>
+                      <td className={`num ${low ? "text-danger" : ""}`}>{stock}{low ? " ⚠" : ""}</td>
+                      <td>{p.variants?.length ? <span className="badge badge-muted">{p.variants.length} variants</span> : "—"}</td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button className="btn btn-sm" type="button" onClick={() => setEditing(p)}>Edit</button>{" "}
+                        <button className="btn btn-sm btn-ghost" type="button" onClick={() => del(p)}>Delete</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table></div>
+            <div className="toolbar" style={{ justifyContent: "flex-end", marginTop: 10 }}>
+              <span className="hint">100 products per page{search.trim() ? " • name prefix search" : ""}</span>
+              <button className="btn btn-sm" type="button" disabled={!cursorHistory.length || loadingPage} onClick={goPrevious}>Previous</button>
+              <button className="btn btn-sm" type="button" disabled={!hasMore || loadingPage} onClick={goNext}>Next</button>
+            </div>
+          </>
         )}
       </div>
       {editing !== undefined && (
