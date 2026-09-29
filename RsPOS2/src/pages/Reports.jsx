@@ -70,6 +70,18 @@ async function listReportDocs(path, constraints) {
   return TenantDB.listDocs(path, constraints);
 }
 
+// Catalog-style reports also need a complete snapshot for correct totals.
+// Keep them bounded rather than silently downloading an arbitrarily large
+// tenant catalog. The user can narrow/clean the catalog or use the dedicated
+// paginated management screen when the cap is exceeded.
+async function listReportCatalog(path, constraints = []) {
+  const count = await TenantDB.countDocs(path, constraints);
+  if (count.count > MAX_REPORT_ROWS) {
+    throw new Error(`This report contains ${count.count.toLocaleString()} records. The report limit is ${MAX_REPORT_ROWS.toLocaleString()}; use the dedicated paginated management screen for the full catalog.`);
+  }
+  return TenantDB.listDocs(path, constraints);
+}
+
 function ReportsInner() {
   const toast = useToast();
   const { session } = useSession();
@@ -110,7 +122,7 @@ function ReportsInner() {
 
   async function loadInventory() {
     const [products, { branches, homeId }] = await Promise.all([
-      TenantDB.listDocs("products", [TenantDB.orderBy("name")]),
+      listReportCatalog("products", [TenantDB.orderBy("name")]),
       loadStockContext(),
     ]);
     const multi = branches.length > 1;
@@ -142,7 +154,7 @@ function ReportsInner() {
     const { fromDate, toDate } = dateRange();
     const [sales, products] = await Promise.all([
       listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
-      TenantDB.listDocs("products"),
+      listReportCatalog("products"),
     ]);
     const rows = profitByProduct(sales, products);
     const revenue = rows.reduce((s, r) => s + r.revenue, 0);
@@ -268,7 +280,7 @@ function ReportsInner() {
     const { fromDate, toDate } = dateRange();
     const [sales, branches] = await Promise.all([
       listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]),
-      TenantDB.listDocs("branches"),
+      listReportCatalog("branches"),
     ]);
     const byBranch = {};
     sales.forEach((s) => {
@@ -336,8 +348,8 @@ function ReportsInner() {
   // "Customer Ledger Report" is intentionally NOT here — it's inherently
   // per-customer and already covered by CustomerLedger.jsx.
   async function loadCustomers(view) {
-    const customers = await TenantDB.listDocs("customers", [TenantDB.orderBy("name")]);
-    const groups = await TenantDB.listDocs("customerGroups").catch(() => []);
+    const customers = await listReportCatalog("customers", [TenantDB.orderBy("name")]);
+    const groups = await listReportCatalog("customerGroups").catch(() => []);
     const groupName = (c) => groups.find((g) => g.id === c.groupId)?.name || c.tier || "";
     const displayName = (c) => c.name || c.companyName || "Unnamed";
 
