@@ -355,3 +355,40 @@
   .pos-sales .ps-total-box { width: 100%; min-width: 0; }
   .pos-sales .ps-meta-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 11px; padding: 10px 12px; }
 }
+
+/* Keep the familiar POS workflow on phones: keypad remains available and
+   the total stays in document flow instead of covering the cart or footer.
+   These overrides preserve the approved layout while preventing clipping. */
+@media (max-width: 600px) {
+  .pos-sales { padding-bottom: 12px; }
+  .pos-sales .ps-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pos-sales .ps-footer-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+  }
+  .pos-sales .ps-totals-card {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    min-width: 0;
+  }
+  .pos-sales .ps-total-box {
+    position: static;
+    inset: auto;
+    width: 100%;
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: none;
+  }
+  .pos-sales .ps-total-box .ps-total-value {
+    font-size: clamp(20px, 5vw, 24px);
+    overflow-wrap: anywhere;
+  }
+}
+
