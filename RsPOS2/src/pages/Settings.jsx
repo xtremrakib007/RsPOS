@@ -58,7 +58,8 @@ function CompanyTab({ company, setCompany, isOwner }) {
     const payload = {
       name: name.trim(), registrationNo: reg.trim(), taxNo: taxNo.trim(),
       address: address.trim(), phone: phone.trim(), currency,
-      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
+      salesTaxRate: ["sst", "sales_tax"].includes(profile.taxMode) ? Number(salesTaxRate || 0) : null,
+      serviceTaxRate: profile.taxMode === "sst" ? Number(serviceTaxRate || 0) : null,
       vatRate: vatRate === "" ? null : Number(vatRate), gstRate: gstRate === "" ? null : Number(gstRate),
       cgstRate: cgstRate === "" ? null : Number(cgstRate), sgstRate: sgstRate === "" ? null : Number(sgstRate), igstRate: igstRate === "" ? null : Number(igstRate),
       openingFloatTarget: Number(floatTarget || 200),
