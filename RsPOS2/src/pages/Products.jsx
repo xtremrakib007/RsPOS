@@ -490,7 +490,28 @@ function ProductsInner() {
   const [showImport, setShowImport] = useState(false);
   const [prefillBarcode, setPrefillBarcode] = useState(null);
 
-  useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name")], setProducts), []);
+  useEffect(() => {
+     let cancelled = false;
+     const timer = setTimeout(async () => {
+       setLoadingPage(true);
+       try {
+         const term = search.trim();
+         const constraints = term
+           ? [TenantDB.where("name", ">=", term), TenantDB.where("name", "<", term + "\uf8ff"), TenantDB.orderBy("name")]
+           : [TenantDB.orderBy("name")];
+         const result = await TenantDB.listPage("products", constraints, 100, null);
+         if (!cancelled) {
+           setPageRows(result.rows); setPageCursor(result.cursor); setCursorHistory([]);
+           setHasMore(result.hasMore); setProducts(result.rows);
+         }
+       } catch (err) {
+         if (!cancelled) { setPageRows([]); setProducts([]); setHasMore(false); toast.err("Couldn't load products: " + err.message); }
+       } finally {
+         if (!cancelled) setLoadingPage(false);
+       }
+     }, 250);
+     return () => { cancelled = true; clearTimeout(timer); };
+   }, [search]);
   useEffect(() => { TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers).catch(() => setSuppliers([])); }, []);
 
   // If Inventory's "Add product" quick-link stashed a scanned barcode for
