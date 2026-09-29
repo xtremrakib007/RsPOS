@@ -72,6 +72,9 @@ function ReportsInner() {
   function dateRange() {
     const fromDate = from ? new Date(from + "T00:00:00") : new Date(Date.now() - 30 * 86400000);
     const toDate = to ? new Date(to + "T23:59:59") : new Date();
+    const spanDays = Math.ceil((toDate.getTime() - fromDate.getTime()) / 86400000);
+    if (toDate < fromDate) throw new Error("Report end date cannot be before the start date.");
+    if (spanDays > 366) throw new Error("For cost control, a single report is limited to 366 days. Run smaller date ranges or use an exported archive.");
     return { fromDate, toDate };
   }
 
