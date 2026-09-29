@@ -55,17 +55,54 @@ function DeliveriesInner() {
   const isDriver = session.role === "delivery_driver";
   const canDispatch = DISPATCH_ROLES.includes(session.role);
   const [sales, setSales] = useState(null);
+  const [salesCursor, setSalesCursor] = useState(null);
+  const [salesHasMore, setSalesHasMore] = useState(false);
+  const [salesLoadingMore, setSalesLoadingMore] = useState(false);
+  const [deliveryCounts, setDeliveryCounts] = useState({ pending: 0, out: 0, failed: 0 });
   const [drivers, setDrivers] = useState([]);
   const [view, setView] = useState(isDriver ? "mine" : "open");
   const [done, setDone] = useState(null); // { sale, failed }
 
   const load = useCallback(async () => {
-    const rows = await TenantDB.listDocs("sales", [TenantDB.where("delivery.status", "in", ["pending", "out", "delivered", "failed"])]);
-    setSales(rows);
+    const page = await TenantDB.listPage(
+      "sales",
+      [TenantDB.where("delivery.status", "in", ["pending", "out", "delivered", "failed"])],
+      100
+    );
+    setSales(page.rows);
+    setSalesCursor(page.cursor);
+    setSalesHasMore(page.hasMore);
   }, []);
+
+  const loadMore = useCallback(async () => {
+    if (!salesCursor || !salesHasMore || salesLoadingMore) return;
+    setSalesLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage(
+        "sales",
+        [TenantDB.where("delivery.status", "in", ["pending", "out", "delivered", "failed"])],
+        100,
+        salesCursor
+      );
+      setSales((current) => {
+        const merged = new Map((current || []).map((row) => [row.id, row]));
+        page.rows.forEach((row) => merged.set(row.id, row));
+        return Array.from(merged.values());
+      });
+      setSalesCursor(page.cursor);
+      setSalesHasMore(page.hasMore);
+    } finally {
+      setSalesLoadingMore(false);
+    }
+  }, [salesCursor, salesHasMore, salesLoadingMore]);
 
   useEffect(() => {
     load().catch((e) => toast.err("Couldn't load deliveries: " + e.message));
+    Promise.all(["pending", "out", "failed"].map((status) =>
+      TenantDB.countDocs("sales", [TenantDB.where("delivery.status", "==", status)])
+    )).then(([pending, out, failed]) => {
+      setDeliveryCounts({ pending: pending.count, out: out.count, failed: failed.count });
+    }).catch(() => {});
     if (canDispatch) {
       TenantDB.listDocs("members").then((m) => setDrivers(m.filter((x) => x.role === "delivery_driver" && x.active !== false))).catch(() => {});
     }
@@ -102,11 +139,7 @@ function DeliveriesInner() {
     }).sort((a, b) => String(a.delivery?.date || "").localeCompare(String(b.delivery?.date || "")) || ms(a.createdAt) - ms(b.createdAt));
   }, [sales, view, session.uid]);
 
-  const counts = useMemo(() => {
-    const c = { pending: 0, out: 0, failed: 0 };
-    (sales || []).forEach((s) => { if (c[s.delivery?.status] != null) c[s.delivery.status] += 1; });
-    return c;
-  }, [sales]);
+  const counts = deliveryCounts;
 
   return (
     <Shell title="Deliveries">
@@ -118,6 +151,7 @@ function DeliveriesInner() {
           <div><div className="label">Out now</div><div className="value">{counts.out}</div></div>
           <div><div className="label">Not delivered</div><div className="value">{counts.failed}</div></div>
         </div>
+        {salesHasMore && <p className="hint">Showing the first {sales?.length || 0} delivery records. Load more to view older records.</p>}
         <div className="tabs">
           {isDriver && <button className={`tab ${view === "mine" ? "active" : ""}`} type="button" onClick={() => setView("mine")}>My deliveries</button>}
           <button className={`tab ${view === "open" ? "active" : ""}`} type="button" onClick={() => setView("open")}>All open</button>
@@ -172,6 +206,13 @@ function DeliveriesInner() {
                 </div>
               );
             })}
+          </div>
+        )}
+        {salesHasMore && (
+          <div style={{ marginTop: 12, textAlign: "center" }}>
+            <button className="btn" type="button" disabled={salesLoadingMore} onClick={() => loadMore().catch((e) => toast.err("Couldn't load more deliveries: " + e.message))}>
+              {salesLoadingMore ? "Loading deliveries…" : "Load more deliveries"}
+            </button>
           </div>
         )}
       </div>
