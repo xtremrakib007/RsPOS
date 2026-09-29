@@ -69,3 +69,41 @@
 .dl-addr { margin: 8px 0 4px; white-space: pre-line; }
 .dl-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
 .dl-actions .spacer { flex: 1; }
+
+
+/* E-Invoice workspace layout — summary cards and actions stay readable
+   at every viewport width instead of collapsing into a text-only column. */
+#shell-content .einv-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+#shell-content .einv-stats > div {
+  min-width: 0;
+  background: linear-gradient(180deg, #fff 0%, #fbfcfb 100%);
+  box-shadow: 0 1px 2px rgba(27, 36, 48, .035);
+}
+#shell-content .einv-stats .label { line-height: 1.4; min-height: 2.7em; }
+#shell-content .einv-stats .value { font-size: clamp(16px, 1.5vw, 20px); overflow-wrap: anywhere; }
+#shell-content .einv-actions { align-items: stretch; }
+#shell-content .einv-actions .btn { flex: 1 1 190px; justify-content: center; min-width: 0; }
+#shell-content .hw-card-head > div:first-child { flex: 1 1 300px; min-width: 0; }
+#shell-content .hw-card-head > .field { flex: 0 1 220px; width: 100%; min-width: 0; }
+#shell-content .hw-card-head > .field input { width: 100%; }
+#shell-content .einv-note { line-height: 1.5; }
+
+@media (max-width: 900px) {
+  #shell-content .einv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #shell-content .einv-stats .label { min-height: 0; }
+}
+
+@media (max-width: 600px) {
+  #shell-content .einv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #shell-content .einv-stats > div { padding: 10px; }
+  #shell-content .einv-stats .value { font-size: 16px; }
+  #shell-content .einv-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #shell-content .einv-actions .btn { width: 100%; }
+  #shell-content .hw-card-head { align-items: stretch !important; }
+  #shell-content .hw-card-head > .field { flex: 1 1 100%; max-width: none; }
+  #shell-content .hw-card-head h2 { font-size: 18px; }
+}
