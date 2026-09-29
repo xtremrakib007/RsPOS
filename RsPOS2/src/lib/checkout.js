@@ -148,6 +148,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
   if (!lines.length) throw new Error("Cart is empty");
 
   const companyId = session.companyId;
+  const idempotencyKey = String(payment?.idempotencyKey || '').trim() || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'checkout-' + Date.now() + '-' + Math.random().toString(36).slice(2));
   let branchId = session.branchId;
   if (!branchId) {
     const branches = await TenantDB.listDocs("branches").catch(() => []);
@@ -205,7 +206,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
   const productIds = [...new Set(lines.map((l) => l.productId))];
   const productRefs = productIds.map((id) => doc(db, "companies", companyId, "products", id));
   const customerRef = customerId ? doc(db, "companies", companyId, "customers", customerId) : null;
-  const saleRef = doc(TenantDB.companyCollection("sales"));
+  const safeIdempotencyKey = idempotencyKey.replace(/[^A-Za-z0-9._~-]/g, '_').slice(0, 120);
+  const saleRef = doc(TenantDB.companyCollection('sales'), 'sale-' + safeIdempotencyKey);
   const movementRefs = lines.map(() => doc(TenantDB.companyCollection("inventoryMovements")));
   // A short, typeable receipt number (R-000123) alongside the long
   // Firestore doc id — the printed/scanned receipt barcode encodes this,
@@ -294,6 +296,11 @@ export async function completeCheckout(payment, redeemedReward = null) {
 
   const runOnline = () => TenantDB.runTransaction(db, async (tx) => {
     // --- READS FIRST (Firestore transaction rule: all reads precede all writes) ---
+    const existingSaleSnap = await tx.get(saleRef);
+    if (existingSaleSnap.exists()) {
+      const existing = { id: existingSaleSnap.id, ...existingSaleSnap.data() };
+      return { total: Number(existing.total || 0), pointsAwarded: Number(existing.pointsAwarded || 0), receiptNo: existing.receiptNo, offline: !!existing.offline, duplicate: true, existingSale: existing };
+    }
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
     const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
     const customerSnap = customerRef ? await tx.get(customerRef) : null;
@@ -367,7 +374,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     }
     tx.set(saleRef, saleDoc(receiptNo, pointsAwarded, invoiceFields));
 
-    return { total, pointsAwarded, receiptNo, offline: false };
+    return { total, pointsAwarded, receiptNo, offline: false, duplicate: false };
   });
 
   /** Offline sale: no transaction is possible without the server, so the
@@ -426,6 +433,11 @@ export async function completeCheckout(payment, redeemedReward = null) {
     }
   }
 
+  if (result.duplicate && result.existingSale) {
+    Cart.clear();
+    return { saleId: result.existingSale.id, change: payment.paymentMethod === 'cash' ? +(Number(payment.amountTendered || 0) - Number(result.existingSale.total || 0)).toFixed(2) : 0, total: Number(result.existingSale.total || 0), pointsAwarded: Number(result.existingSale.pointsAwarded || 0), sale: result.existingSale, offline: !!result.existingSale.offline, duplicate: true };
+  }
+
   const change = payment.paymentMethod === "cash"
     ? +(Number(payment.amountTendered || 0) - result.total).toFixed(2)
     : 0;
@@ -438,13 +450,13 @@ export async function completeCheckout(payment, redeemedReward = null) {
     total: result.total, roundingAdj, paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? result.total,
     splits: payment.splits ?? null, ...tillFields, offline: result.offline,
-    paymentReference: payment.paymentReference ?? null, createdAt: Date.now(),
+    paymentReference: payment.paymentReference ?? null, idempotencyKey, createdAt: Date.now(),
     einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
     einvoiceToken,
   };
 
   Cart.clear();
-  return { saleId: saleRef.id, change, total: result.total, pointsAwarded: result.pointsAwarded, sale, offline: result.offline };
+  return { saleId: saleRef.id, change, total: result.total, pointsAwarded: result.pointsAwarded, sale, offline: result.offline, duplicate: false };
 }
 
 /** Refunds a whole sale — everything not already refunded. Used by the
