@@ -158,7 +158,23 @@ function SuggestModal({ suppliers, products, onLoadAllProducts, loadingAllProduc
     onLoadAllProducts?.();
     loadStockContext().then((c) => { setCtx(c); setBranchId((cur) => cur || c.branches[0]?.id || c.homeId); }).catch(() => setCtx({ branches: [], homeId: "main" }));
     const since = new Date(Date.now() - 30 * 86400000);
-    TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", since)]).then(setSales).catch(() => setSales([]));
+    (async () => {
+      try {
+        const constraints = [TenantDB.where("createdAt", ">=", since), TenantDB.orderBy("createdAt", "desc")];
+        const rows = [];
+        let cursor = null;
+        let more = true;
+        while (more) {
+          const page = await TenantDB.listPage("sales", constraints, 100, cursor);
+          rows.push(...page.rows);
+          cursor = page.cursor;
+          more = page.hasMore;
+        }
+        setSales(rows);
+      } catch (err) {
+        setSales([]);
+      }
+    })();
   }, []);
 
   const rows = useMemo(() => (ctx && sales ? suggestReorder({ products, sales, branchId, homeId: ctx.homeId }) : []), [ctx, sales, products, branchId]);
