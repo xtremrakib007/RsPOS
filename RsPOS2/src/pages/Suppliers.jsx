@@ -142,6 +142,7 @@ function SuppliersInner() {
             </tbody>
           </table></div>
         )}
+        {hasMore && <button className="btn" type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Loading suppliers…" : "Load more suppliers"}</button>}
       </div>
       {editing?.mode === "new" && <SupplierEditor onClose={() => setEditing(null)} />}
       {editing?.mode === "edit" && <SupplierEditor supplier={editing.supplier} onClose={() => setEditing(null)} />}
