@@ -15,6 +15,10 @@ export const LANGUAGES = [
   { value: "en", label: "English" },
   { value: "ms", label: "Bahasa Melayu" },
   { value: "zh", label: "中文" },
+  { value: "bn", label: "বাংলা" },
+  { value: "hi", label: "हिन्दी" },
+  { value: "ur", label: "اردو" },
+  { value: "ne", label: "नेपाली" },
 ];
 
 const MS = {
@@ -102,7 +106,11 @@ const ZH = {
 };
 
 // Back-office screens: the POS / menu wording above wins where both exist.
-const DICTS = { ms: { ...MS_BACKOFFICE, ...MS }, zh: { ...ZH_BACKOFFICE, ...ZH } };
+const BN = { "Sell":"বিক্রয়","Sales":"বিক্রয়","Dashboard":"ড্যাশবোর্ড","Products":"পণ্য","Inventory":"ইনভেন্টরি","Customers":"গ্রাহক","Settings":"সেটিংস","Reports":"রিপোর্ট","Checkout":"চেকআউট","Subtotal":"উপমোট","Total":"মোট","Payment":"পেমেন্ট","Cash":"নগদ","Card":"কার্ড","Credit":"বাকিতে","Discount":"ছাড়","Tax":"কর","Qty":"পরিমাণ","Amount":"পরিমাণ","Complete sale":"বিক্রয় সম্পন্ন করুন","Sign in":"সাইন ইন" };
+const HI = { "Sell":"बिक्री","Sales":"बिक्री","Dashboard":"डैशबोर्ड","Products":"उत्पाद","Inventory":"इन्वेंटरी","Customers":"ग्राहक","Settings":"सेटिंग्स","Reports":"रिपोर्ट","Checkout":"चेकआउट","Subtotal":"उप-योग","Total":"कुल","Payment":"भुगतान","Cash":"नकद","Card":"कार्ड","Credit":"उधार","Discount":"छूट","Tax":"कर","Qty":"मात्रा","Amount":"राशि","Complete sale":"बिक्री पूरी करें","Sign in":"साइन इन" };
+const UR = { "Sell":"فروخت","Sales":"فروخت","Dashboard":"ڈیش بورڈ","Products":"مصنوعات","Inventory":"انوینٹری","Customers":"صارفین","Settings":"ترتیبات","Reports":"رپورٹس","Checkout":"چیک آؤٹ","Subtotal":"ذیلی کل","Total":"کل","Payment":"ادائیگی","Cash":"نقد","Card":"کارڈ","Credit":"ادھار","Discount":"رعایت","Tax":"ٹیکس","Qty":"مقدار","Amount":"رقم","Complete sale":"فروخت مکمل کریں","Sign in":"سائن اِن" };
+const NE = { "Sell":"बिक्री","Sales":"बिक्री","Dashboard":"ड्यासबोर्ड","Products":"उत्पादन","Inventory":"स्टक","Customers":"ग्राहक","Settings":"सेटिङ","Reports":"रिपोर्ट","Checkout":"चेकआउट","Subtotal":"उप-जम्मा","Total":"जम्मा","Payment":"भुक्तानी","Cash":"नगद","Card":"कार्ड","Credit":"उधारो","Discount":"छुट","Tax":"कर","Qty":"परिमाण","Amount":"रकम","Complete sale":"बिक्री पूरा गर्नुहोस्","Sign in":"साइन इन" };
+const DICTS = { ms: { ...MS_BACKOFFICE, ...MS }, zh: { ...ZH_BACKOFFICE, ...ZH }, bn: BN, hi: HI, ur: UR, ne: NE };
 
 /** The dictionary for the current screen language (null for English). */
 export function currentDictionary() { return DICTS[lang] || null; }
@@ -143,6 +151,12 @@ export function LanguageSelect({ className = "" }) {
 // Printer & appearance): "en", "ms", or "en-ms" (both). Plain ASCII only,
 // so it prints on any thermal printer's built-in font.
 
+const RECEIPT_LOCAL = {
+  bn: { Receipt:"রসিদ",Date:"তারিখ",Cashier:"ক্যাশিয়ার",Subtotal:"উপমোট",Total:"মোট",Change:"ফেরত",Cash:"নগদ",Card:"কার্ড",Tax:"কর","Thank you, come again!":"ধন্যবাদ, আবার আসবেন!" },
+  hi: { Receipt:"रसीद",Date:"तारीख",Cashier:"कैशियर",Subtotal:"उप-योग",Total:"कुल",Change:"वापसी",Cash:"नकद",Card:"कार्ड",Tax:"कर","Thank you, come again!":"धन्यवाद, फिर आइए!" },
+  ur: { Receipt:"رسید",Date:"تاریخ",Cashier:"کیشئر",Subtotal:"ذیلی کل",Total:"کل",Change:"واپسی",Cash:"نقد",Card:"کارڈ",Tax:"ٹیکس","Thank you, come again!":"شکریہ، دوبارہ تشریف لائیں!" },
+  ne: { Receipt:"रसीद",Date:"मिति",Cashier:"क्यासियर",Subtotal:"उप-जम्मा",Total:"जम्मा",Change:"फिर्ता",Cash:"नगद",Card:"कार्ड",Tax:"कर","Thank you, come again!":"धन्यवाद, फेरि आउनुहोस्!" },
+};
 const RECEIPT_MS = {
   "Receipt": "Resit", "Date": "Tarikh", "Cashier": "Juruwang", "Subtotal": "Jumlah kecil", "Sales Tax": "Cukai Jualan",
   "Service Tax": "Cukai Perkhidmatan", "Tax": "Cukai", "Rounding Adj.": "Pelarasan Bundar", "TOTAL": "JUMLAH", "Total": "Jumlah",
@@ -159,6 +173,8 @@ const RECEIPT_MS = {
 
 /** Receipt label for `mode` ("en" | "ms" | "en-ms"). */
 export function rt(text, mode = "en") {
+  const local = RECEIPT_LOCAL[mode]?.[text];
+  if (local) return local;
   const ms = RECEIPT_MS[text];
   if (!ms || mode === "en") return text;
   if (mode === "ms") return ms;
