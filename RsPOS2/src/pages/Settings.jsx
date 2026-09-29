@@ -17,7 +17,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { useToast } from "../lib/ui.jsx";
 import { Session, useSession } from "../lib/session.jsx";
 import { db, storage } from "../firebase.js";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js";
 import { resolveCompanyTax } from "../lib/taxEngine.js";
 import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
@@ -381,7 +381,13 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
 
 function SettingsInner() {
   const { session } = useSession();
-  const [tab, setTab] = useState("company");
+  // ?tab=einvoice (etc.) opens a tab directly — links from other pages use
+  // it, since on a phone the later tabs sit off-screen in the tab row.
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(() => (["company", "printer", "roles", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
+  useEffect(() => {
+    document.querySelector(".tabs .tab.active")?.scrollIntoView?.({ block: "nearest", inline: "center" });
+  }, [tab]);
   const [company, setCompany] = useState({});
   const [printerCfg, setPrinterCfg] = useState({});
   const [loaded, setLoaded] = useState(false);
