@@ -1,0 +1,129 @@
+/* Premium 14-day trial signup styling. Layout stays responsive and keeps all form behaviour unchanged. */
+.auth-signup-card {
+  max-width: 430px;
+}
+.auth-form-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.auth-trial-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 18px;
+  padding: 12px 14px;
+  border: 1px solid #cfe9df;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #edf9f5 0%, #f8fcfa 100%);
+  color: #0a6955;
+}
+.auth-trial-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #16a181, #08735d);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 7px 16px rgba(8,115,93,.18);
+}
+.auth-trial-strip span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.auth-trial-strip strong {
+  font-size: 13px;
+  letter-spacing: -.01em;
+}
+.auth-trial-strip small {
+  color: #65736e;
+  font-size: 11px;
+}
+.auth-signin-note {
+  text-align: center;
+  margin-bottom: 0;
+}
+.auth-visual-promo {
+  align-self: center;
+  width: min(460px, 88%);
+  margin: auto 0 12vh;
+  padding: 28px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 24px;
+  background: rgba(4,12,10,.48);
+  box-shadow: 0 24px 70px rgba(0,0,0,.22);
+  backdrop-filter: blur(12px);
+}
+.auth-visual-promo-badge {
+  display: inline-flex;
+  padding: 6px 9px;
+  border-radius: 999px;
+  background: rgba(22,161,129,.18);
+  border: 1px solid rgba(91,205,176,.35);
+  color: #bdf3e3;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.auth-visual-promo h2 {
+  margin: 16px 0 8px;
+  color: #fff;
+  font-size: clamp(24px, 3vw, 36px);
+  line-height: 1.08;
+  letter-spacing: -.045em;
+}
+.auth-visual-promo p {
+  max-width: 390px;
+  color: rgba(235,246,241,.78);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.auth-visual-points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.auth-visual-points span {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(255,255,255,.08);
+  color: #e8f5f0;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .auth-signup-card { max-width: 520px; }
+  .auth-visual-promo {
+    width: min(620px, 88%);
+    margin: auto 0 28px;
+    padding: 22px;
+  }
+}
+@media (max-width: 600px) {
+  .auth-signup-card { max-width: none; }
+  .auth-trial-strip {
+    margin: 10px 0 15px;
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+  .auth-trial-icon {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+    border-radius: 10px;
+  }
+  .auth-trial-strip small { font-size: 10.5px; }
+}
+@media (max-width: 360px) {
+  .auth-trial-strip { gap: 9px; }
+  .auth-trial-strip strong { font-size: 12px; }
+  .auth-trial-strip small { font-size: 10px; }
+}
