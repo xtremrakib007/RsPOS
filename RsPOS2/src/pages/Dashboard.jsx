@@ -65,7 +65,7 @@ async function loadKpis(branchId) {
   // dashboard bounded for now; the next summary/read-model phase can replace
   // this with a single maintained aggregate without changing the UI contract.
   const productsPage = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100);
-  const stockValue = productsPage.rows.reduce((sum, p) => sum + stockQtyOf(p) * Number(p.costPrice || 0), 0);
+  const stockValue = null; // Avoid showing a misleading first-page-only total; maintained inventory summaries will supply this value.
   const lowAll = lowStockByBranch(productsPage.rows, stockCtx.branches, stockCtx.homeId);
   const mine = branchId ? lowAll.filter((x) => x.branchId === branchId) : [];
   const lowStock = mine.length || branchId ? mine : lowAll;
@@ -79,10 +79,12 @@ async function loadKpis(branchId) {
   const spendByCustomer = {};
   salesWeek.forEach((s) => { if (s.customerId) spendByCustomer[s.customerId] = (spendByCustomer[s.customerId] || 0) + saleNet(s); });
   const topCustomers = Object.entries(spendByCustomer).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const topCustomerDocs = await Promise.all(topCustomers.map(([id]) => TenantDB.getDocById("customers", id).catch(() => null)));
+  const custById = Object.fromEntries(topCustomerDocs.filter(Boolean).map((c) => [c.id, c]));
 
   return {
     totalToday, txToday: salesToday.length, profitToday, stockValue,
-    lowStock, topSellers, topCustomers, custById: {},
+    lowStock, topSellers, topCustomers, custById,
     customerCount: customerCount.count, productCount: productCount.count,
     stockBranches: stockCtx.branches.length,
   };
@@ -123,7 +125,7 @@ function DashboardInner() {
         <div className="grid grid-4">
           <div className="card stat"><div className="stat-label">Sales today</div><div className="stat-value money">{fmtMoney(kpis?.totalToday || 0)}</div><div className="stat-sub">{kpis ? `${kpis.txToday} transaction${kpis.txToday === 1 ? "" : "s"}` : "0 transactions"}</div></div>
           <div className="card stat"><div className="stat-label">Gross profit today</div><div className="stat-value money">{fmtMoney(kpis?.profitToday || 0)}</div></div>
-          <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{fmtMoney(kpis?.stockValue || 0)}</div></div>
+          <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">Full-catalog total is calculated by the inventory summary service.</div></div>
           <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.lowStock.length ?? 0}</div></div>
         </div>
 
