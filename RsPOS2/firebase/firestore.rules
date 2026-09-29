@@ -513,7 +513,19 @@ service cloud.firestore {
             // Open Day for a company that hadn't saved this setting yet.
             request.resource.data.openingFloat ==
               get(/databases/$(database)/documents/companies/$(companyId)).data.get('openingFloatTarget', 200));
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && preservesAuditFields();
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) &&
+          preservesAuditFields() &&
+          // A register session is mutable only while it is open. A client
+          // may record cash movements or close the session, but cannot reopen
+          // a closed session or rewrite its opening/register identity.
+          resource.data.status == 'open' &&
+          request.resource.data.status in ['open', 'closed'] &&
+          onlyTouches([
+            'status', 'cashIn', 'cashOut',
+            'closingCountedAmount', 'closingBreakdown',
+            'expectedAmount', 'variance', 'closedAt', 'closedByName',
+            'approvedByName', 'approvedAt', 'updatedAt', 'updatedBy'
+          ]);
         allow delete: if false;
       }
 
