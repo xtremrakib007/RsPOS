@@ -59,6 +59,17 @@ const CUSTOMER_VIEWS = [
 ];
 const bare = (m) => fmtMoney(m).replace(/^\D+/, "");
 
+// Protect report screens from accidentally downloading an unbounded history.
+// We refuse oversized ranges instead of silently returning incomplete totals.
+const MAX_REPORT_ROWS = 5000;
+async function listReportDocs(path, constraints) {
+  const count = await TenantDB.countDocs(path, constraints);
+  if (count.count > MAX_REPORT_ROWS) {
+    throw new Error(`This report contains ${count.count.toLocaleString()} records. Narrow the date range to ${MAX_REPORT_ROWS.toLocaleString()} records or fewer, then run it again.`);
+  }
+  return TenantDB.listDocs(path, constraints);
+}
+
 function ReportsInner() {
   const toast = useToast();
   const { session } = useSession();
@@ -80,7 +91,7 @@ function ReportsInner() {
 
   async function loadSales() {
     const { fromDate, toDate } = dateRange();
-    const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
+    const sales = await listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
     const completed = sales.filter((s) => s.status === "completed");
     const revenue = completed.reduce((s, x) => s + saleNet(x), 0);
     const summary = (
@@ -117,7 +128,7 @@ function ReportsInner() {
 
   async function loadPurchases() {
     const { fromDate, toDate } = dateRange();
-    const orders = await TenantDB.listDocs("purchaseOrders", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
+    const orders = await listReportDocs("purchaseOrders", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
     const total = orders.reduce((s, o) => s + Number(o.total || 0), 0);
     const summary = <p className="hint">Total purchase value: <strong className="money">{fmtMoney(total)}</strong> across {orders.length} order(s)</p>;
     setReport({
@@ -156,7 +167,7 @@ function ReportsInner() {
 
   async function loadPriceChanges() {
     const { fromDate, toDate } = dateRange();
-    const changes = await TenantDB.listDocs("priceChanges", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
+    const changes = await listReportDocs("priceChanges", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
     changes.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
     const money = (v) => (v == null ? "" : bare(v));
     setReport({
