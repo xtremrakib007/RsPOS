@@ -55,7 +55,7 @@ for (const [label, ua, viewport, hasSerial] of [["Android tablet", ANDROID, { wi
   }
   const sw = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok(`${label}: no sideways scrolling`, sw <= 1, String(sw));
-  await page.screenshot({ path: `../shots/hw-${label.split(" ")[0]}.png`, fullPage: false });
+  await page.screenshot({ path: new URL(`../.logs/hw-${label.split(" ")[0]}.png`, import.meta.url).pathname, fullPage: false });
   ok(`${label}: no page errors`, errors.length === 0, errors.join(" | ").slice(0, 300));
   await browser.close();
 }
