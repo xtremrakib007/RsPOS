@@ -576,3 +576,18 @@ button, .btn { max-width: 100%; }
   .sync-strip { padding: 5px 6px; }
   .topbar-user { max-width: 92px; }
 }
+
+/* ---------- Responsive safety fixes ---------- */
+/* A plain .grid keeps its original single-column flow. Only explicit
+   .grid-2/.grid-3/.grid-4 utilities opt into multi-column layouts. */
+.grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Tables may scroll when needed, but should not force every wrapped table
+   to overflow its card on desktop or medium-sized screens. */
+.table-wrap table { min-width: 0; }
+@media (max-width: 600px) {
+  .table-wrap table { min-width: 480px; }
+}
+#shell-content { flex: 1 1 auto; width: 100%; min-width: 0; }
+.content > *, .card, .toolbar, .field-row, .form-row { min-width: 0; }
+
