@@ -10,7 +10,7 @@ import { Session } from "./session.jsx";
 import { cacheKey, cachedList, invalidatePath, shareWatch } from "./firestoreCache.js";
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
-  onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, startAfter as fsStartAfter, serverTimestamp,
+  onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, startAfter as fsStartAfter, getCountFromServer, serverTimestamp,
   runTransaction, increment,
 } from "firebase/firestore";
 
@@ -131,6 +131,12 @@ async function listDocs(path, constraints = []) {
   });
 }
 
+async function countDocs(path, constraints = []) {
+  const companyId = requireCompanyId();
+  const snap = await getCountFromServer(query(companyCollection(path), ...constraints));
+  return { count: snap.data().count, companyId };
+}
+
 /** Cursor-paginated one-shot list. Uses startAfter rather than offsets so Firestore does not read skipped pages. */
 async function listPage(path, constraints = [], pageSize = 100, cursor = null) {
   const companyId = requireCompanyId();
@@ -175,6 +181,6 @@ export const TenantDB = {
   createDoc, updateDocById, deleteDocById, getDocById, listDocs, watchDocs,
   // re-exported so feature modules build constraints without importing the
   // Firestore SDK directly (keeps the SDK import surface to this one file)
-  where, orderBy, limit, startAfter, listPage, serverTimestamp, runTransaction, increment,
+  where, orderBy, limit, startAfter, listPage, countDocs, serverTimestamp, runTransaction, increment,
   doc, collection: companyCollection,
 };
