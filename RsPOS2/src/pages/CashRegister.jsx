@@ -18,6 +18,7 @@ import { CashCountTable } from "../lib/cashCount.jsx";
 import { printDayClosingReport, printShiftReadingReport } from "../lib/print.js";
 import { getTerminalId, todayBusinessDate, currentShift } from "../lib/terminal.js";
 import { verifyManagerApproval } from "../lib/managerApproval.js";
+import { MyApprovalPinCard, isApprover } from "../lib/approvals.jsx";
 
 const VARIANCE_TOLERANCE = 10;
 const REGISTER_STORAGE_KEY = "rspos:registerId";
@@ -449,12 +450,14 @@ function CashRegisterInner() {
           <button className={`tab ${tab === "session" ? "active" : ""}`} type="button" onClick={() => setTab("session")}>Till session</button>
           <button className={`tab ${tab === "expenses" ? "active" : ""}`} type="button" onClick={() => setTab("expenses")}>Expenses</button>
           <button className={`tab ${tab === "history" ? "active" : ""}`} type="button" onClick={() => setTab("history")}>Session history</button>
+          {isApprover(Session.get()?.role) && <button className={`tab ${tab === "pin" ? "active" : ""}`} type="button" onClick={() => setTab("pin")}>My approval PIN</button>}
         </div>
         {tab === "session" && (openSession
           ? <OpenSessionView openSession={openSession} />
           : <OpenDayCard registers={registers} allSessions={allSessions} openingFloatTarget={openingFloatTarget} />)}
         {tab === "expenses" && <ExpensesTab />}
         {tab === "history" && <HistoryTab allSessions={allSessions} />}
+        {tab === "pin" && <MyApprovalPinCard />}
       </div>
     </Shell>
   );

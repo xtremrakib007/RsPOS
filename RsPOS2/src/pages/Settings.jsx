@@ -21,6 +21,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js";
 import { resolveCompanyTax } from "../lib/taxEngine.js";
 import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
+import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals.jsx";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
 const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
@@ -385,12 +386,57 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
   );
 }
 
+// ApprovalsTab — which till actions need a manager's PIN (owner edits),
+// plus the signed-in approver's own PIN.
+function ApprovalsTab({ company, setCompany, isOwner }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [policy, setPolicy] = useState(() => policyFor(company));
+  const [saving, setSaving] = useState(false);
+  const set = (patch) => setPolicy((p) => ({ ...p, ...patch }));
+
+  async function save() {
+    setSaving(true);
+    try {
+      const approvals = { ...policy, discountLimitPct: Math.max(0, Number(policy.discountLimitPct) || 0) };
+      await updateDoc(doc(db, "companies", session.companyId), { approvals });
+      setCompany((c) => ({ ...c, approvals }));
+      toast.ok("Till approvals saved");
+    } catch (e) {
+      toast.err("Save failed: " + e.message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <>
+      <div className="card" style={{ maxWidth: 620 }}>
+        <h2>Till approvals</h2>
+        <p className="hint">When a cashier does one of these at the till, an owner, manager or supervisor keys in their approval PIN. Those roles never need a PIN themselves. Every approval is saved on the sale (or as a void / no-sale record in the Audit Log).</p>
+        <label className="checkbox-row"><input type="checkbox" checked={!!policy.enabled} disabled={!isOwner} onChange={(e) => set({ enabled: e.target.checked })} /><span><strong>Require manager approval at the till</strong></span></label>
+        {Object.entries(APPROVAL_ACTIONS).map(([key, label]) => (
+          <label key={key} className="checkbox-row" style={{ paddingLeft: 22 }}>
+            <input type="checkbox" checked={!!policy[key]} disabled={!isOwner || !policy.enabled} onChange={(e) => set({ [key]: e.target.checked })} />
+            <span>{label}</span>
+          </label>
+        ))}
+        <div className="field" style={{ paddingLeft: 22, maxWidth: 280 }}><label>Discount limit without approval (%)</label>
+          <input type="number" min="0" max="100" step="1" value={policy.discountLimitPct} disabled={!isOwner || !policy.enabled || !policy.bigDiscount} onChange={(e) => set({ discountLimitPct: e.target.value })} />
+        </div>
+        {isOwner ? <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save till approvals"}</button>
+          : <p className="hint">Only the company admin can change these.</p>}
+      </div>
+      <MyApprovalPinCard />
+    </>
+  );
+}
+
 function SettingsInner() {
   const { session } = useSession();
   // ?tab=einvoice (etc.) opens a tab directly — links from other pages use
   // it, since on a phone the later tabs sit off-screen in the tab row.
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (["company", "printer", "roles", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
+  const [tab, setTab] = useState(() => (["company", "printer", "roles", "approvals", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
   useEffect(() => {
     document.querySelector(".tabs .tab.active")?.scrollIntoView?.({ block: "nearest", inline: "center" });
   }, [tab]);
@@ -416,12 +462,14 @@ function SettingsInner() {
           <button className={`tab ${tab === "company" ? "active" : ""}`} type="button" onClick={() => setTab("company")}>Company profile</button>
           <button className={`tab ${tab === "printer" ? "active" : ""}`} type="button" onClick={() => setTab("printer")}>Printer &amp; appearance</button>
           <button className={`tab ${tab === "roles" ? "active" : ""}`} type="button" onClick={() => setTab("roles")}>Role permissions</button>
+          <button className={`tab ${tab === "approvals" ? "active" : ""}`} type="button" onClick={() => setTab("approvals")}>Till approvals</button>
           <button className={`tab ${tab === "einvoice" ? "active" : ""}`} type="button" onClick={() => setTab("einvoice")}>E-Invoice (LHDN)</button>
         </div>
         {loaded && (
           tab === "company" ? <CompanyTab company={company} setCompany={setCompany} isOwner={isOwner} />
           : tab === "printer" ? <PrinterTab printerCfg={printerCfg} setPrinterCfg={setPrinterCfg} />
           : tab === "roles" ? <RolesTab isOwner={isOwner} />
+          : tab === "approvals" ? <ApprovalsTab company={company} setCompany={setCompany} isOwner={isOwner} />
           : <EInvoiceTab company={company} setCompany={setCompany} isOwner={isOwner} />
         )}
       </div>

@@ -41,6 +41,7 @@ import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
 import { cashRoundingOn } from "../lib/rounding.js";
+import { policyFor, useApproval } from "../lib/approvals.jsx";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
@@ -243,15 +244,35 @@ function PriceCheckerModal({ products, onClose }) {
 
 // ---- Line discount modal --------------------------------------------------
 
-function LineDiscountModal({ line, onClose }) {
+function LineDiscountModal({ line, product, policy, approve, onClose }) {
   const gross = line.price * line.qty;
   const [mode, setMode] = useState("percent"); // "percent" | "amount"
   const [value, setValue] = useState(line.discountPct ? String(line.discountPct) : "");
+  const [price, setPrice] = useState(String(line.price));
+  const openPrice = !!product?.openPrice;
 
-  function apply() {
+  async function apply() {
+    const newPrice = Number(price);
+    if (!(newPrice >= 0)) return;
+    const priceChanged = Math.abs(newPrice - line.price) > 1e-9;
+    const base = priceChanged ? newPrice * line.qty : gross;
     const n = Math.max(0, Number(value) || 0);
-    const pct = mode === "percent" ? n : (gross > 0 ? (n / gross) * 100 : 0);
-    Cart.setLineDiscount(line.productId, line.variantId, pct);
+    const pct = mode === "percent" ? n : (base > 0 ? (n / base) * 100 : 0);
+    const what = `${line.name}${line.variantLabel ? ` (${line.variantLabel})` : ""}`;
+    if (priceChanged) {
+      const ok = openPrice ? { self: true } : await approve("priceChange", `${what}: ${fmtMoney(line.price)} → ${fmtMoney(newPrice)}`);
+      if (!ok) return;
+      Cart.setPrice(line.productId, line.variantId, newPrice, { approvedBy: ok.self ? null : ok.by, originalPrice: line.originalPrice ?? line.price });
+      if (!ok.self) Cart.addApproval({ action: "priceChange", detail: `${what}: ${line.price} → ${newPrice}`, by: ok.by });
+    }
+    if (Math.abs(pct - (line.discountPct || 0)) > 1e-9) {
+      if (pct > Number(policy.discountLimitPct ?? 100) + 1e-9) {
+        const ok = await approve("bigDiscount", `${pct.toFixed(1)}% off ${what}`);
+        if (!ok) return;
+        if (!ok.self) Cart.addApproval({ action: "bigDiscount", detail: `${pct.toFixed(1)}% off ${what}`, by: ok.by });
+      }
+      Cart.setLineDiscount(line.productId, line.variantId, pct);
+    }
     onClose();
   }
   function clear() {
@@ -260,8 +281,11 @@ function LineDiscountModal({ line, onClose }) {
   }
 
   return (
-    <Modal title={`Discount — ${line.name}`} onClose={onClose}>
-      <p className="hint">Line total before discount: <span className="money">{fmtMoney(gross)}</span></p>
+    <Modal title={`Price & discount — ${line.name}`} onClose={onClose}>
+      <div className="field"><label>Unit price {openPrice ? <span className="hint">(open-price item)</span> : <span className="hint">(changing it may need manager approval)</span>}</label>
+        <input type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+      </div>
+      <p className="hint">Line total before discount: <span className="money">{fmtMoney((Number(price) || 0) * line.qty)}</span></p>
       <div className="pill-row" style={{ marginBottom: 10 }}>
         <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>% Percent</button>
         <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>RM Amount</button>
@@ -304,6 +328,8 @@ function PosInner() {
   const [discountLine, setDiscountLine] = useState(null);
   const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
   const [companyInfo, setCompanyInfo] = useState({});
+  const approvalPolicy = policyFor(companyInfo);
+  const { approve, approvalModal } = useApproval(approvalPolicy, session?.role);
   const [, setStockReady] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
@@ -338,7 +364,7 @@ function PosInner() {
   // where it should. It stays out of the way whenever a modal with its own
   // input is open (variant picker, not-found, discount, calculator, price
   // checker, credit-increase request, camera scanner).
-  const anyModalOpen = !!(variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
+  const anyModalOpen = !!(approvalModal || variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
   useEffect(() => {
     if (anyModalOpen) return;
     function onGlobalKeyDown(e) {
@@ -529,6 +555,34 @@ function PosInner() {
       : code);
   }
 
+  /** Lowers a line's quantity (0 removes it) — a manager approves it when
+   * the company's till approvals say so. */
+  async function lowerQty(line, qty) {
+    const what = `${line.name}${line.variantLabel ? ` (${line.variantLabel})` : ""}`;
+    const ok = await approve("removeItem", qty > 0 ? `${what}: ${line.qty} → ${qty}` : `${what} ×${line.qty}`);
+    if (!ok) return;
+    const removed = +(line.qty - Math.max(0, qty)).toFixed(3);
+    Cart.setQty(line.productId, line.variantId, qty);
+    if (!ok.self) {
+      Cart.addApproval({ action: "removeItem", detail: `${what} −${removed}`, by: ok.by });
+      TenantDB.createDoc("voidEvents", { kind: "item", items: [{ name: what, qty: removed, price: line.price }], value: +(removed * line.price).toFixed(2), approvedBy: ok.by, cashierName: session?.name || "" }).catch(() => {});
+    }
+  }
+
+  async function voidSale() {
+    const { lines: ls } = Cart.getState();
+    if (!ls.length || !window.confirm("Void this sale and clear the cart?")) return;
+    const value = +ls.reduce((sum, l) => sum + Cart.lineTotal(l), 0).toFixed(2);
+    const ok = await approve("voidSale", `${ls.length} item(s), ${fmtMoney(value)}`);
+    if (!ok) return;
+    TenantDB.createDoc("voidEvents", {
+      kind: "sale", items: ls.map((l) => ({ name: `${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""}`, qty: l.qty, price: l.price })),
+      value, approvedBy: ok.by, selfApproved: !!ok.self, cashierName: session?.name || "",
+    }).catch(() => {});
+    Cart.clear();
+    toast.info("Sale voided.");
+  }
+
   async function holdSale() {
     const { lines: l, customerId: cid } = Cart.getState();
     await TenantDB.createDoc("heldSales", { lines: l, customerId: cid || null });
@@ -540,12 +594,19 @@ function PosInner() {
    * noSaleEvents doc (separate from `sales`) so it's a reviewable event
    * rather than an unrecorded drawer-pop. */
   async function noSale() {
+    let approvedBy = null;
     if (!HardwareManager.canManuallyOpenDrawer(session?.role)) {
-      toast.err("You don't have permission to open the drawer without a sale.");
-      return;
+      // Not allowed on their own — a manager can approve it with a PIN.
+      if (!approvalPolicy.enabled || !approvalPolicy.noSale) {
+        toast.err("You don't have permission to open the drawer without a sale.");
+        return;
+      }
+      const ok = await approve("noSale");
+      if (!ok) return;
+      approvedBy = ok.by;
     }
     try {
-      await TenantDB.createDoc("noSaleEvents", {});
+      await TenantDB.createDoc("noSaleEvents", approvedBy ? { approvedBy } : {});
       const res = await HardwareManager.openDrawer();
       if (res.ok) toast.ok("Drawer opened — no sale recorded.");
       else toast.err(`No-sale recorded, but the drawer didn't open: ${res.message}`);
@@ -745,7 +806,7 @@ function PosInner() {
                       <td className="num money">{fmtMoney(l.price)}</td>
                       <td className="center">
                         <div className="ps-qty-stepper">
-                          <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty - 1)}>&minus;</button>
+                          <button type="button" aria-label="Less" onClick={() => lowerQty(l, l.qty - 1)}>&minus;</button>
                           <span>{l.qty}</span>
                           <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty + 1)}>+</button>
                         </div>
@@ -787,7 +848,7 @@ function PosInner() {
               <span className="ico">&#11119;</span>Loyalty Update
             </button>
             <button className="ps-action-tile danger" type="button" disabled={!hasLines}
-              onClick={() => { if (window.confirm("Void this sale and clear the cart?")) { Cart.clear(); toast.info("Sale voided."); } }}>
+              onClick={voidSale}>
               <span className="ico">&#9940;</span>Void
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setCalcOpen(true)}>
@@ -847,7 +908,7 @@ function PosInner() {
       {calcOpen && <CalculatorModal onClose={() => setCalcOpen(false)} />}
       {priceCheckerOpen && <PriceCheckerModal products={products} onClose={() => setPriceCheckerOpen(false)} />}
       {requestingIncrease && customer && <RequestIncreaseModal customer={customer} onClose={() => setRequestingIncrease(false)} />}
-      {discountLine && <LineDiscountModal line={discountLine} onClose={() => setDiscountLine(null)} />}
+      {discountLine && <LineDiscountModal line={discountLine} product={products.find((p) => p.id === discountLine.productId)} policy={approvalPolicy} approve={approve} onClose={() => setDiscountLine(null)} />}
       {weighingFor && (
         <WeighModal
           product={weighingFor.product}
@@ -874,6 +935,8 @@ function PosInner() {
           onClose={() => setCheckoutOpen(false)}
         />
       )}
+      {/* Last, so it sits above any window that asked for it. */}
+      {approvalModal}
     </div>
   );
 }

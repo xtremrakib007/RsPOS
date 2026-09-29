@@ -141,7 +141,7 @@ function nextOfflineReceiptNo(terminalId) {
 export async function completeCheckout(payment, redeemedReward = null) {
   const session = Session.get();
   if (!session) throw new Error("No active session");
-  const { lines, customerId, couponCode, subtotal } = Cart.getState();
+  const { lines, customerId, couponCode, subtotal, approvals } = Cart.getState();
   if (!lines.length) throw new Error("Cart is empty");
 
   const companyId = session.companyId;
@@ -258,6 +258,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     promotions: promoResult.applied, promoDiscount: promoResult.totalDiscount, couponCode: couponCode || null,
     redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
     total, roundingAdj,
+    ...(approvals?.length ? { approvals } : {}),
     paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? total,
     splits: payment.splits ?? null,

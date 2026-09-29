@@ -29,10 +29,10 @@ const listeners = new Set();
 function loadFromStorage() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return { lines: [], customerId: null, couponCode: null };
+    if (!raw) return { lines: [], customerId: null, couponCode: null, approvals: [] };
     const parsed = JSON.parse(raw);
-    return { lines: Array.isArray(parsed.lines) ? parsed.lines : [], customerId: parsed.customerId ?? null, couponCode: parsed.couponCode ?? null };
-  } catch { return { lines: [], customerId: null, couponCode: null }; }
+    return { lines: Array.isArray(parsed.lines) ? parsed.lines : [], customerId: parsed.customerId ?? null, couponCode: parsed.couponCode ?? null, approvals: Array.isArray(parsed.approvals) ? parsed.approvals : [] };
+  } catch { return { lines: [], customerId: null, couponCode: null, approvals: [] }; }
 }
 
 const initial = loadFromStorage();
@@ -42,9 +42,10 @@ const initial = loadFromStorage();
 let lines = initial.lines;
 let customerId = initial.customerId;
 let couponCode = initial.couponCode; // cashier-entered promo code, validated/applied at checkout — see lib/promotions.js
+let approvals = initial.approvals; // manager approvals given during this sale (approvals.jsx), saved on the sale
 
 function persist() {
-  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ lines, customerId, couponCode })); } catch { /* storage unavailable — cart just won't survive a navigation, not fatal */ }
+  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ lines, customerId, couponCode, approvals })); } catch { /* storage unavailable — cart just won't survive a navigation, not fatal */ }
 }
 
 function notify() { persist(); listeners.forEach((fn) => fn(getState())); }
@@ -68,7 +69,7 @@ function lineTotal(l) {
 
 function getState() {
   const subtotal = lines.reduce((sum, l) => sum + lineTotal(l), 0);
-  return { lines: [...lines], customerId, couponCode, subtotal };
+  return { lines: [...lines], customerId, couponCode, approvals: [...approvals], subtotal };
 }
 
 export const Cart = {
@@ -180,8 +181,10 @@ export const Cart = {
    * as the rest of this module (Cart holds state, other libs interpret
    * it against company data Cart itself has no access to). */
   setCoupon(code) { couponCode = code || null; notify(); },
-  clear() { lines = []; customerId = null; couponCode = null; notify(); },
-  loadLines(newLines, custId = null) { lines = newLines; customerId = custId; couponCode = null; notify(); },
+  /** Records a manager approval given during this sale. */
+  addApproval(entry) { approvals = [...approvals, { ...entry, at: new Date().toISOString() }]; notify(); },
+  clear() { lines = []; customerId = null; couponCode = null; approvals = []; notify(); },
+  loadLines(newLines, custId = null) { lines = newLines; customerId = custId; couponCode = null; approvals = []; notify(); },
 };
 
 /** Reactive read: components that should re-render when the cart changes
