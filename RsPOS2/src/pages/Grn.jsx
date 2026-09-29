@@ -28,9 +28,49 @@ function ViewGrnModal({ g, onClose }) {
 
 function GrnInner() {
   const [grns, setGrns] = useState([]);
+  const [grnsCursor, setGrnsCursor] = useState(null);
+  const [grnsHasMore, setGrnsHasMore] = useState(false);
+  const [grnsLoadingMore, setGrnsLoadingMore] = useState(false);
   const [viewing, setViewing] = useState(null);
 
-  useEffect(() => TenantDB.watchDocs("goodsReceivedNotes", [TenantDB.orderBy("createdAt", "desc")], setGrns), []);
+  useEffect(() => TenantDB.watchDocs(
+    "goodsReceivedNotes",
+    [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)],
+    (rows) => {
+      setGrns((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setGrnsCursor(rows.length ? rows[rows.length - 1] : null);
+      setGrnsHasMore(rows.length === 100);
+    }
+  ), []);
+
+  const loadMoreGrns = async () => {
+    if (!grnsCursor || !grnsHasMore || grnsLoadingMore) return;
+    setGrnsLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("goodsReceivedNotes", [TenantDB.orderBy("createdAt", "desc")], 100, grnsCursor);
+      setGrns((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setGrnsCursor(page.cursor || null);
+      setGrnsHasMore(page.hasMore);
+    } finally {
+      setGrnsLoadingMore(false);
+    }
+  };
 
   return (
     <Shell title="Goods Received Notes">
@@ -58,6 +98,14 @@ function GrnInner() {
               ))}
             </tbody>
           </table></div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 12 }}>
+            <span className="hint">{grns.length} GRNs loaded</span>
+            {grnsHasMore && (
+              <button className="btn btn-sm" type="button" onClick={loadMoreGrns} disabled={grnsLoadingMore}>
+                {grnsLoadingMore ? "Loading…" : "Load more GRNs"}
+              </button>
+            )}
+          </div>
         )}
       </div>
       {viewing && <ViewGrnModal g={viewing} onClose={() => setViewing(null)} />}
