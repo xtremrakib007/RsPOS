@@ -619,6 +619,23 @@ service cloud.firestore {
         allow update: if false;
       }
 
+      // Inventory dashboard read model. Source-of-truth product writes are
+      // synchronized by Cloud Functions; company members may read the
+      // aggregate, but clients must never write or forge it.
+      match /inventorySummaries/{summaryId} {
+        allow read: if isMember(companyId);
+        allow write: if false;
+        match /lowStock/{productId} {
+          allow read: if isMember(companyId);
+          allow write: if false;
+        }
+      }
+
+      match /inventorySummaryMeta/{docId} {
+        allow read: if isMember(companyId);
+        allow write: if false;
+      }
+
       match /settings/{doc} {
         allow read: if isMember(companyId);
         allow write: if isOwnerOrManager(companyId);
@@ -636,7 +653,7 @@ service cloud.firestore {
     // member-read / owner-manager-write rather than open access (2.6).
     match /{path=**}/companies/{companyId}/{collection}/{docId} {
       allow read: if isMember(companyId);
-      allow write: if isOwnerOrManager(companyId);
+      allow write: if isOwnerOrManager(companyId) && collection != 'inventorySummaries';
     }
   }
 }
