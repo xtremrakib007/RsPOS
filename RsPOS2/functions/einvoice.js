@@ -36,7 +36,6 @@ async function memberRole(companyId, uid) {
 
 async function requireRole(request, companyId, roles, message) {
   const uid = request.auth?.uid;
-  if (uid) { try { enforceRateLimit(uid, "createMyCompany", 5); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
   const role = await memberRole(companyId, uid);
   if (!role || (roles && !roles.includes(role))) throw new HttpsError("permission-denied", message || "You don't have access to this.");
