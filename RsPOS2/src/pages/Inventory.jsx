@@ -150,22 +150,58 @@ function LevelsTab({ products }) {
   );
 }
 
-function HistoryTab({ movements }) {
-  if (!movements.length) return <div className="empty-state"><h3>No stock movements yet</h3></div>;
+function HistoryTab() {
+  const [cursor, setCursor] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function loadPage(nextCursor = null, nextHistory = []) {
+    setLoading(true);
+    setError("");
+    try {
+      const page = await TenantDB.listPage("inventoryMovements", [TenantDB.orderBy("createdAt", "desc")], 100, nextCursor);
+      setMovements(page.rows);
+      setCursor(page.cursor);
+      setHasMore(page.hasMore);
+      setHistory(nextHistory);
+    } catch (err) {
+      setError(err.message || "Could not load stock history.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadPage(); }, []);
+
   return (
-    <div className="table-wrap"><table>
-      <thead><tr><th>Date</th><th>Product</th><th>Type</th><th className="num">Change</th><th className="num">Resulting stock</th></tr></thead>
-      <tbody>
-        {movements.map((m) => (
-          <tr key={m.id}>
-            <td>{fmtDate(m.createdAt)}</td><td>{m.productName}{m.variantId ? " (variant)" : ""}</td>
-            <td><span className={`badge ${m.type === "sale" ? "badge-bad" : m.type === "purchase" ? "badge-ok" : "badge-muted"}`}>{m.type}</span></td>
-            <td className={`num mono ${m.qtyChange < 0 ? "text-danger" : ""}`}>{m.qtyChange > 0 ? "+" : ""}{m.qtyChange}</td>
-            <td className="num mono">{m.resultingStock ?? ""}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table></div>
+    <>
+      {error && <div className="error-banner">{error}</div>}
+      {loading ? <div className="empty-state">Loading stock history…</div> : !movements.length ? <div className="empty-state"><h3>No stock movements yet</h3></div> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Date</th><th>Product</th><th>Type</th><th className="num">Change</th><th className="num">Resulting stock</th></tr></thead>
+          <tbody>
+            {movements.map((m) => (
+              <tr key={m.id}>
+                <td>{fmtDate(m.createdAt)}</td><td>{m.productName}{m.variantId ? " (variant)" : ""}</td>
+                <td><span className={`badge ${m.type === "sale" ? "badge-bad" : m.type === "purchase" ? "badge-ok" : "badge-muted"}`}>{m.type}</span></td>
+                <td className={`num mono ${m.qtyChange < 0 ? "text-danger" : ""}`}>{m.qtyChange > 0 ? "+" : ""}{m.qtyChange}</td>
+                <td className="num mono">{m.resultingStock ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
+      <div className="toolbar" style={{ marginTop: 12 }}>
+        <span className="hint">100 stock movements per page</span><div className="spacer"></div>
+        <button className="btn" type="button" disabled={loading || history.length === 0} onClick={() => {
+          const nextHistory = history.slice(0, -1);
+          loadPage(history.length > 1 ? history[history.length - 2] : null, nextHistory);
+        }}>Previous</button>
+        <button className="btn" type="button" disabled={loading || !hasMore} onClick={() => loadPage(cursor, [...history, cursor])}>Next</button>
+      </div>
+    </>
   );
 }
 
@@ -534,7 +570,6 @@ function InventoryInner() {
   // Inventory uses bounded realtime windows. Full historical data is loaded only
   // when a tab explicitly asks for another page, preventing unbounded listeners.
   useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], setProducts), []);
-  useEffect(() => TenantDB.watchDocs("inventoryMovements", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setMovements), []);
   useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setBatches), []);
   useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setSerials), []);
   useEffect(() => TenantDB.watchDocs("stockTransfers", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setTransfers), []);
@@ -596,7 +631,7 @@ function InventoryInner() {
         <div className="card">
           {tab === "levels" && <LevelsTab products={products} />}
           {tab === "stocktake" && <StockTakeTab products={products} branches={activeBranches} homeId={homeId || NO_BRANCH} defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH} />}
-          {tab === "history" && <HistoryTab movements={movements} />}
+          {tab === "history" && <HistoryTab />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
           {tab === "serials" && <SerialsTab products={products} serials={serials} />}
           {tab === "transfers" && <TransfersTab products={products} transfers={transfers} branches={activeBranches} />}
