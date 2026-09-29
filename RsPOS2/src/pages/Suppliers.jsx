@@ -77,9 +77,31 @@ function PaymentModal({ supplier, onClose }) {
 function SuppliersInner() {
   const toast = useToast();
   const [suppliers, setSuppliers] = useState([]);
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [editing, setEditing] = useState(null); // { mode: "new"|"edit"|"pay", supplier }
 
-  useEffect(() => TenantDB.watchDocs("suppliers", [TenantDB.orderBy("name")], setSuppliers), []);
+  useEffect(() => {
+    return TenantDB.watchDocs("suppliers", [TenantDB.orderBy("name"), TenantDB.limit(100)], (rows) => {
+      setSuppliers((current) => {
+        const firstPageIds = new Set(rows.map((x) => x.id));
+        return [...rows, ...current.filter((x) => !firstPageIds.has(x.id))];
+      });
+      setCursor(rows.length ? rows[rows.length - 1] : null);
+      setHasMore(rows.length === 100);
+    });
+  }, []);
+
+  async function loadMore() {
+    if (loadingMore || !hasMore || !cursor) return;
+    setLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100, cursor);
+      setSuppliers((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setCursor(page.cursor); setHasMore(page.hasMore);
+    } finally { setLoadingMore(false); }
+  }
 
   async function del(s) {
     if (!confirm(`Delete supplier "${s.name}"?`)) return;
@@ -95,6 +117,7 @@ function SuppliersInner() {
           <div className="spacer"></div>
           <button className="btn btn-primary" type="button" onClick={() => setEditing({ mode: "new" })}>+ Add supplier</button>
         </div>
+        {hasMore && <div className="hint" style={{ marginBottom: 10 }}>{suppliers.length} suppliers loaded. Load more to see the rest.</div>}
         {!suppliers.length ? (
           <div className="empty-state"><h3>No suppliers yet</h3></div>
         ) : (
