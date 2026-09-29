@@ -88,6 +88,10 @@ export function shareWatch(key, subscribe, onData, onError) {
   let entry = watches.get(key);
   if (!entry) {
     entry = { callbacks: new Set(), errorCallbacks: new Set(), unsubscribe: null };
+    // Register callbacks before subscribing because an emulator/test double
+    // may deliver an initial snapshot synchronously.
+    entry.callbacks.add(onData);
+    if (onError) entry.errorCallbacks.add(onError);
     watches.set(key, entry);
     entry.unsubscribe = subscribe(
       (data) => {
@@ -99,10 +103,10 @@ export function shareWatch(key, subscribe, onData, onError) {
         for (const cb of entry.errorCallbacks) cb(error);
       }
     );
+  } else {
+    entry.callbacks.add(onData);
+    if (onError) entry.errorCallbacks.add(onError);
   }
-
-  entry.callbacks.add(onData);
-  if (onError) entry.errorCallbacks.add(onError);
 
   return () => {
     entry.callbacks.delete(onData);
