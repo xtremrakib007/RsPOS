@@ -119,7 +119,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   const [receiptLanguage, setReceiptLanguage] = useState(printerCfg.receiptLanguage || "en");
   const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
   const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
-  const [headerColor, setHeaderColor] = useState(printerCfg.headerColor || "#14201d");
+  const [headerColor, setHeaderColor] = useState(printerCfg.headerColor && printerCfg.headerColor !== "#14201d" ? printerCfg.headerColor : "#ffffff");
 
   async function save() {
     const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
@@ -135,7 +135,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   }
 
   async function resetHeaderColor() {
-    setHeaderColor("#14201d");
+    setHeaderColor("#ffffff");
     try {
       await TenantDB.updateDocById("settings", "company", { headerColor: "" });
       setPrinterCfg((c) => ({ ...c, headerColor: "" }));

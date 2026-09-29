@@ -64,6 +64,12 @@ export default function Login() {
           <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
           <div className="name">RsPos</div>
         </div>
+        <div className="auth-visual-body">
+          <div className="auth-visual-logo"><img src="/icons/icon-192.png" alt="" /></div>
+          <div className="auth-visual-headline">Smart <span>POS</span> · Smart <span>Business</span></div>
+          <div className="auth-visual-chips"><span>POS</span><span>Inventory</span><span>Reports</span><span>Manage</span></div>
+        </div>
+        <div className="auth-visual-credit">Development by <strong>SATULINK SOLUTIONS SDN BHD</strong></div>
       </aside>
 
       <main className="auth-form-pane">
