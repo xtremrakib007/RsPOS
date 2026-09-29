@@ -391,6 +391,14 @@ function PurchaseOrdersInner() {
             </tbody>
           </table></div>
         )}
+        {ordersHasMore && (
+          <div style={{ textAlign: "center", marginTop: 12 }}>
+            <button className="btn" type="button" disabled={ordersLoadingMore} onClick={loadMoreOrders}>
+              {ordersLoadingMore ? "Loading…" : "Load more purchase orders"}
+            </button>
+            {!ordersLoadingMore && <div className="hint" style={{ marginTop: 6 }}>{orders.length} orders loaded</div>}
+          </div>
+        )}
       </div>
       {viewing && <ViewOrderModal order={viewing} onClose={() => setViewing(null)} />}
       {suggesting && <SuggestModal suppliers={suppliers} products={products} onClose={() => setSuggesting(false)} />}
