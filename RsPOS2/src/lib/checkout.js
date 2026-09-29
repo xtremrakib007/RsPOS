@@ -43,7 +43,7 @@ import { applyCashRounding, cashRoundingOn } from "./rounding.js";
  * they sell from the base product's stock. */
 export function stockVariantId(line) {
   const v = line?.variantId;
-  return v && !String(v).startsWith("wb-") && !String(v).startsWith("u-") ? v : null;
+  return v && !/^(wb|u|op)-/.test(String(v)) ? v : null;
 }
 
 /** Stock units a line moves: qty × units per pack (carton/pack lines). */
@@ -79,7 +79,9 @@ export function planStockChanges(lines, dataById, sign, where = {}) {
     const vid = stockVariantId(l);
     const have = workingQty(w, branchId, vid);
     if (vid && have === null) { resulting.push(null); continue; }
-    if (sign < 0 && have < qty - 1e-9) {
+    // Open-price items (loose vegetables, bread…) are rarely stock-counted,
+    // so they never block a sale — their stock just goes below zero.
+    if (sign < 0 && have < qty - 1e-9 && !data.openPrice) {
       insufficient.push(`${l.name}${vid ? ` (${l.variantLabel || vid})` : ""}: only ${have} left at this branch, ${qty} requested`);
     }
     resulting.push(applyDelta(w, branchId, round3(sign * qty), vid));

@@ -103,6 +103,8 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   const [reorderLevel, setReorderLevel] = useState(product?.reorderLevel ?? 0);
   const [stockQty, setStockQty] = useState(product?.stockQty ?? 0);
   const [trackSerials, setTrackSerials] = useState(!!product?.trackSerials);
+  const [openPrice, setOpenPrice] = useState(!!product?.openPrice);
+  const [quickKey, setQuickKey] = useState(!!product?.quickKey);
   const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ ...v })));
   const [unitConversions, setUnitConversions] = useState(() => (product?.unitConversions || []).map((u) => ({ ...u })));
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || null);
@@ -157,7 +159,9 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       supplierId: supplierId || null, reorderLevel: Number(reorderLevel || 0),
       stockQty: cleanVariants.length ? 0 : (Number(stockQty) || 0),
       variants: cleanVariants, trackSerials, unitConversions: cleanUnitConversions,
+      openPrice, quickKey,
     };
+    if (openPrice && price === "") payload.price = 0;
     if (!payload.name || !(payload.price >= 0)) { setError("Name and a valid selling price are required."); return; }
     // Every code this product answers to must be unique across products
     // (and within itself).
@@ -269,6 +273,8 @@ function ProductEditor({ product, products, suppliers, onClose }) {
             : <div className="field"><label>Stock (all branches)</label><input value={stockQty} disabled title="Change stock from Inventory (adjust or transfer)" /></div>)
           : <div className="field"><label>Stock</label><input value="tracked per variant below" disabled /></div>}
       </div>
+      <div className="checkbox-row"><input type="checkbox" id="pe-quick" checked={quickKey} onChange={(e) => setQuickKey(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-quick">Show as a quick button on the till (items without a barcode)</label></div>
+      <div className="checkbox-row"><input type="checkbox" id="pe-open" checked={openPrice} onChange={(e) => setOpenPrice(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-open">Open price — the cashier keys in the price each time</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-track-serials" checked={trackSerials} onChange={(e) => setTrackSerials(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-track-serials">Track by serial number (Inventory &gt; Serials)</label></div>
 
       <h3 style={{ marginTop: 16 }}>Packs &amp; cartons <span className="hint">(e.g. "Carton = 24 pcs" — sell it at the till with its own barcode and price, and receive deliveries by the carton; stock is always counted in {unit || "base units"})</span></h3>

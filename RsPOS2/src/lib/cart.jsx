@@ -142,6 +142,18 @@ export const Cart = {
     });
     notify();
   },
+  /** Open-price item (vegetables, bread, "misc"): the cashier keys in
+   * the price. Always its own line, like a weighed label. */
+  addOpenPriceItem(product, price, label = null) {
+    lines.push({
+      productId: product.id, variantId: `op-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: product.name, variantLabel: label || null, price: +Number(price).toFixed(2), qty: 1, discountPct: 0,
+      manualPrice: true, openPrice: true,
+      taxCategory: product.taxCategory || "sales",
+      taxRateOverride: product.taxRateOverride ?? null,
+    });
+    notify();
+  },
   setQty(productId, variantId, qty) {
     const key = lineKey(productId, variantId);
     const l = lines.find((x) => lineKey(x.productId, x.variantId) === key);

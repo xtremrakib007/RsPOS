@@ -149,6 +149,62 @@ function UnitPickerModal({ product, customer, onPick, onClose }) {
   );
 }
 
+// ---- Open price (cashier keys in the price) ----------------------------
+
+function OpenPriceModal({ product, onAdd, onClose }) {
+  const [price, setPrice] = useState("");
+  const [note, setNote] = useState("");
+  const ref = useRef(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const n = Number(price);
+  return (
+    <Modal title={product.name} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (n > 0) onAdd(n, note.trim()); }}>
+        <div className="field"><label>Price (RM)</label>
+          <input ref={ref} type="number" inputMode="decimal" min="0" step="0.01" className="mono" style={{ fontSize: 22 }} value={price} onChange={(e) => setPrice(e.target.value)} />
+        </div>
+        <div className="field"><label>Description <span className="hint">(optional, shows on the receipt)</span></label>
+          <input value={note} placeholder="e.g. Sawi 500g" onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <button className="btn btn-primary btn-block" type="submit" disabled={!(n > 0)}>Add {n > 0 ? fmtMoney(n) : ""}</button>
+      </form>
+    </Modal>
+  );
+}
+
+// ---- Quick buttons (items without a barcode) ---------------------------
+
+function QuickItemsModal({ products, onPick, onClose }) {
+  const quick = products.filter((p) => p.quickKey);
+  const cats = [...new Set(quick.map((p) => p.category || "Other"))].sort();
+  const [cat, setCat] = useState(cats[0] || "");
+  const shown = quick.filter((p) => (p.category || "Other") === cat).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Modal title="Quick items" wide onClose={onClose}>
+      {!quick.length ? (
+        <p className="hint">No quick items yet. Tick "Show as a quick button" on a product (Products → Edit) — handy for vegetables, bread and other items without a barcode.</p>
+      ) : (
+        <>
+          {cats.length > 1 && (
+            <div className="pill-row" style={{ flexWrap: "wrap", marginBottom: 10 }}>
+              {cats.map((c) => <button key={c} type="button" className={`pill ${c === cat ? "active" : ""}`} onClick={() => setCat(c)}>{c}</button>)}
+            </div>
+          )}
+          <div className="quick-grid">
+            {shown.map((p) => (
+              <button key={p.id} type="button" className="quick-key" onClick={() => onPick(p)}>
+                {p.imageUrl ? <img src={p.imageUrl} alt="" /> : null}
+                <span className="qk-name">{p.name}</span>
+                <span className="qk-price">{p.openPrice ? "Key in price" : `${fmtMoney(p.price)}${["kg", "g"].includes(String(p.unit || "").toLowerCase()) ? ` / ${p.unit}` : ""}`}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 // ---- Not-found modal ----------------------------------------------------
 
 function NotFoundModal({ code, onCreate, onRetry, onSearch, onClose }) {
@@ -319,6 +375,8 @@ function PosInner() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [variantPicker, setVariantPicker] = useState(null);
   const [unitPicker, setUnitPicker] = useState(null);
+  const [openPriceFor, setOpenPriceFor] = useState(null);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [notFound, setNotFound] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
@@ -364,7 +422,7 @@ function PosInner() {
   // where it should. It stays out of the way whenever a modal with its own
   // input is open (variant picker, not-found, discount, calculator, price
   // checker, credit-increase request, camera scanner).
-  const anyModalOpen = !!(approvalModal || variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
+  const anyModalOpen = !!(approvalModal || openPriceFor || quickOpen || variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
   useEffect(() => {
     if (anyModalOpen) return;
     function onGlobalKeyDown(e) {
@@ -492,6 +550,11 @@ function PosInner() {
   }
 
   function addToCart(product, variant, unit = null) {
+    // Open price: the cashier keys in what to charge.
+    if (product.openPrice && !variant && !unit) {
+      setOpenPriceFor(product);
+      return;
+    }
     // Sold by weight: ask the scale (or manual entry) instead of adding 1.
     if (isWeighed(product) && !unit) {
       setWeighingFor({ product, variant: variant || null });
@@ -629,7 +692,7 @@ function PosInner() {
     return (line) => {
       const product = products.find((p) => p.id === line.productId);
       if (!product) return null;
-      if (String(line.variantId || "").startsWith("wb-")) return null; // weighed label: price came from the label
+      if (/^(wb|op)-/.test(String(line.variantId || ""))) return null; // weighed label / open price: price was keyed or printed
       const unit = line.unitId ? (product.unitConversions || []).find((u) => u.id === line.unitId) : null;
       if (line.unitId && !unit) return null;
       const variant = line.variantId && !line.unitId ? (product.variants || []).find((v) => v.id === line.variantId) : null;
@@ -742,6 +805,7 @@ function PosInner() {
               </div>
             )}
           </div>
+          <button className="btn" type="button" title="Items without a barcode" onClick={() => setQuickOpen(true)}>Quick items</button>
           <button className="btn" type="button" title="Scan with camera" onClick={() => setScanning(true)}>&#128247;</button>
         </div>
         <div className="pos-customer-row" style={{ marginTop: 8 }}>
@@ -890,6 +954,14 @@ function PosInner() {
         <span>Receipt No: <b>Assigned at checkout</b></span>
       </div>
 
+      {quickOpen && (
+        <QuickItemsModal products={products} onClose={() => { setQuickOpen(false); searchRef.current?.focus(); }}
+          onPick={(p) => { setQuickOpen(false); pickProduct(p); }} />
+      )}
+      {openPriceFor && (
+        <OpenPriceModal product={openPriceFor} onClose={() => setOpenPriceFor(null)}
+          onAdd={(price, note) => { Cart.addOpenPriceItem(openPriceFor, price, note); toast.ok(`${openPriceFor.name} ${fmtMoney(price)} added`); setOpenPriceFor(null); searchRef.current?.focus(); }} />
+      )}
       {unitPicker && (
         <UnitPickerModal product={unitPicker} customer={customer} onClose={() => setUnitPicker(null)}
           onPick={(u) => { addToCart(unitPicker, null, u); setUnitPicker(null); }} />
