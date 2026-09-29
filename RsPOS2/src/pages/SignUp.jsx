@@ -11,6 +11,7 @@ import { auth, functions } from "../firebase.js";
 import { Session } from "../lib/session.jsx";
 import { normalizeUsername, isUsernameAvailable } from "../lib/adminCreateAccount.js";
 import { t, LanguageSelect } from "../lib/i18n.jsx";
+import "../styles/signup.css";
 
 const BUSINESS_TYPES = [
   ["grocery", "Grocery / kedai runcit"], ["minimarket", "Minimarket"], ["pasaraya", "Pasaraya / supermarket"],
