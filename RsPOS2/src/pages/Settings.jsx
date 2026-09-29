@@ -116,12 +116,13 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   const [paperWidth, setPaperWidth] = useState(printerCfg.paperWidth || "80mm");
   const [printerName, setPrinterName] = useState(printerCfg.printerName || "");
   const [footerMessage, setFooterMessage] = useState(printerCfg.footerMessage || "Thank you!");
+  const [receiptLanguage, setReceiptLanguage] = useState(printerCfg.receiptLanguage || "en");
   const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
   const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
   const [headerColor, setHeaderColor] = useState(printerCfg.headerColor || "#14201d");
 
   async function save() {
-    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
+    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
     try {
       const exists = await TenantDB.getDocById("settings", "company");
       if (exists) await TenantDB.updateDocById("settings", "company", payload);
@@ -155,6 +156,13 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
       </div>
       <div className="field"><label>Printer label <span className="hint">(for your reference only)</span></label><input value={printerName} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setPrinterName(e.target.value)} /></div>
       <div className="field"><label>Receipt footer message</label><input value={footerMessage} onChange={(e) => setFooterMessage(e.target.value)} /></div>
+      <div className="field"><label>Receipt language</label>
+        <select value={receiptLanguage} onChange={(e) => setReceiptLanguage(e.target.value)}>
+          <option value="en">English</option>
+          <option value="ms">Bahasa Melayu</option>
+          <option value="en-ms">English + Bahasa Melayu</option>
+        </select>
+      </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
         <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
         <span>Show company logo on receipt <span className="hint">(needs a logo uploaded on the Company profile tab)</span></span>

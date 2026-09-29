@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "../firebase.js";
 import { Session, landingPageFor } from "../lib/session.jsx";
+import { t, LanguageSelect } from "../lib/i18n.jsx";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -67,13 +68,13 @@ export default function Login() {
 
       <main className="auth-form-pane">
         <div className="auth-form-card">
-          <div className="auth-form-eyebrow">Welcome back</div>
-          <h1>Sign in to RsPos</h1>
-          <p className="auth-form-sub">Enter the username and password provided by your admin.</p>
+          <div className="auth-form-eyebrow" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>{t("Welcome back")}<LanguageSelect className="login-lang" /></div>
+          <h1>{t("Sign in to RsPos")}</h1>
+          <p className="auth-form-sub">{t("Enter the username and password provided by your admin.")}</p>
 
           <form onSubmit={handleSubmit}>
             <div className="field-icon">
-              <label htmlFor="li-username">Username</label>
+              <label htmlFor="li-username">{t("Username")}</label>
               <div className="input-wrap">
                 <svg className="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Z" stroke="currentColor" strokeWidth="1.5"/>
@@ -85,7 +86,7 @@ export default function Login() {
             </div>
 
             <div className="field-icon">
-              <label htmlFor="li-password">Password</label>
+              <label htmlFor="li-password">{t("Password")}</label>
               <div className="input-wrap">
                 <svg className="field-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" strokeWidth="1.5"/>
@@ -103,7 +104,7 @@ export default function Login() {
             </div>
 
             <button className="btn-primary btn-block" type="submit" disabled={submitting}>
-              {submitting ? "Signing in\u2026" : "Sign in"}
+              {submitting ? t("Signing in…") : t("Sign in")}
             </button>
             {error && <div className="error-banner">{error}</div>}
           </form>

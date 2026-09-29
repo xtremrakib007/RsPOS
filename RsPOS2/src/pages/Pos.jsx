@@ -42,6 +42,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
 import { cashRoundingOn } from "../lib/rounding.js";
 import { policyFor, useApproval } from "../lib/approvals.jsx";
+import { t } from "../lib/i18n.jsx";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
@@ -160,7 +161,7 @@ function OpenPriceModal({ product, onAdd, onClose }) {
   return (
     <Modal title={product.name} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (n > 0) onAdd(n, note.trim()); }}>
-        <div className="field"><label>Price (RM)</label>
+        <div className="field"><label>{t("Price (RM)")}</label>
           <input ref={ref} type="number" inputMode="decimal" min="0" step="0.01" className="mono" style={{ fontSize: 22 }} value={price} onChange={(e) => setPrice(e.target.value)} />
         </div>
         <div className="field"><label>Description <span className="hint">(optional, shows on the receipt)</span></label>
@@ -180,7 +181,7 @@ function QuickItemsModal({ products, onPick, onClose }) {
   const [cat, setCat] = useState(cats[0] || "");
   const shown = quick.filter((p) => (p.category || "Other") === cat).sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <Modal title="Quick items" wide onClose={onClose}>
+    <Modal title={t("Quick items")} wide onClose={onClose}>
       {!quick.length ? (
         <p className="hint">No quick items yet. Tick "Show as a quick button" on a product (Products → Edit) — handy for vegetables, bread and other items without a barcode.</p>
       ) : (
@@ -337,22 +338,22 @@ function LineDiscountModal({ line, product, policy, approve, onClose }) {
   }
 
   return (
-    <Modal title={`Price & discount — ${line.name}`} onClose={onClose}>
+    <Modal title={`${t("Price & discount")} — ${line.name}`} onClose={onClose}>
       <div className="field"><label>Unit price {openPrice ? <span className="hint">(open-price item)</span> : <span className="hint">(changing it may need manager approval)</span>}</label>
         <input type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
       </div>
       <p className="hint">Line total before discount: <span className="money">{fmtMoney((Number(price) || 0) * line.qty)}</span></p>
       <div className="pill-row" style={{ marginBottom: 10 }}>
-        <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>% Percent</button>
-        <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>RM Amount</button>
+        <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>{t("% Percent")}</button>
+        <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>{t("RM Amount")}</button>
       </div>
       <div className="field">
         <label>{mode === "percent" ? "Discount %" : "Discount amount (RM)"}</label>
         <input type="number" min="0" step="0.01" autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
       </div>
       <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
-        <button className="btn btn-block" type="button" onClick={clear}>Remove discount</button>
-        <button className="btn btn-primary btn-block" type="button" onClick={apply}>Apply</button>
+        <button className="btn btn-block" type="button" onClick={clear}>{t("Remove discount")}</button>
+        <button className="btn btn-primary btn-block" type="button" onClick={apply}>{t("Apply")}</button>
       </div>
     </Modal>
   );
@@ -741,7 +742,7 @@ function PosInner() {
             <input
               ref={searchRef}
               className="mono"
-              placeholder="Enter ITEM CODE or Scan Product"
+              placeholder={t("Enter ITEM CODE or Scan Product")}
               autoComplete="off"
               onChange={(e) => debouncedRenderDropdown(e.target.value.trim())}
               onFocus={(e) => { if (e.target.value.trim()) { setTerm(e.target.value.trim()); setDropdownOpen(true); } }}
@@ -805,20 +806,20 @@ function PosInner() {
               </div>
             )}
           </div>
-          <button className="btn" type="button" title="Items without a barcode" onClick={() => setQuickOpen(true)}>Quick items</button>
+          <button className="btn" type="button" title="Items without a barcode" onClick={() => setQuickOpen(true)}>{t("Quick items")}</button>
           <button className="btn" type="button" title="Scan with camera" onClick={() => setScanning(true)}>&#128247;</button>
         </div>
         <div className="pos-customer-row" style={{ marginTop: 8 }}>
           {customer ? (
             <>
               <span className="hint">Credit sale — {customer.name}{customer.phone ? ` (${customer.phone})` : ""}</span>
-              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Change customer</button>
-              <button className="btn btn-sm btn-ghost" type="button" onClick={() => { Cart.setCustomer(null, repriceForCustomer(null)); toast.info("Switched to cash / walk-in sale."); }}>Use walk-in / cash</button>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>{t("Change customer")}</button>
+              <button className="btn btn-sm btn-ghost" type="button" onClick={() => { Cart.setCustomer(null, repriceForCustomer(null)); toast.info("Switched to cash / walk-in sale."); }}>{t("Use walk-in / cash")}</button>
             </>
           ) : (
             <>
-              <span className="hint">Cash sale — walk-in customer</span>
-              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Select customer for credit</button>
+              <span className="hint">{t("Cash sale — walk-in customer")}</span>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>{t("Select customer for credit")}</button>
             </>
           )}
         </div>
@@ -848,11 +849,11 @@ function PosInner() {
             <table className="ps-cart-table">
               <thead>
                 <tr>
-                  <th>Product Name/Desc</th>
-                  <th className="num">Unit Price</th>
-                  <th className="center">Qty</th>
-                  <th className="num">Discount</th>
-                  <th className="num">Total</th>
+                  <th>{t("Product Name/Desc")}</th>
+                  <th className="num">{t("Unit Price")}</th>
+                  <th className="center">{t("Qty")}</th>
+                  <th className="num">{t("Discount")}</th>
+                  <th className="num">{t("Total")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -884,7 +885,7 @@ function PosInner() {
                     </tr>
                   );
                 }) : (
-                  <tr><td colSpan={5}><div className="ps-empty-cart">Scan a barcode/QR, or search above to add a product.</div></td></tr>
+                  <tr><td colSpan={5}><div className="ps-empty-cart">{t("Scan a barcode/QR, or search above to add a product.")}</div></td></tr>
                 )}
               </tbody>
             </table>
@@ -894,29 +895,29 @@ function PosInner() {
         <div className="ps-side-panel">
           <div className="ps-action-grid">
             <button className="ps-action-tile" type="button" onClick={() => navigate("/refunds")}>
-              <span className="ico">&#8617;</span>Return
+              <span className="ico">&#8617;</span>{t("Return")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => { toast.info("Find the original receipt, then press Exchange — it refunds it and starts the new sale."); navigate("/refunds"); }}>
-              <span className="ico">&#8646;</span>Exchange
+              <span className="ico">&#8646;</span>{t("Exchange")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setPriceCheckerOpen(true)}>
-              <span className="ico">&#128269;</span>Price Inquiry
+              <span className="ico">&#128269;</span>{t("Price Inquiry")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => toast.info("Home delivery isn't wired into POS yet.")}>
-              <span className="ico">&#128666;</span>Home Delivery
+              <span className="ico">&#128666;</span>{t("Home Delivery")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => { searchRef.current?.focus(); toast.info("Scan or search the customer's phone/loyalty code to attach them to this sale."); }}>
-              <span className="ico">&#128100;</span>Loyalty ID
+              <span className="ico">&#128100;</span>{t("Loyalty ID")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => navigate("/loyalty")}>
-              <span className="ico">&#11119;</span>Loyalty Update
+              <span className="ico">&#11119;</span>{t("Loyalty Update")}
             </button>
             <button className="ps-action-tile danger" type="button" disabled={!hasLines}
               onClick={voidSale}>
-              <span className="ico">&#9940;</span>Void
+              <span className="ico">&#9940;</span>{t("Void")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setCalcOpen(true)}>
-              <span className="ico">%</span>Total
+              <span className="ico">%</span>{t("Total")}
             </button>
           </div>
 
@@ -927,31 +928,31 @@ function PosInner() {
           </div>
 
           <div className="ps-quick-row" style={{ marginTop: 10 }}>
-            <button className="btn btn-sm" type="button" onClick={noSale}>No Sale</button>
-            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>Hold</button>
+            <button className="btn btn-sm" type="button" onClick={noSale}>{t("No Sale")}</button>
+            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>{t("Hold")}</button>
           </div>
         </div>
       </div>
 
       <div className="ps-footer-bar">
         <div className="ps-totals-card">
-          <div><div className="stat-label">Sub Total</div><div className="stat-value">{fmtMoney(subtotal)}</div></div>
-          <div><div className="stat-label">Discount</div><div className="stat-value">{fmtMoney(discountTotal)}</div></div>
-          <div><div className="stat-label">Promo</div><div className="stat-value">{fmtMoney(promoResult.totalDiscount)}</div></div>
-          <div><div className="stat-label">Sales Tax</div><div className="stat-value">{fmtMoney(salesTax)}</div></div>
-          <div><div className="stat-label">Service Tax</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
-          <div><div className="stat-label">Total Items</div><div className="stat-value">{totalItems}</div></div>
+          <div><div className="stat-label">{t("Sub Total")}</div><div className="stat-value">{fmtMoney(subtotal)}</div></div>
+          <div><div className="stat-label">{t("Discount")}</div><div className="stat-value">{fmtMoney(discountTotal)}</div></div>
+          <div><div className="stat-label">{t("Promo")}</div><div className="stat-value">{fmtMoney(promoResult.totalDiscount)}</div></div>
+          <div><div className="stat-label">{t("Sales Tax")}</div><div className="stat-value">{fmtMoney(salesTax)}</div></div>
+          <div><div className="stat-label">{t("Service Tax")}</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
+          <div><div className="stat-label">{t("Total Items")}</div><div className="stat-value">{totalItems}</div></div>
         </div>
         <button className="ps-total-box" type="button" disabled={!hasLines} onClick={() => setCheckoutOpen(true)}>
-          <span className="ps-total-label">Total Amount</span>
+          <span className="ps-total-label">{t("Total Amount")}</span>
           <span className="ps-total-value">{fmtMoney(grandTotal)}</span>
         </button>
       </div>
 
       <div className="ps-meta-strip">
         <span>POS Name: <b>{session?.branchName || "—"}</b></span>
-        <span>Cashier: <b>{session?.name || session?.email || "—"}</b></span>
-        <span>Receipt No: <b>Assigned at checkout</b></span>
+        <span>{t("Cashier: ")}<b>{session?.name || session?.email || "—"}</b></span>
+        <span>{t("Receipt No: ")}<b>{t("Assigned at checkout")}</b></span>
       </div>
 
       {quickOpen && (

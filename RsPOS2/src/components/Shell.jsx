@@ -10,6 +10,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useSession, Session } from "../lib/session.jsx";
 import { can } from "../lib/permissions.js";
 import { TenantDB } from "../lib/tenantDb.js";
+import { t, LanguageSelect } from "../lib/i18n.jsx";
 
 export const ROLE_LABELS = {
   owner: "Company Admin",
@@ -102,7 +103,7 @@ function SyncStrip() {
   }, []);
   return (
     <div className={`sync-strip ${online ? "" : "offline"}`}>
-      <span className="dot"></span>{online ? "Online" : "Offline \u2014 queued locally"}
+      <span className="dot"></span>{online ? t("Online") : t("Offline — queued locally")}
     </div>
   );
 }
@@ -118,7 +119,7 @@ function BranchSwitcher({ session }) {
     return () => { cancelled = true; };
   }, [session?.uid]);
   if (!showSwitch) return null;
-  return <Link className="nav-link" to="/company-switch"><span className="ico">&#8646;</span>Switch company</Link>;
+  return <Link className="nav-link" to="/company-switch"><span className="ico">&#8646;</span>{t("Switch company")}</Link>;
 }
 
 /** Wraps `children` (a route's page content) with the sidebar+topbar
@@ -159,23 +160,24 @@ export function Shell({ title, children }) {
         </div>
         {sections.map((s) => (
           <React.Fragment key={s.label}>
-            <div className="nav-group">{s.label}</div>
+            <div className="nav-group">{t(s.label)}</div>
             {s.items.map((i) => (
               <NavLink key={i.path} className="nav-link" to={i.path} onClick={() => setSidebarOpen(false)}>
-                <span className="ico" dangerouslySetInnerHTML={{ __html: i.ico }} />{i.label}
+                <span className="ico" dangerouslySetInnerHTML={{ __html: i.ico }} />{t(i.label)}
               </NavLink>
             ))}
           </React.Fragment>
         ))}
         <div style={{ flex: 1 }}></div>
+        <div className="nav-lang"><span className="ico">&#127760;</span><LanguageSelect /></div>
         <BranchSwitcher session={session} />
-        <a className="nav-link" href="#" onClick={handleLogout}><span className="ico">&#8617;</span>Log out</a>
+        <a className="nav-link" href="#" onClick={handleLogout}><span className="ico">&#8617;</span>{t("Log out")}</a>
       </aside>
       <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)}></div>
       <div className="main">
         <div className="topbar" style={topbarStyle}>
           <button className="menu-toggle" type="button" aria-label="Menu" onClick={() => setSidebarOpen((v) => !v)}>&#9776;</button>
-          <div className="topbar-title">{title || ""}</div>
+          <div className="topbar-title">{t(title || "")}</div>
           <div className="topbar-right">
             <SyncStrip />
             <div className="topbar-user" title={`${session ? (session.name || session.email) : ""} · ${ROLE_LABELS[role] || role || ""} · ${session?.branchName || "No branch"}`}>
@@ -183,7 +185,7 @@ export function Shell({ title, children }) {
               <span className="topbar-sep"> &middot; </span>
               <span className="badge badge-muted">{ROLE_LABELS[role] || role || ""}</span>
               <span className="topbar-sep topbar-sep-branch"> &middot; </span>
-              <span className="topbar-branch">{session?.branchName || "No branch"}</span>
+              <span className="topbar-branch">{session?.branchName || t("No branch")}</span>
             </div>
           </div>
         </div>

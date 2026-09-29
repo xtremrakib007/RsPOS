@@ -8,6 +8,7 @@
 // works across Epson TM-series, Xprinter, Gainscha, Rongta, Sunmi, etc.
 // Text is sent as plain ASCII — anything outside printable ASCII is
 // replaced with "?" rather than guessing at a printer code page.
+import { rt } from "./i18n.jsx";
 import { fmtMoney, fmtDate } from "./ui.jsx";
 
 const ESC = 0x1b;
@@ -101,41 +102,42 @@ export function colsForPaper(paperWidth) {
  * as one using the browser dialog. */
 export function buildReceiptEscPos(sale, info = {}) {
   const b = new EscPosBuilder(colsForPaper(info.paperWidth));
+  const L = (x) => rt(x, info.lang || "en");
   b.align("center").bold(true).big(true).line(info.companyName || "RsPos").big(false).bold(false);
   if (info.branchName) b.line(info.branchName);
   if (info.showTaxInfo !== false) {
     if (info.address) b.line(info.address);
-    if (info.taxNo) b.line(`Tax No: ${info.taxNo}`);
-    if (info.registrationNo) b.line(`Reg No: ${info.registrationNo}`);
+    if (info.taxNo) b.line(`${L("Tax No")}: ${info.taxNo}`);
+    if (info.registrationNo) b.line(`${L("Reg No")}: ${info.registrationNo}`);
   }
   b.align("left").rule();
-  b.row("Receipt", sale.receiptNo || sale.id || "");
-  b.row("Date", fmtDate(sale.createdAt || Date.now()));
-  b.row("Cashier", sale.cashierName || "");
+  b.row(L("Receipt"), sale.receiptNo || sale.id || "");
+  b.row(L("Date"), fmtDate(sale.createdAt || Date.now()));
+  b.row(L("Cashier"), sale.cashierName || "");
   b.rule();
   for (const l of sale.lines || []) {
     const name = `${l.qty} x ${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""}`;
     b.row(name, fmtMoney(l.lineTotal ?? (l.qty * l.price)));
   }
   b.rule();
-  b.row("Subtotal", fmtMoney(sale.subtotal));
+  b.row(L("Subtotal"), fmtMoney(sale.subtotal));
   for (const p of sale.promotions || []) b.row(p.name, `-${fmtMoney(p.discount)}`);
-  if (sale.taxBreakdown?.salesTax) b.row("Sales Tax", fmtMoney(sale.taxBreakdown.salesTax));
-  if (sale.taxBreakdown?.serviceTax) b.row("Service Tax", fmtMoney(sale.taxBreakdown.serviceTax));
-  if (!sale.taxBreakdown && sale.tax) b.row("Tax", fmtMoney(sale.tax));
+  if (sale.taxBreakdown?.salesTax) b.row(L("Sales Tax"), fmtMoney(sale.taxBreakdown.salesTax));
+  if (sale.taxBreakdown?.serviceTax) b.row(L("Service Tax"), fmtMoney(sale.taxBreakdown.serviceTax));
+  if (!sale.taxBreakdown && sale.tax) b.row(L("Tax"), fmtMoney(sale.tax));
   if (sale.redeemedReward) b.row(`${sale.redeemedReward.name} (${sale.redeemedReward.pointsCost} pts)`, `-${fmtMoney(sale.redeemedReward.discountAmount)}`);
-  if (Number(sale.roundingAdj)) b.row("Rounding Adj.", `${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}`);
-  b.bold(true).row("TOTAL", fmtMoney(sale.total)).bold(false);
+  if (Number(sale.roundingAdj)) b.row(L("Rounding Adj."), `${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}`);
+  b.bold(true).row(L("TOTAL"), fmtMoney(sale.total)).bold(false);
   if (sale.paymentMethod === "split" && Array.isArray(sale.splits)) {
-    for (const s of sale.splits) b.row(String(s.method || "").toUpperCase(), fmtMoney(s.amount));
+    for (const s of sale.splits) b.row(L(String(s.method || "").toUpperCase()), fmtMoney(s.amount));
   } else {
-    b.row((sale.paymentMethod || "").toUpperCase(), fmtMoney(sale.amountTendered ?? sale.total));
+    b.row(L((sale.paymentMethod || "").toUpperCase()), fmtMoney(sale.amountTendered ?? sale.total));
   }
-  if (sale.paymentReference) b.row("Ref", sale.paymentReference);
-  if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) b.row("Change", fmtMoney(sale.amountTendered - sale.total));
+  if (sale.paymentReference) b.row(L("Ref"), sale.paymentReference);
+  if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) b.row(L("Change"), fmtMoney(sale.amountTendered - sale.total));
   b.rule();
   if (info.einvoiceRequestUrl) {
-    b.align("center").line("Need an e-Invoice? Scan to request").line("(before the end of this month)").qr(info.einvoiceRequestUrl, info.paperWidth === "58mm" ? 4 : 5).align("left").rule();
+    b.align("center").line(L("Need an e-Invoice? Scan to request")).line(L("(before the end of this month)")).qr(info.einvoiceRequestUrl, info.paperWidth === "58mm" ? 4 : 5).align("left").rule();
   } else if (["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus)) {
     b.align("center").line(
       sale.einvoiceStatus === "validated" ? `e-Invoice validated by LHDN${sale.einvoiceUuid ? ` UIN ${sale.einvoiceUuid}` : ""}`

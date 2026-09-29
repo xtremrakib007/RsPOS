@@ -21,6 +21,7 @@ import { printReceipt } from "../lib/print.js";
 import { HardwareManager } from "../lib/hardwareManager.js";
 import { QrInline } from "../lib/qrInline.jsx";
 import { applyCashRounding } from "../lib/rounding.js";
+import { t } from "../lib/i18n.jsx";
 
 const METHODS = [
   { id: "cash", label: "Cash" },
@@ -40,7 +41,7 @@ function FastPath({ method, total, onExactCash, submitting }) {
   if (method === "cash") {
     return (
       <button className="btn btn-block" type="button" disabled={submitting} onClick={onExactCash} style={{ marginTop: 8 }}>
-        Exact cash — {fmtMoney(total)}
+        {t("Exact cash")} — {fmtMoney(total)}
       </button>
     );
   }
@@ -141,7 +142,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
     let payment = { paymentMethod: payMethod };
     if (payMethod === "cash") {
       payment.amountTendered = parseFloat(cashGiven) || 0;
-      if (payment.amountTendered < total) { setError("Cash received is less than the total due."); return; }
+      if (payment.amountTendered < total) { setError(t("Cash received is less than the total due.")); return; }
     } else if (payMethod === "split") {
       if (splitRemaining !== 0) { setError(splitRemaining > 0 ? "Split payments don't add up to the total yet." : "Split payments add up to more than the total."); return; }
       payment.splits = splits.filter((s) => (Number(s.amount) || 0) > 0).map((s) => ({ method: s.method, amount: Number(s.amount) }));
@@ -162,10 +163,10 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
 
   // ---- Cart summary + payment method + submit (the only screen) ---------
   return (
-    <Modal title="Checkout" wide onClose={onClose}>
+    <Modal title={t("Checkout")} wide onClose={onClose}>
       <div className="grid grid-2">
         <div>
-          <h2 style={{ marginTop: 0 }}>Order summary</h2>
+          <h2 style={{ marginTop: 0 }}>{t("Order summary")}</h2>
           <table><tbody>
             {lines.map((l, i) => (
               <tr key={i}>
@@ -176,21 +177,21 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
             ))}
           </tbody></table>
           <div style={{ borderTop: "1px solid var(--line)", margin: "12px 0" }}></div>
-          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Subtotal</span><span className="money">{fmtMoney(subtotal)}</span></div>
+          <div style={{ display: "flex", justifyContent: "space-between" }}><span>{t("Subtotal")}</span><span className="money">{fmtMoney(subtotal)}</span></div>
           {promoResult.applied.map((a) => (
             <div key={a.id} style={{ display: "flex", justifyContent: "space-between", color: "var(--ok, #2e7d32)", fontSize: 12 }}><span>{a.name}</span><span className="money">-{fmtMoney(a.discount)}</span></div>
           ))}
-          {salesTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Sales Tax</span><span className="money">{fmtMoney(salesTax)}</span></div>}
-          {serviceTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Service Tax</span><span className="money">{fmtMoney(serviceTax)}</span></div>}
+          {salesTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>{t("Sales Tax")}</span><span className="money">{fmtMoney(salesTax)}</span></div>}
+          {serviceTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>{t("Service Tax")}</span><span className="money">{fmtMoney(serviceTax)}</span></div>}
           {redeemedReward && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ok, #2e7d32)", fontSize: 12 }}><span>{redeemedReward.name} ({redeemedReward.pointsCost} pts)</span><span className="money">-{fmtMoney(redemptionDiscount)}</span></div>}
-          {roundingAdj !== 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Rounding Adj.</span><span className="money">{roundingAdj > 0 ? "+" : "-"}{fmtMoney(Math.abs(roundingAdj))}</span></div>}
-          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 20, marginTop: 6 }}><span>Total due</span><span className="money">{fmtMoney(total)}</span></div>
+          {roundingAdj !== 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>{t("Rounding Adj.")}</span><span className="money">{roundingAdj > 0 ? "+" : "-"}{fmtMoney(Math.abs(roundingAdj))}</span></div>}
+          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 20, marginTop: 6 }}><span>{t("Total due")}</span><span className="money">{fmtMoney(total)}</span></div>
           {customer && <p className="hint" style={{ marginTop: 10 }}>Customer: <strong>{customer.name}</strong> — {customerPoints} pts</p>}
           {customer && redeemableRewards.length > 0 && (
             <div style={{ marginTop: 10 }}>
-              <label style={{ fontWeight: 600, fontSize: 13 }}>Redeem points</label>
+              <label style={{ fontWeight: 600, fontSize: 13 }}>{t("Redeem points")}</label>
               <select value={redeemedRewardId || ""} onChange={(e) => setRedeemedRewardId(e.target.value || null)} style={{ width: "100%" }}>
-                <option value="">Don't redeem</option>
+                <option value="">{t("Don't redeem")}</option>
                 {redeemableRewards.map((r) => <option key={r.id} value={r.id}>{r.name} — {r.pointsCost} pts for {fmtMoney(r.discountAmount)} off</option>)}
               </select>
             </div>
@@ -198,8 +199,8 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
           <div style={{ marginTop: 10 }}>
             {!appliedCode ? (
               <div style={{ display: "flex", gap: 6 }}>
-                <input className="mono" placeholder="Promo code" style={{ flex: 1 }} value={couponInput} onChange={(e) => setCouponInput(e.target.value)} />
-                <button className="btn btn-sm" type="button" onClick={applyCoupon} disabled={!couponInput.trim()}>Apply</button>
+                <input className="mono" placeholder={t("Promo code")} style={{ flex: 1 }} value={couponInput} onChange={(e) => setCouponInput(e.target.value)} />
+                <button className="btn btn-sm" type="button" onClick={applyCoupon} disabled={!couponInput.trim()}>{t("Apply")}</button>
               </div>
             ) : (
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -211,21 +212,21 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
         </div>
 
         <div>
-          <h2 style={{ marginTop: 0 }}>Payment</h2>
+          <h2 style={{ marginTop: 0 }}>{t("Payment")}</h2>
           <div className="pill-row" style={{ marginBottom: 12, flexWrap: "wrap" }}>
             {METHODS.map((m) => (
               <button key={m.id} className={`pill ${payMethod === m.id ? "active" : ""}`} type="button" onClick={() => { setPayMethod(m.id); setError(""); }}>
-                {m.label}
+                {t(m.label)}
               </button>
             ))}
           </div>
 
           {payMethod === "cash" && (
             <>
-              <div className="field"><label>Cash received</label>
+              <div className="field"><label>{t("Cash received")}</label>
                 <input type="number" min="0" step="0.01" autoFocus value={cashGiven} placeholder="0.00" onChange={(e) => setCashGiven(e.target.value)} />
               </div>
-              <p className="hint">Change due: <span className="money">{fmtMoney(change)}</span></p>
+              <p className="hint">{t("Change due")}: <span className="money">{fmtMoney(change)}</span></p>
               <FastPath method="cash" total={total} submitting={submitting} onExactCash={exactCash} />
             </>
           )}
@@ -236,7 +237,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
           )}
           {payMethod === "duitnow" && (
             <>
-              <p className="hint">Ask the customer to scan with their banking / e-wallet app.</p>
+              <p className="hint">{t("Ask the customer to scan with their banking / e-wallet app.")}</p>
               <QrInline text={qrPayload} />
               <div className="field"><label>Transaction reference <span className="hint">(optional)</span></label>
                 <input value={paymentReference} placeholder="e.g. bank reference number" onChange={(e) => setPaymentReference(e.target.value)} />
@@ -247,17 +248,17 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
             <>
               {splits.map((s, i) => (
                 <div className="field-row" key={i}>
-                  <div className="field"><label>Method</label>
+                  <div className="field"><label>{t("Method")}</label>
                     <select value={s.method} onChange={(e) => updateSplit(i, { method: e.target.value })}>
                       {["cash", "card", "ewallet"].map((m) => <option key={m} value={m}>{m}</option>)}
                     </select>
                   </div>
-                  <div className="field"><label>Amount</label>
+                  <div className="field"><label>{t("Amount")}</label>
                     <input type="number" step="0.01" value={s.amount || ""} onChange={(e) => updateSplit(i, { amount: parseFloat(e.target.value) || 0 })} />
                   </div>
                 </div>
               ))}
-              <button className="btn btn-sm" type="button" onClick={() => setSplits([...splits, { method: "cash", amount: 0 }])}>+ Add payment</button>
+              <button className="btn btn-sm" type="button" onClick={() => setSplits([...splits, { method: "cash", amount: 0 }])}>{t("+ Add payment")}</button>
               <p className={`hint ${splitRemaining !== 0 ? "text-danger" : ""}`} style={{ marginTop: 8 }}>
                 {splitRemaining === 0 ? "Fully allocated." : splitRemaining > 0 ? `${fmtMoney(splitRemaining)} remaining` : `${fmtMoney(-splitRemaining)} over — reduce a payment`}
               </p>
@@ -271,9 +272,9 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
 
           {error && <div className="error-banner" style={{ marginTop: 10 }}>{error}</div>}
           <button className="btn btn-primary btn-block" type="button" disabled={submitting} style={{ marginTop: 12 }} onClick={completeSale}>
-            {submitting ? "Processing…" : `Complete sale — ${fmtMoney(total)}`}
+            {submitting ? t("Processing…") : `${t("Complete sale")} — ${fmtMoney(total)}`}
           </button>
-          <button className="btn btn-ghost btn-block" type="button" style={{ marginTop: 6 }} onClick={onClose}>Back to cart</button>
+          <button className="btn btn-ghost btn-block" type="button" style={{ marginTop: 6 }} onClick={onClose}>{t("Back to cart")}</button>
         </div>
       </div>
     </Modal>

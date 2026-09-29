@@ -16,6 +16,7 @@ import { db } from "../firebase.js";
 import { Session } from "./session.jsx";
 import { TenantDB } from "./tenantDb.js";
 import { Modal } from "./ui.jsx";
+import { t } from "./i18n.jsx";
 
 export const APPROVER_ROLES = ["owner", "manager", "supervisor"];
 
@@ -109,19 +110,19 @@ function ApprovalModal({ request, onDone }) {
     failures += 1;
     if (failures >= 5) { lockedUntil = Date.now() + 60000; failures = 0; }
     setPin("");
-    setError("Wrong PIN.");
+    setError(t("Wrong PIN."));
   }
 
   return (
-    <Modal title="Manager approval" onClose={() => onDone(null)}>
+    <Modal title={t("Manager approval")} onClose={() => onDone(null)}>
       <p style={{ marginTop: 0 }}><strong>{APPROVAL_ACTIONS[request.action] || request.action}</strong>{request.detail ? ` — ${request.detail}` : ""}</p>
       <form onSubmit={submit}>
-        <div className="field"><label>Owner / manager / supervisor PIN</label>
+        <div className="field"><label>{t("Owner / manager / supervisor PIN")}</label>
           <input ref={inputRef} type="password" inputMode="numeric" autoComplete="off" maxLength={8} className="mono approval-pin"
             value={pin} onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(""); }} />
         </div>
         {error && <div className="error-banner">{error}</div>}
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy || pin.length < 4}>{busy ? "Checking…" : "Approve"}</button>
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy || pin.length < 4}>{busy ? "…" : t("Approve")}</button>
       </form>
     </Modal>
   );

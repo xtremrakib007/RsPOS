@@ -431,3 +431,9 @@ h1, h2, h3, p, .hint, .modal-head { overflow-wrap: break-word; }
 
 /* Product editor: one pack/carton block */
 .unit-row { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 2px; margin-bottom: 8px; }
+
+/* Language picker in the menu and on the sign-in page */
+.nav-lang { display: flex; align-items: center; gap: 10px; padding: 6px 14px; }
+.nav-lang select { flex: 1; min-width: 0; background: transparent; color: inherit; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 4px 6px; font-size: 13px; }
+.nav-lang select option { color: #111; }
+.login-lang { width: auto; font-size: 12px; padding: 2px 6px; }
