@@ -64,6 +64,12 @@ function lowRef(companyId, branchId, productId) {
 }
 
 async function updateProductSummary(companyId, productId, before, after) {
+  // Never build an incremental aggregate from zero before the one-time
+  // bootstrap has established a complete baseline. The owner-only rebuild
+  // sets this flag after scanning the full product catalog.
+  const metaSnap = await db.doc(`companies/${companyId}/inventorySummaryMeta/state`).get();
+  if (!metaSnap.exists || metaSnap.data()?.initialized !== true) return null;
+
   const { ids: activeIds, company } = await activeBranchIds(companyId);
   const homeId = company.stockHomeBranchId || NO_BRANCH;
   const ids = new Set(activeIds);
