@@ -1,0 +1,36 @@
+import { launch, login } from "./lib.mjs";
+import { openDayIfNeeded, gotoPos, scan, pay } from "./pos.mjs";
+const results = [];
+const ok = (n, c, x = "") => results.push(`${c ? "PASS" : "FAIL"}  ${n}${x ? "  — " + String(x).slice(0, 300) : ""}`);
+const { browser, page, errors } = await launch({ viewport: { width: 800, height: 1280 }, context: { userAgent: "Mozilla/5.0 (Linux; Android 14; SM-X200) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36" } });
+await page.addInitScript(() => {
+  const written = JSON.parse(sessionStorage.getItem("w") || "[]");
+  window.__w = written;
+  window.__prints = 0;
+  window.print = () => { window.__prints++; };
+  const ch = { properties: { writeWithoutResponse: true }, async writeValueWithoutResponse(c) { written.push(...c); sessionStorage.setItem("w", JSON.stringify(written)); } };
+  const dev = { id: "P1", name: "MTP-II", addEventListener() {}, gatt: { connected: false, async connect() { this.connected = true; return this; }, disconnect() {},
+    async getPrimaryService(u) { if (u !== "000018f0-0000-1000-8000-00805f9b34fb") throw new DOMException("x", "NotFoundError"); return { async getCharacteristics() { return [ch]; } }; } } };
+  Object.defineProperty(navigator, "bluetooth", { configurable: true, value: { async requestDevice() { return dev; }, async getDevices() { return [dev]; }, addEventListener() {}, removeEventListener() {} } });
+  localStorage.setItem("rspos.ble.receipt", JSON.stringify({ id: "P1", name: "MTP-II" }));
+  const cfg = JSON.parse(localStorage.getItem("rspos.hardware.config") || "{}");
+  cfg.receiptPrinter = { ...(cfg.receiptPrinter || {}), connectionType: "escpos-ble", autoPrintAfterSale: true };
+  cfg.cashDrawer = { ...(cfg.cashDrawer || {}), connectionType: "same-as-receipt", openOnPaymentMethods: ["cash"] };
+  localStorage.setItem("rspos.hardware.config", JSON.stringify(cfg));
+});
+await login(page, "cashier1", "Passw0rd!");
+await openDayIfNeeded(page);
+await gotoPos(page);
+await page.evaluate(() => { window.__w.length = 0; sessionStorage.setItem("w", "[]"); });
+await scan(page, "9556001234567");
+const r = await pay(page, "Cash");
+await page.waitForTimeout(2500);
+const w = await page.evaluate(() => window.__w.slice());
+const s = String.fromCharCode(...w.filter((b) => b >= 32 && b < 127));
+const kick = w.join(",").includes("27,112,0,25,250");
+ok("cash sale completes on an Android tablet with a Bluetooth printer", r.ok, r.error || r.toasts);
+ok("receipt printed over Bluetooth as ESC/POS (no print dialog)", w.length > 300 && /Milo|MILO/i.test(s) && (await page.evaluate(() => window.__prints)) === 0, `${w.length} bytes`);
+ok("cash drawer kicked through the Bluetooth printer", kick);
+ok("no page errors", errors.length === 0, errors.join(" | "));
+console.log(results.join("\n"));
+await browser.close();

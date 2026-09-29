@@ -1,0 +1,13 @@
+import { launch, login, BASE } from "./lib.mjs";
+const { browser, page, errors } = await launch();
+await login(page, "sadmin", "Passw0rd!");
+console.log("after login:", page.url());
+await page.fill("#sa-company-name", "Kedai Test Sdn Bhd");
+await page.fill("#sa-owner-name", "Owner One");
+await page.fill("#sa-username", "owner1");
+await page.fill("#sa-password", "Passw0rd!");
+await page.locator("form").getByRole("button").last().click();
+await page.waitForTimeout(4000);
+console.log((await page.locator("body").innerText()).slice(0, 800));
+console.log("errors:", errors);
+await browser.close();

@@ -62,6 +62,7 @@ const ID_TYPES = ["NRIC", "BRN", "PASSPORT", "ARMY"];
 const STATE_CODES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17"];
 
 function clean(s, max = 200) {
+  // eslint-disable-next-line no-control-regex -- strip control characters on purpose
   return String(s ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
 }
 

@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/**", "node_modules/**", "src/js/**", "app-release.apk"] },
+  { ignores: ["dist/**", "node_modules/**", "src/js/**", "app-release.apk", "tests/**", "functions/node_modules/**"] },
   js.configs.recommended,
   {
     files: ["**/*.{js,jsx}"],
@@ -30,5 +30,10 @@ export default [
       "react-refresh/only-export-components": "warn",
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
+  },
+  // Cloud Functions: Node, CommonJS.
+  {
+    files: ["functions/**/*.js"],
+    languageOptions: { sourceType: "commonjs", globals: { ...globals.node } },
   },
 ];

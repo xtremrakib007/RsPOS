@@ -1,0 +1,102 @@
+import { launch, login, BASE } from "./lib.mjs";
+import { openDayIfNeeded, gotoPos, scan, pay } from "./pos.mjs";
+import { ok, q, results } from "./p1lib.mjs";
+const DAY = 86400000;
+// A. self sign-up
+const A = await launch();
+await A.page.goto(BASE + "/login"); await A.page.waitForTimeout(1500);
+ok("login page links to free trial and legal", await A.page.getByRole("link", { name: /free 14-day trial/i }).count() === 1 && await A.page.getByRole("link", { name: "Privacy" }).count() === 1);
+await A.page.getByRole("link", { name: /free 14-day trial/i }).click(); await A.page.waitForTimeout(1500);
+const fill = async (P, o) => {
+  await P.fill("#su-company", o.company); await P.selectOption("#su-type", "minimarket");
+  await P.fill("#su-name", "Siti Aminah"); await P.fill("#su-phone", "012-3456789");
+  await P.fill("#su-email", o.email); await P.fill("#su-username", o.username); await P.fill("#su-password", "Passw0rd!");
+};
+await fill(A.page, { company: "Kedai Siti", email: "siti@example.com", username: "kedaisiti" });
+await A.page.getByRole("button", { name: "Create my shop" }).click(); await A.page.waitForTimeout(800);
+ok("terms must be accepted", /accept the Terms/.test(await A.page.locator(".error-banner").innerText().catch(() => "")));
+await A.page.check("#su-terms");
+await A.page.getByRole("button", { name: "Create my shop" }).click();
+await A.page.waitForURL(/\/setup/, { timeout: 30000 }).catch(() => {});
+ok("sign-up lands in setup wizard", /\/setup/.test(A.page.url()), A.page.url() + " " + (await A.page.locator(".error-banner").innerText().catch(() => "")));
+const un = q('(async () => (await db.doc("usernames/kedaisiti").get()).data())()');
+const co = q(`(async () => (await db.doc("companies/${un?.companyId}").get()).data())()`);
+const trialDays = co?.subscription ? Math.round((new Date(co.subscription.trialEndsAt).getTime() - Date.now()) / DAY) : null;
+ok("company created with 14-day trial, terms accepted, owner member", co?.name === "Kedai Siti" && co.subscription.status === "trial" && trialDays === 14 && co.legal?.termsVersion && co.setupDone === false && co.businessType === "minimarket", JSON.stringify({ sub: co?.subscription, legal: co?.legal }));
+// wizard
+await A.page.fill("#st-addr", "12 Jalan Pasar, 43000 Kajang"); await A.page.getByRole("button", { name: "Save & continue" }).click(); await A.page.waitForTimeout(1200);
+await A.page.getByText("My business is registered for SST").click(); await A.page.fill("#st-sst", "W10-1234-56789012"); await A.page.fill("#st-str", "10");
+await A.page.getByRole("button", { name: "Save & continue" }).click(); await A.page.waitForTimeout(1200);
+await A.page.getByLabel("Product 1 name").fill("Gula 1kg"); await A.page.getByLabel("Product 1 barcode").fill("9555000000017");
+await A.page.getByLabel("Product 1 price").fill("2.85"); await A.page.getByLabel("Product 1 cost").fill("2.60"); await A.page.getByLabel("Product 1 stock").fill("40");
+await A.page.getByRole("button", { name: "Save & continue" }).click(); await A.page.waitForTimeout(1500);
+await A.page.getByRole("button", { name: "Save & continue" }).click(); await A.page.waitForTimeout(1200);
+await A.page.getByRole("button", { name: "Go to dashboard" }).click(); await A.page.waitForTimeout(2500);
+const co2 = q(`(async () => (await db.doc("companies/${un.companyId}").get()).data())()`);
+const prods = q(`(async () => (await db.collection("companies/${un.companyId}/products").get()).docs.map((d) => d.data()))()`);
+ok("wizard saved address, SST, product with stock; setup done", co2.address.includes("Kajang") && co2.taxNo === "W10-1234-56789012" && co2.salesTaxRate === 10 && co2.setupDone === true && prods.length === 1 && prods[0].price === 2.85 && Object.values(prods[0].branchStock)[0] === 40, JSON.stringify({ a: co2.address, t: co2.taxNo, p: prods }));
+ok("dashboard shows trial banner", /\/dashboard/.test(A.page.url()) && /Free trial — 1[34] days left/.test(await A.page.locator(".sub-banner").innerText().catch(() => "")));
+// sign in again with the username
+const A2 = await launch();
+await login(A2.page, "kedaisiti", "Passw0rd!"); await A2.page.waitForTimeout(1500);
+ok("owner signs in with the new username", /\/dashboard/.test(A2.page.url()));
+// duplicate username
+const B = await launch();
+await B.page.goto(BASE + "/signup"); await B.page.waitForTimeout(1200);
+await fill(B.page, { company: "Other", email: "other@example.com", username: "kedaisiti" }); await B.page.check("#su-terms");
+await B.page.getByRole("button", { name: "Create my shop" }).click(); await B.page.waitForTimeout(2500);
+ok("taken username refused", /username is taken/.test(await B.page.locator(".error-banner").innerText().catch(() => "")));
+
+// B. subscription on the seeded shop
+const cid = q('(async () => cid)()');
+const setSub = (expr) => q(`(async () => { const { Timestamp } = require("firebase-admin/firestore"); await db.doc(\`companies/\${cid}\`).update({ subscription: ${expr} }); return 1; })()`);
+setSub(`{ status: "trial", trialEndsAt: Timestamp.fromMillis(Date.now() - 10 * ${DAY}) }`);
+const C = await launch();
+await login(C.page, "cashier1", "Passw0rd!"); await openDayIfNeeded(C.page); await gotoPos(C.page);
+ok("cashier sees trial-ended banner", /Your free trial has ended/.test(await C.page.locator(".sub-banner").innerText().catch(() => "")));
+await scan(C.page, "9556001234567");
+await C.page.locator("button", { hasText: "TOTAL AMOUNT" }).click(); await C.page.waitForTimeout(800);
+ok("expired: till refuses to open checkout", !(await C.page.locator(".modal").count()) && /New sales are paused/.test(await C.page.locator("body").innerText()));
+setSub(`{ status: "trial", trialEndsAt: Timestamp.fromMillis(Date.now() - 3 * ${DAY}) }`);
+await C.page.waitForTimeout(1500);
+let r = await pay(C.page, "Card");
+ok("grace period: sale completes with warning", r.ok && /selling stops in 4 days/.test(await C.page.locator(".sub-banner").innerText().catch(() => "")), JSON.stringify(r));
+// superadmin records payment
+const S = await launch();
+await login(S.page, "sadmin", "Passw0rd!");
+await S.page.goto(BASE + "/superadmin/companies"); await S.page.waitForTimeout(2500);
+const answers = ["3", "business"];
+S.page.on("dialog", (d) => d.accept(d.type() === "prompt" ? answers.shift() : undefined));
+const row = S.page.locator("tr", { hasText: "Kedai Test" }).first();
+ok("superadmin sees company in grace", /grace/.test(await row.innerText()));
+await row.getByRole("button", { name: "Record payment" }).click(); await S.page.waitForTimeout(2000);
+let sub = q('(async () => (await db.doc(`companies/${cid}`).get()).data().subscription)()');
+const months = (new Date(sub.paidUntil).getTime() - Date.now()) / DAY;
+ok("payment recorded: active business plan ~3 months", sub.status === "active" && sub.plan === "business" && months > 85 && months < 95, JSON.stringify(sub));
+await C.page.waitForTimeout(1500);
+ok("paid: banner gone for cashier", !(await C.page.locator(".sub-banner").count()));
+await S.page.locator("tr", { hasText: "Kedai Test" }).first().getByRole("button", { name: "Suspend" }).click(); await S.page.waitForTimeout(2000);
+ok("suspend", q('(async () => (await db.doc(`companies/${cid}`).get()).data().subscription.status)()') === "suspended");
+await C.page.waitForTimeout(1500);
+await scan(C.page, "9556001234567");
+await C.page.locator("button", { hasText: "TOTAL AMOUNT" }).click(); await C.page.waitForTimeout(800);
+ok("suspended: till blocked", !(await C.page.locator(".modal").count()) && /suspended/.test(await C.page.locator(".sub-banner").innerText()));
+await S.page.locator("tr", { hasText: "Kedai Test" }).first().getByRole("button", { name: "Reactivate" }).click(); await S.page.waitForTimeout(2000);
+ok("reactivate restores active", q('(async () => (await db.doc(`companies/${cid}`).get()).data().subscription.status)()') === "active");
+// C. owner account tab
+const O = await launch();
+await login(O.page, "owner1", "Passw0rd!");
+O.page.on("dialog", (d) => d.accept());
+await O.page.goto(BASE + "/settings?tab=account"); await O.page.waitForTimeout(2500);
+let body = await O.page.locator(".content").innerText();
+ok("account tab shows plan and export", /Your plan/.test(body) && /Active/.test(body) && /Export all data/.test(body));
+await O.page.getByRole("button", { name: "Request account closure" }).click(); await O.page.waitForTimeout(1500);
+ok("closure requested", !!q('(async () => (await db.doc(`companies/${cid}`).get()).data().closureRequestedAt)()'));
+await O.page.goto(BASE + "/terms"); await O.page.waitForTimeout(1200);
+ok("terms page", /Terms of Service/.test(await O.page.locator("body").innerText()));
+await O.page.goto(BASE + "/privacy"); await O.page.waitForTimeout(1200);
+ok("privacy page (PDPA)", /PDPA/.test(await O.page.locator("body").innerText()));
+const errs = [...A.errors, ...A2.errors, ...B.errors, ...C.errors, ...S.errors, ...O.errors];
+ok("no page errors", errs.length === 0, errs.join(" | "));
+console.log(`\n${results.filter((x) => x.startsWith("PASS")).length}/${results.length} passed`);
+for (const x of [A, A2, B, C, S, O]) await x.browser.close();

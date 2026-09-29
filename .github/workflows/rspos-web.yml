@@ -1,0 +1,70 @@
+name: RsPOS web — lint, build, tests
+
+# Lints and builds the web app, then runs the full test suite (end-to-end,
+# Firestore security rules, e-Invoice maths) against the Firebase emulators.
+# No real Firebase project or secrets are used: everything runs on the
+# emulators with demo data (RsPOS2/tests/run.sh).
+on:
+  pull_request:
+    paths: [ 'RsPOS2/**', '.github/workflows/rspos-web.yml' ]
+  push:
+    branches: [ main ]
+    paths: [ 'RsPOS2/**', '.github/workflows/rspos-web.yml' ]
+  workflow_dispatch:
+
+concurrency:
+  group: rspos-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-build:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: RsPOS2 } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20', cache: npm, cache-dependency-path: RsPOS2/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - sales round units quick approvals partial
+          - qrall rnote einv stocktake lang rules-test rules-sub mathtest
+          - b12 b36 b7 c
+          - test hwui ble blesale offline emp po misc povariants branchstock
+    name: tests (${{ matrix.shard }})
+    defaults: { run: { working-directory: RsPOS2 } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            RsPOS2/package-lock.json
+            RsPOS2/functions/package-lock.json
+            RsPOS2/tests/package-lock.json
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: npm ci
+      - run: npm ci
+        working-directory: RsPOS2/functions
+      - run: npm ci
+        working-directory: RsPOS2/tests
+      - name: Install Chromium for Playwright
+        run: npx --yes playwright@1.56.1 install --with-deps chromium
+      - name: Run suites
+        run: bash tests/run.sh ${{ matrix.shard }}
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rspos-test-logs-${{ strategy.job-index }}
+          path: RsPOS2/tests/.logs/

@@ -28,3 +28,6 @@ npm-debug.log*
 
 # Firebase emulator secrets for local testing
 functions/.secret.local
+
+# test runner output
+tests/.logs/

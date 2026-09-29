@@ -1,0 +1,14 @@
+{
+  "name": "rspos-tests",
+  "private": true,
+  "description": "End-to-end, security-rules and unit tests for RsPOS against the Firebase emulators. Run: ./run.sh",
+  "type": "commonjs",
+  "scripts": {
+    "test": "bash run.sh"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "firebase-tools": "^15.31.0",
+    "playwright-core": "1.56.1"
+  }
+}
