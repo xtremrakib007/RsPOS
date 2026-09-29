@@ -249,7 +249,8 @@ function requestView(sale, ctx) {
 /** Public callable behind the receipt QR code. data: { companyId, saleId,
  * token, action: "get" | "submit", buyer? }. The token printed on the
  * receipt is the only credential, so it must match the sale's. */
-exports.einvoiceRequest = onCall(async (request) => {\n  const limiterKey = request.data?.companyId + ":" + request.data?.saleId;\n  try { enforceRateLimit(limiterKey || "public", "einvoiceRequest", 12); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; }
+exports.einvoiceRequest = onCall(async (request) => {
+  const limiterKey = request.data?.companyId + ":" + request.data?.saleId;\n  try { enforceRateLimit(limiterKey || "public", "einvoiceRequest", 12); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; }
   const { companyId, saleId, token, action, buyer: buyerInput } = request.data || {};
   if (typeof companyId !== "string" || typeof saleId !== "string" || !companyId || !saleId || companyId.includes("/") || saleId.includes("/")) {
     throw new HttpsError("invalid-argument", "This link is incomplete — scan the QR code on your receipt again.");
@@ -417,7 +418,8 @@ exports.consolidateEInvoices = onCall({ timeoutSeconds: 300, memory: "512MiB" },
 /** Re-checks LHDN validation for one sale ({ saleId }) or a month's
  * consolidated documents ({ month }). A consolidated document LHDN
  * rejects puts its receipts back to "pending" so the month can be resent. */
-exports.checkEInvoiceStatus = onCall(async (request) => {\n  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "checkEInvoiceStatus", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
+exports.checkEInvoiceStatus = onCall(async (request) => {
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "checkEInvoiceStatus", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { companyId, saleId, month } = request.data || {};
   await requireRole(request, companyId, null, "Not a member of this company.");
   const ctx = await loadCompany(companyId);
@@ -489,7 +491,8 @@ async function setRefundNote(saleRef, refundIndex, note) {
 
 /** Sends LHDN a refund note (type 04) for one refund on a sale that has an
  * e-invoice. data: { companyId, saleId, refundIndex } */
-exports.submitRefundNote = onCall(async (request) => {\n  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "submitRefundNote", 10); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
+exports.submitRefundNote = onCall(async (request) => {
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "submitRefundNote", 10); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { companyId, saleId, refundIndex } = request.data || {};
   await requireRole(request, companyId, ["owner", "manager", "supervisor", "accountant"], "Only an owner, manager, supervisor or accountant can send refund notes.");
   const saleRef = db().doc(`companies/${companyId}/sales/${saleId}`);
@@ -520,7 +523,8 @@ exports.submitRefundNote = onCall(async (request) => {\n  if (request.auth?.uid)
 });
 
 /** Re-checks a submitted refund note. data: { companyId, saleId, refundIndex } */
-exports.checkRefundNote = onCall(async (request) => {\n  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "checkRefundNote", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
+exports.checkRefundNote = onCall(async (request) => {
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "checkRefundNote", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { companyId, saleId, refundIndex } = request.data || {};
   await requireRole(request, companyId, null, "Not a member of this company.");
   const saleRef = db().doc(`companies/${companyId}/sales/${saleId}`);
