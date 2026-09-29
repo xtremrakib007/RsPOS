@@ -102,8 +102,20 @@ function OrderHistoryInner() {
   const [status, setStatus] = useState("");
   const [term, setTerm] = useState("");
   const [viewing, setViewing] = useState(null);
+  const [cursor, setCursor] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(false);
 
-  useEffect(() => TenantDB.watchDocs("sales", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(300)], setSales), []);
+  async function loadPage(nextCursor = null, previous = []) {
+    setLoadingPage(true);
+    try {
+      const result = await TenantDB.listPage("sales", [TenantDB.orderBy("createdAt", "desc")], 100, nextCursor);
+      setSales(result.rows); setCursor(result.cursor); setHasMore(result.hasMore); setHistory(previous);
+    } catch { setSales([]); setHasMore(false); }
+    finally { setLoadingPage(false); }
+  }
+  useEffect(() => { loadPage(); }, []);
 
   const q = term.toLowerCase().trim();
   const filtered = sales.filter((s) => (!status || s.status === status)
@@ -122,7 +134,7 @@ function OrderHistoryInner() {
           </select>
           <input className="search-input" placeholder="Search receipt number…" value={term} onChange={(e) => setTerm(e.target.value)} />
         </div>
-        {!filtered.length ? (
+        {loadingPage ? <div className="empty-state"><h3>Loading orders…</h3></div> : !filtered.length ? (
           <div className="empty-state"><h3>No orders match</h3></div>
         ) : (
           <div className="table-wrap"><table>
@@ -170,4 +182,4 @@ export default function OrderHistory() {
       </Shell>
     </RequireAuth>
   );
-}
+}      <div className="toolbar" style={{ marginTop: 10 }}>\n        <span className="hint">Showing up to 100 orders per page</span><div className="spacer"></div>\n        <button className="btn btn-sm" type="button" disabled={!history.length || loadingPage} onClick={() => { const h = history.slice(0, -1); loadPage(history.length > 1 ? history[history.length - 2] : null, h); }}>Previous</button>\n        <button className="btn btn-sm" type="button" disabled={!hasMore || loadingPage} onClick={() => cursor && loadPage(cursor, [...history, cursor])}>Next</button>\n      </div>\n
