@@ -889,6 +889,10 @@ function CustomersInner() {
   const toast = useToast();
   const { session } = useSession();
   const [customers, setCustomers] = useState([]);
+  const [pageCursor, setPageCursor] = useState(null);
+  const [cursorHistory, setCursorHistory] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(true);
   const [groups, setGroups] = useState([]);
   const [branches, setBranches] = useState([]);
   const [products, setProducts] = useState([]);
@@ -918,7 +922,33 @@ function CustomersInner() {
     else toast.info(`No exact match for "${code}" — showing closest matches.`);
   }
 
-  useEffect(() => TenantDB.watchDocs("customers", [TenantDB.orderBy("name")], setCustomers), []);
+  async function loadCustomerPage(cursor = null, history = []) {
+    setLoadingPage(true);
+    try {
+      const result = await TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100, cursor);
+      setCustomers(result.rows);
+      setPageCursor(result.cursor);
+      setHasMore(result.hasMore);
+      setCursorHistory(history);
+    } catch (err) {
+      setCustomers([]);
+      setHasMore(false);
+      toast.err("Couldn't load customers: " + err.message);
+    } finally {
+      setLoadingPage(false);
+    }
+  }
+  useEffect(() => { loadCustomerPage(); }, []);
+  async function goNext() {
+    if (!pageCursor || !hasMore || loadingPage) return;
+    await loadCustomerPage(pageCursor, [...cursorHistory, pageCursor]);
+  }
+  async function goPrevious() {
+    if (loadingPage || !cursorHistory.length) return;
+    const history = [...cursorHistory];
+    history.pop();
+    await loadCustomerPage(history.length ? history[history.length - 1] : null, history);
+  }
   useEffect(() => { TenantDB.listDocs("customerGroups", [TenantDB.orderBy("name")]).then(setGroups).catch(() => setGroups([])); }, []);
   useEffect(() => { TenantDB.listDocs("branches", [TenantDB.orderBy("name")]).then(setBranches).catch(() => setBranches([])); }, []);
   useEffect(() => { TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts).catch(() => setProducts([])); }, []);
