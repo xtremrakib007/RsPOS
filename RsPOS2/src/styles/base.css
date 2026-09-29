@@ -966,3 +966,57 @@ body {
     box-sizing: border-box;
   }
 }
+
+
+/* Phone auth / 14-day trial sign-up: keep the form compact, scrollable and
+   comfortable on small screens instead of forcing the full desktop split layout. */
+@media (max-width: 600px) {
+  .auth-page {
+    min-height: 100svh;
+    height: 100svh;
+    display: block;
+    overflow: hidden;
+    background: var(--paper);
+  }
+  .auth-page .auth-visual { display: none; }
+  .auth-page .auth-form-pane {
+    width: 100%;
+    height: 100svh;
+    min-height: 0;
+    box-sizing: border-box;
+    display: block;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: max(18px, env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
+  }
+  .auth-page .auth-form-card {
+    max-width: none;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 2px 12px;
+  }
+  .auth-page .auth-form-eyebrow { margin-bottom: 10px; }
+  .auth-page .auth-form-card h1 {
+    font-size: 1.38rem;
+    line-height: 1.2;
+    margin-bottom: 6px;
+  }
+  .auth-page .auth-form-sub { margin-bottom: 18px; line-height: 1.45; }
+  .auth-page form label { font-size: 12px; margin-bottom: 5px; }
+  .auth-page form input,
+  .auth-page form select {
+    min-height: 44px;
+    box-sizing: border-box;
+    font-size: 16px;
+  }
+  .auth-page form .einv-check {
+    align-items: flex-start;
+    gap: 8px;
+    line-height: 1.4;
+  }
+  .auth-page form .einv-check input { min-height: auto; margin-top: 3px; }
+  .auth-page .btn-block {
+    min-height: 46px;
+    margin-top: 8px;
+  }
+}
