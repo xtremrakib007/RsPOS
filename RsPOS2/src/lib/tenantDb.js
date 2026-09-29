@@ -167,15 +167,27 @@ async function listPage(path, constraints = [], pageSize = 100, cursor = null) {
   const companyId = requireCompanyId();
   const size = Number(pageSize);
   if (!Number.isInteger(size) || size < 1 || size > 200) throw new Error("Page size must be an integer between 1 and 200.");
-  const base = cursor ? [...constraints, startAfter(cursor)] : constraints;
-  const q = query(companyCollection(path), ...base, fsLimit(size));
-  const snap = await getDocs(q);
-  return {
-    rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
-    cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : null,
-    hasMore: snap.docs.length === size,
+
+  // Cursor pages are deterministic for the same query/cursor during the short
+  // cache window. Cache them just like listDocs so Previous/Next navigation,
+  // tab remounts, and repeated renders do not re-read the same 100 documents.
+  // Successful writes invalidate every cached page for this company/path.
+  const pageKey = cacheKey(
     companyId,
-  };
+    path,
+    `page:${size}:${cursor?.id || "first"}|${constraintsKey(constraints)}`
+  );
+  return cachedList(pageKey, async () => {
+    const base = cursor ? [...constraints, startAfter(cursor)] : constraints;
+    const q = query(companyCollection(path), ...base, fsLimit(size));
+    const snap = await getDocs(q);
+    return {
+      rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+      cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : null,
+      hasMore: snap.docs.length === size,
+      companyId,
+    };
+  });
 }
 
 /** Realtime subscription — served from Firestore's IndexedDB cache instantly
