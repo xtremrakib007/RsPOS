@@ -73,6 +73,20 @@ export class EscPosBuilder {
       .raw([0x0a])
       .align("left");
   }
+  /** Native printer QR code (GS ( k, model 2) — supported by practically
+   * every ESC/POS thermal printer made in the last decade. */
+  qr(value, size = 6) {
+    const data = asciiBytes(value).filter((c) => c !== 0x0a);
+    if (!data.length || data.length > 700) return this;
+    const len = data.length + 3;
+    return this.align("center")
+      .raw([GS, 0x28, 0x6b, 4, 0, 0x31, 0x41, 0x32, 0])        // model 2
+      .raw([GS, 0x28, 0x6b, 3, 0, 0x31, 0x43, size])           // module size
+      .raw([GS, 0x28, 0x6b, 3, 0, 0x31, 0x45, 0x31])           // error correction M
+      .raw([GS, 0x28, 0x6b, len & 0xff, len >> 8, 0x31, 0x50, 0x30, ...data]) // store
+      .raw([GS, 0x28, 0x6b, 3, 0, 0x31, 0x51, 0x30])           // print
+      .raw([0x0a]);
+  }
   cut() { return this.feed(4).raw([GS, 0x56, 0x01]); } // partial cut (ignored by printers without a cutter)
   kick(pin = 0) { return this.raw(Array.from(drawerKickBytes(pin))); }
   build() { return new Uint8Array(this.bytes); }
@@ -119,12 +133,14 @@ export function buildReceiptEscPos(sale, info = {}) {
   if (sale.paymentReference) b.row("Ref", sale.paymentReference);
   if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) b.row("Change", fmtMoney(sale.amountTendered - sale.total));
   b.rule();
-  if (sale.einvoiceStatus && sale.einvoiceStatus !== "not_required") {
+  if (info.einvoiceRequestUrl) {
+    b.align("center").line("Need an e-Invoice? Scan to request").line("(before the end of this month)").qr(info.einvoiceRequestUrl, info.paperWidth === "58mm" ? 4 : 5).align("left").rule();
+  } else if (["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus)) {
     b.align("center").line(
       sale.einvoiceStatus === "validated" ? `e-Invoice validated by LHDN${sale.einvoiceUuid ? ` UIN ${sale.einvoiceUuid}` : ""}`
-        : sale.einvoiceStatus === "rejected" ? "e-Invoice rejected by LHDN"
-        : sale.einvoiceStatus === "submitted" ? "e-Invoice submitted - awaiting LHDN"
-        : "e-Invoice not yet submitted"
+        : sale.einvoiceStatus === "consolidated" ? "Included in consolidated e-Invoice"
+        : sale.einvoiceStatus === "rejected" ? "e-Invoice pending correction"
+        : "e-Invoice submitted - awaiting LHDN"
     ).align("left").rule();
   }
   b.align("center").line(info.footerMessage || "Thank you!");

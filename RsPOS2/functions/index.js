@@ -1,5 +1,5 @@
-// index.js — Cloud Functions entry point. Currently just the e-Invoice
-// pair; if this project grows more server-side pieces (e.g. a scheduled
+// index.js — Cloud Functions entry point: the e-Invoice callables and
+// the QZ Tray signer; if this project grows more server-side pieces (e.g. a scheduled
 // job polling MyInvois for async validation results instead of relying
 // on the synchronous submission response), add them as their own file
 // and re-export here, same pattern as einvoice.js.
@@ -13,4 +13,7 @@ const qz = require("./qzSign");
 
 exports.saveEinvoiceCredentials = einvoice.saveEinvoiceCredentials;
 exports.submitEInvoice = einvoice.submitEInvoice;
+exports.einvoiceRequest = einvoice.einvoiceRequest;
+exports.consolidateEInvoices = einvoice.consolidateEInvoices;
+exports.checkEInvoiceStatus = einvoice.checkEInvoiceStatus;
 exports.qzSign = qz.qzSign;

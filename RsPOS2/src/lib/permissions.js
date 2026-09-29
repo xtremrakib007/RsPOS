@@ -26,7 +26,7 @@ export const PAGE_KEYS = [
   "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels",
   "customers", "employees", "loyalty", "promotions",
   "reports", "audit-log",
-  "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses",
+  "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice",
   "settings", "hardware", "backup",
 ];
 
@@ -57,6 +57,7 @@ export const PAGE_LABELS = {
   "cash-book": "Cash Book",
   "petty-cash": "Petty Cash",
   "expenses": "Expenses",
+  "einvoice": "E-Invoice (LHDN)",
   "settings": "Settings",
   "hardware": "Hardware & Devices",
   "backup": "Backup & Restore",
@@ -67,13 +68,13 @@ export const PAGE_LABELS = {
 // Owner isn't listed here — an owner always has every page, full stop, so
 // they can never accidentally lock themselves out.
 const ROLE_BASELINE = {
-  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "settings", "hardware"],
+  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "settings", "hardware"],
   supervisor: ["pos", "held-sales", "order-history", "refunds", "quotations", "products", "inventory", "cash-register", "customers", "loyalty", "promotions"],
   cashier: ["pos", "held-sales", "order-history", "quotations", "cash-register", "customers", "loyalty", "promotions"],
   sales_rep: ["pos", "held-sales", "order-history", "quotations", "customers", "loyalty", "promotions"],
   storekeeper: ["products", "inventory", "purchase-orders", "grn", "suppliers", "purchase-returns", "barcode-labels"],
-  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses"],
-  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses"],
+  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
+  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
   viewer: ["order-history", "inventory", "reports"],
   delivery_driver: [],
 };

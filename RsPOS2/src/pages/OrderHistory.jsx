@@ -10,37 +10,54 @@ import { useSession } from "../lib/session.jsx";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { printReceipt, sendWhatsAppReceipt } from "../lib/print.js";
 import { submitEInvoice, EINVOICE_STATUS_LABELS, EINVOICE_STATUS_BADGE } from "../lib/einvoice.js";
+import { BuyerForm, EMPTY_BUYER } from "../components/BuyerForm.jsx";
 
 function EInvoiceStatus({ sale, onUpdated }) {
   const toast = useToast();
   const [submitting, setSubmitting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [buyer, setBuyer] = useState({ ...EMPTY_BUYER, ...(sale.einvoiceBuyer || {}) });
   const status = sale.einvoiceStatus || "not_required";
   if (status === "not_required") return null;
+  const canRequest = ["pending", "requested", "rejected"].includes(status);
 
-  async function submit() {
+  async function submit(withBuyer) {
     setSubmitting(true);
     try {
-      const result = await submitEInvoice(sale.id);
-      onUpdated({ ...sale, einvoiceStatus: result.status, einvoiceUuid: result.uuid || sale.einvoiceUuid, einvoiceLongId: result.longId || sale.einvoiceLongId, einvoiceError: result.error || null });
-      if (result.status === "rejected") toast.err("LHDN rejected this invoice: " + (result.error || "see status"));
-      else toast.ok("Submitted to LHDN");
+      const result = await submitEInvoice(sale.id, withBuyer ? buyer : null);
+      onUpdated({
+        ...sale, einvoiceStatus: result.status === "submitted" || result.status === "rejected" ? result.status : "requested",
+        einvoiceBuyer: withBuyer ? buyer : sale.einvoiceBuyer, einvoiceUuid: result.uuid || sale.einvoiceUuid, einvoiceError: result.error || null,
+      });
+      if (result.status === "rejected") toast.err("LHDN rejected this e-Invoice: " + (result.error || "see status"));
+      else if (result.status === "submitted") toast.ok("Sent to LHDN");
+      else toast.ok(result.error || "Details saved");
+      setEditing(false);
     } catch (err) {
-      toast.err("Submission failed: " + err.message);
+      toast.err(err.message);
     }
     setSubmitting(false);
   }
 
   return (
     <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span className="hint">e-Invoice:</span>
         <span className={`badge ${EINVOICE_STATUS_BADGE[status] || "badge-muted"}`}>{EINVOICE_STATUS_LABELS[status] || status}</span>
+        {sale.einvoiceBuyer && <span className="hint">for {sale.einvoiceBuyer.name}</span>}
       </div>
-      {sale.einvoiceError && status === "rejected" && <p className="hint" style={{ color: "var(--bad, #c0392b)" }}>{sale.einvoiceError}</p>}
-      {(status === "pending" || status === "rejected") && (
-        <button className="btn btn-sm" type="button" disabled={submitting} onClick={submit} style={{ marginTop: 6 }}>
-          {submitting ? "Submitting…" : status === "rejected" ? "Retry submission" : "Submit to LHDN"}
-        </button>
+      {sale.einvoiceError && (status === "rejected" || status === "requested") && <p className="hint" style={{ color: "var(--bad, #c0392b)" }}>{sale.einvoiceError}</p>}
+      {canRequest && !editing && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+          <button className="btn btn-sm" type="button" onClick={() => setEditing(true)}>{sale.einvoiceBuyer ? "Edit buyer details" : "Customer wants an e-Invoice"}</button>
+          {sale.einvoiceBuyer && <button className="btn btn-sm" type="button" disabled={submitting} onClick={() => submit(false)}>{submitting ? "Sending…" : status === "rejected" ? "Retry" : "Send to LHDN"}</button>}
+        </div>
+      )}
+      {editing && (
+        <div style={{ marginTop: 8 }}>
+          <BuyerForm value={buyer} onChange={setBuyer} idPrefix="oh" />
+          <button className="btn btn-primary btn-block" type="button" disabled={submitting} onClick={() => submit(true)}>{submitting ? "Sending…" : "Save and issue e-Invoice"}</button>
+        </div>
       )}
     </div>
   );

@@ -1,0 +1,58 @@
+/* Public e-invoice request page (receipt QR) + E-Invoice page bits. */
+.einv-page {
+  min-height: 100vh;
+  background: var(--paper);
+  padding: 24px 16px 48px;
+  display: flex;
+  justify-content: center;
+}
+.einv-card {
+  width: 100%;
+  max-width: 560px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px 20px;
+  align-self: flex-start;
+}
+.einv-card h1 { font-size: 1.35rem; margin: 4px 0 14px; }
+.einv-eyebrow {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--ink-soft);
+}
+.einv-receipt {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+.einv-receipt > div { display: flex; justify-content: space-between; gap: 12px; }
+.einv-receipt span { color: var(--ink-soft); }
+.einv-note, .einv-done {
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+.einv-note { background: rgba(200, 140, 20, 0.10); border: 1px solid rgba(200, 140, 20, 0.35); }
+.einv-done { background: rgba(15, 110, 92, 0.08); border: 1px solid rgba(15, 110, 92, 0.35); }
+.einv-check { display: flex; align-items: center; gap: 10px; font-weight: 400; margin: 8px 2px 12px; }
+
+.einv-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.einv-stats > div {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.einv-stats .label { font-size: 12px; color: var(--ink-soft); }
+.einv-stats .value { font-size: 18px; font-weight: 600; font-family: var(--font-mono); }
+.einv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }

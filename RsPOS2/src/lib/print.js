@@ -29,6 +29,7 @@ import * as Qz from "./qzTray.js";
 import * as RawPrinter from "./rawPrinter.js";
 import { buildReceiptEscPos, buildTestSlipEscPos } from "./escpos.js";
 import { isValidEan13 } from "./weightBarcode.js";
+import { einvoiceRequestUrl } from "./einvoice.js";
 
 const BASE_CSS = `
   * { box-sizing: border-box; }
@@ -196,11 +197,14 @@ export async function printReceipt(sale, opts = {}) {
   const footerMessage = cfg.footerMessage || "Thank you!";
   const showLogo = cfg.showLogoOnReceipt !== false && !!profile.logoUrl;
   const showTaxInfo = cfg.showTaxInfoOnReceipt !== false;
+  // "Request e-Invoice" QR: walk-in customers who need an e-invoice ask
+  // for one themselves; everyone else goes into the monthly consolidated one.
+  const requestUrl = profile.einvoice?.enabled && profile.einvoice?.qrOnReceipt !== false ? einvoiceRequestUrl(sale) : null;
 
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
   if (isRawReceiptPrinter(printerCfg)) {
     const bytes = buildReceiptEscPos(sale, {
-      paperWidth, companyName, branchName, footerMessage, showTaxInfo,
+      paperWidth, companyName, branchName, footerMessage, showTaxInfo, einvoiceRequestUrl: requestUrl,
       address: profile.address, taxNo: profile.taxNo, registrationNo: profile.registrationNo,
     });
     await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), bytes);
@@ -241,13 +245,19 @@ export async function printReceipt(sale, opts = {}) {
       ${sale.paymentReference ? `<div class="row"><span>Ref</span><span>${escapeHtml(sale.paymentReference)}</span></div>` : ""}
       ${sale.paymentMethod === "cash" && sale.amountTendered > sale.total ? `<div class="row"><span>Change</span><span>${fmtMoney(sale.amountTendered - sale.total)}</span></div>` : ""}
       <div class="rule"></div>
-      ${sale.einvoiceStatus && sale.einvoiceStatus !== "not_required" ? `
+      ${requestUrl ? `
+      <div class="center" style="margin-top:4px">
+        <div style="font-size:11px" class="bold">Need an e-Invoice?</div>
+        <div style="font-size:10px">Scan to request one (before the end of this month)</div>
+        <div style="width:30mm;margin:4px auto">${await qrSvg(requestUrl)}</div>
+      </div>
+      <div class="rule"></div>` : ["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus) ? `
       <div class="center" style="font-size:10px;margin-top:4px">
         ${sale.einvoiceStatus === "validated"
           ? `e-Invoice validated by LHDN${sale.einvoiceUuid ? ` &middot; UIN ${escapeHtml(sale.einvoiceUuid)}` : ""}`
-          : sale.einvoiceStatus === "rejected" ? "e-Invoice rejected by LHDN — see Order History to retry"
-          : sale.einvoiceStatus === "submitted" ? "e-Invoice submitted — awaiting LHDN validation"
-          : "e-Invoice not yet submitted"}
+          : sale.einvoiceStatus === "consolidated" ? "Included in consolidated e-Invoice"
+          : sale.einvoiceStatus === "rejected" ? "e-Invoice pending correction"
+          : "e-Invoice submitted — awaiting LHDN validation"}
       </div>
       <div class="rule"></div>` : ""}
       <div class="center" style="margin-top:8px">${escapeHtml(footerMessage)}</div>

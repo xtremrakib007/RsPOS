@@ -19,6 +19,8 @@ import { SessionProvider } from "./lib/session.jsx";
 import { ToastProvider } from "./lib/ui.jsx";
 
 const Login = lazy(() => import("./pages/Login.jsx"));
+const EInvoiceRequest = lazy(() => import("./pages/EInvoiceRequest.jsx"));
+const EInvoice = lazy(() => import("./pages/EInvoice.jsx"));
 const PasswordReset = lazy(() => import("./pages/PasswordReset.jsx"));
 const AccessDenied = lazy(() => import("./pages/AccessDenied.jsx"));
 const CompanySwitch = lazy(() => import("./pages/CompanySwitch.jsx"));
@@ -72,6 +74,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/e-invoice" element={<EInvoiceRequest />} />
             <Route path="/password-reset" element={<PasswordReset />} />
             <Route path="/access-denied" element={<AccessDenied />} />
             <Route path="/company-switch" element={<CompanySwitch />} />
@@ -111,6 +114,7 @@ export default function App() {
             <Route path="/cash-book" element={<CashBook />} />
             <Route path="/petty-cash" element={<PettyCash />} />
             <Route path="/expenses" element={<Expenses />} />
+            <Route path="/einvoice" element={<EInvoice />} />
 
             {/* Insights */}
             <Route path="/reports" element={<Reports />} />

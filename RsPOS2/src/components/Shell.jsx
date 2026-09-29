@@ -71,6 +71,7 @@ const NAV_SECTIONS = [
     { path: "/cash-book", label: "Cash Book", ico: "\u{1F4D8}", roles: ["owner","manager","accountant","auditor"], key: "cash-book" },
     { path: "/petty-cash", label: "Petty Cash", ico: "\u{1F4B0}", roles: ["owner","manager","accountant"], key: "petty-cash" },
     { path: "/expenses", label: "Expenses", ico: "\u{1F4B3}", roles: ["owner","manager","accountant"], key: "expenses" },
+    { path: "/einvoice", label: "E-Invoice (LHDN)", ico: "\u{1F9FE}", roles: ["owner","manager","accountant","auditor"], key: "einvoice" },
   ]},
   { label: "Insights", items: [
     { path: "/reports", label: "Reports", ico: "\u{1F4C8}", roles: ["owner","manager","accountant","auditor","viewer"], key: "reports" },
