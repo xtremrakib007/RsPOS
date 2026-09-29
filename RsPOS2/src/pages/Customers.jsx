@@ -905,6 +905,7 @@ function CustomersInner() {
   const [branchesHasMore, setBranchesHasMore] = useState(false);
   const [loadingMoreBranches, setLoadingMoreBranches] = useState(false);
   const [products, setProducts] = useState([]);
+  const [productsLoaded, setProductsLoaded] = useState(false);
   const [filters, setFilters] = useState({ type: "all", groupId: "all", creditOnly: false, activeState: "active" });
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -989,7 +990,12 @@ function CustomersInner() {
     } catch (err) { toast.err("Couldn't load more branches: " + err.message); }
     finally { setLoadingMoreBranches(false); }
   }
-  useEffect(() => { TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts).catch(() => setProducts([])); }, []);
+  useEffect(() => {
+    if (editing === undefined || productsLoaded) return;
+    TenantDB.listDocs("products", [TenantDB.orderBy("name")])
+      .then((rows) => { setProducts(rows); setProductsLoaded(true); })
+      .catch(() => setProducts([]));
+  }, [editing, productsLoaded]);
 
   const debouncedSetSearch = useMemo(() => debounce((v) => setSearch(v), 150), []);
   function onSearchChange(e) { setSearchInput(e.target.value); debouncedSetSearch(e.target.value); }
