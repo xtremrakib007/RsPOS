@@ -42,6 +42,11 @@ function CompanyTab({ company, setCompany, isOwner }) {
   const [currency, setCurrency] = useState(company.currency || marketFor(company.country).currency);
   const [salesTaxRate, setSalesTaxRate] = useState(() => resolveCompanyTax(company).salesTaxRate);
   const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
+  const [vatRate, setVatRate] = useState(company.vatRate ?? marketFor(country).defaultTaxes.vatRate ?? "");
+  const [gstRate, setGstRate] = useState(company.gstRate ?? "");
+  const [cgstRate, setCgstRate] = useState(company.cgstRate ?? marketFor(country).defaultTaxes.cgstRate ?? "");
+  const [sgstRate, setSgstRate] = useState(company.sgstRate ?? marketFor(country).defaultTaxes.sgstRate ?? "");
+  const [igstRate, setIgstRate] = useState(company.igstRate ?? marketFor(country).defaultTaxes.igstRate ?? "");
   const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
   const [cashRounding, setCashRounding] = useState(company.cashRounding !== false);
   const [logoFile, setLogoFile] = useState(null);
@@ -53,7 +58,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
     const payload = {
       name: name.trim(), registrationNo: reg.trim(), taxNo: taxNo.trim(),
       address: address.trim(), phone: phone.trim(), currency,
-      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
+      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),\n      vatRate: vatRate === "" ? null : Number(vatRate), gstRate: gstRate === "" ? null : Number(gstRate),\n      cgstRate: cgstRate === "" ? null : Number(cgstRate), sgstRate: sgstRate === "" ? null : Number(sgstRate), igstRate: igstRate === "" ? null : Number(igstRate),
       openingFloatTarget: Number(floatTarget || 200),
       cashRounding,
     };
@@ -96,10 +101,18 @@ function CompanyTab({ company, setCompany, isOwner }) {
           </select>
         </div>
       </div>
-      <div className="field-row">
-        <div className="field"><label>Sales tax rate (%) <span className="hint">— SST on goods, applied to products whose Tax category is "Sales tax"</span></label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>
-        <div className="field"><label>Service tax rate (%) <span className="hint">— SST on services</span></label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
-      </div>
+      {marketFor(country).taxMode === "sst" && <div className="field-row">
+        <div className="field"><label>Sales tax rate (%)</label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>Service tax rate (%)</label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
+      </div>}
+      {marketFor(country).taxMode === "vat" && <div className="field"><label>VAT rate (%)</label><input type="number" step="0.01" value={vatRate} onChange={(e) => setVatRate(e.target.value)} disabled={!isOwner} /></div>}
+      {marketFor(country).taxMode === "sales_tax" && <div className="field"><label>Sales tax rate (%)</label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>}
+      {marketFor(country).taxMode === "gst" && <div className="field-row">
+        <div className="field"><label>GST total rate (%)</label><input type="number" step="0.01" value={gstRate} onChange={(e) => setGstRate(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>CGST (%)</label><input type="number" step="0.01" value={cgstRate} onChange={(e) => setCgstRate(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>SGST (%)</label><input type="number" step="0.01" value={sgstRate} onChange={(e) => setSgstRate(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>IGST (%)</label><input type="number" step="0.01" value={igstRate} onChange={(e) => setIgstRate(e.target.value)} disabled={!isOwner} /></div>
+      </div>}
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "4px 0 12px" }}>
         <input type="checkbox" checked={cashRounding} onChange={(e) => setCashRounding(e.target.checked)} disabled={!isOwner || country !== "MY"} />
         <span>Round cash bills to the nearest 5 sen <span className="hint">(Bank Negara rounding — card/e-wallet stay exact)</span></span>
