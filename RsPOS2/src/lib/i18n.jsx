@@ -138,6 +138,7 @@ const RECEIPT_MS = {
   "(before the end of this month)": "(sebelum hujung bulan ini)",
   "Scan to request one (before the end of this month)": "Imbas untuk mohon (sebelum hujung bulan ini)",
   "Need an e-Invoice?": "Perlu e-Invois?",
+  "Scan for your digital receipt": "Imbas untuk resit digital",
 };
 
 /** Receipt label for `mode` ("en" | "ms" | "en-ms"). */

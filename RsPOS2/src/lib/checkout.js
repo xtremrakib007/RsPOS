@@ -213,7 +213,9 @@ export async function completeCheckout(payment, redeemedReward = null) {
   // auto-id. Kept as its own counters/sales doc (not "count existing
   // sales") so it stays correct even after refunds or deletions.
   const counterRef = TenantDB.companyDoc("counters", "sales");
-  const einvoiceToken = companyData.einvoice?.enabled ? newEinvoiceToken() : null;
+  // Every receipt carries a QR to its own page (digital receipt, and the
+  // e-Invoice request form while one can be requested).
+  const einvoiceToken = newEinvoiceToken();
 
   const saleLines = lines.map((l, i) => ({
     productId: l.productId, variantId: l.variantId || null, name: l.name,

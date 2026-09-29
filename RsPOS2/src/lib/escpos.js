@@ -136,15 +136,22 @@ export function buildReceiptEscPos(sale, info = {}) {
   if (sale.paymentReference) b.row(L("Ref"), sale.paymentReference);
   if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) b.row(L("Change"), fmtMoney(sale.amountTendered - sale.total));
   b.rule();
-  if (info.einvoiceRequestUrl) {
-    b.align("center").line(L("Need an e-Invoice? Scan to request")).line(L("(before the end of this month)")).qr(info.einvoiceRequestUrl, info.paperWidth === "58mm" ? 4 : 5).align("left").rule();
-  } else if (["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus)) {
+  if (["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus)) {
     b.align("center").line(
       sale.einvoiceStatus === "validated" ? `e-Invoice validated by LHDN${sale.einvoiceUuid ? ` UIN ${sale.einvoiceUuid}` : ""}`
         : sale.einvoiceStatus === "consolidated" ? "Included in consolidated e-Invoice"
         : sale.einvoiceStatus === "rejected" ? "e-Invoice pending correction"
         : "e-Invoice submitted - awaiting LHDN"
-    ).align("left").rule();
+    ).align("left");
+  }
+  // Every receipt: QR to the receipt's own page.
+  if (info.einvoiceRequestUrl) {
+    b.align("center");
+    if (info.einvoiceRequestable) b.line(L("Need an e-Invoice? Scan to request")).line(L("(before the end of this month)"));
+    else b.line(L("Scan for your digital receipt"));
+    b.qr(info.einvoiceRequestUrl, info.paperWidth === "58mm" ? 4 : 5).align("left").rule();
+  } else if (sale.einvoiceStatus && sale.einvoiceStatus !== "not_required" && sale.einvoiceStatus !== "pending") {
+    b.rule();
   }
   b.align("center").line(info.footerMessage || "Thank you!");
   const code = sale.receiptNo || sale.id;

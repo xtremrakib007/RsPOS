@@ -113,6 +113,19 @@ month already consolidated — needs an LHDN refund note (type 04).
 - Refunds before a month is consolidated need nothing — they're netted off
   the consolidated e-invoice.
 
+## QR code on every receipt
+
+Every receipt now prints a QR code (browser and thermal), whether or not
+e-Invoice is on. It opens that receipt's own page:
+
+- the digital receipt — items, total, how it was paid, any refund;
+- while e-Invoice is on and the receipt can still be claimed, "Need an
+  e-Invoice? Scan to request" and the request form;
+- after it's issued or consolidated, the e-Invoice status.
+
+Owner can switch the QR off in Settings → E-Invoice (LHDN). Receipts from
+before this update have no QR (they have no receipt link).
+
 ## Also fixed
 
 - Refunding a later item of a receipt before an earlier one failed

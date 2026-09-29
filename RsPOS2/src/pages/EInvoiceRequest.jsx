@@ -58,7 +58,7 @@ export default function EInvoiceRequest() {
   return (
     <div className="einv-page">
       <div className="einv-card">
-        <div className="einv-eyebrow">e-Invoice request</div>
+        <div className="einv-eyebrow">{info && !info.canRequest && info.status === "not_required" ? "Receipt" : "Receipt · e-Invoice"}</div>
         {!info && !loadError && <p className="hint">Loading your receipt…</p>}
         {loadError && (
           <>
@@ -72,8 +72,21 @@ export default function EInvoiceRequest() {
             <div className="einv-receipt">
               <div><span>Receipt</span><strong className="mono">{info.receiptNo}</strong></div>
               {info.date && <div><span>Date</span><strong>{new Date(info.date).toLocaleDateString()}</strong></div>}
-              <div><span>Total</span><strong className="mono">{fmt(info.total, info.currency)}</strong></div>
             </div>
+            {info.lines?.length > 0 && (
+              <div className="einv-receipt einv-lines">
+                {info.lines.map((l, i) => (
+                  <div key={i}><span>{l.qty} × {l.name}{l.variantLabel ? ` (${l.variantLabel})` : ""}</span><span className="mono">{fmt(l.total, info.currency)}</span></div>
+                ))}
+                {info.promoDiscount > 0 && <div><span>Promotions</span><span className="mono">-{fmt(info.promoDiscount, info.currency)}</span></div>}
+                {info.tax > 0 && <div><span>Tax</span><span className="mono">{fmt(info.tax, info.currency)}</span></div>}
+                {info.roundingAdj !== 0 && <div><span>Rounding Adj.</span><span className="mono">{fmt(info.roundingAdj, info.currency)}</span></div>}
+                <div className="einv-total"><strong>Total</strong><strong className="mono">{fmt(info.total, info.currency)}</strong></div>
+                {info.paymentMethod && <div><span>Paid by</span><span>{String(info.paymentMethod).toUpperCase()}</span></div>}
+                {info.refundedTotal > 0 && <div><span>Refunded</span><span className="mono">-{fmt(info.refundedTotal, info.currency)}</span></div>}
+              </div>
+            )}
+            {!info.lines?.length && <div className="einv-receipt"><div><span>Total</span><strong className="mono">{fmt(info.total, info.currency)}</strong></div></div>}
 
             {info.justSent && (
               <div className="einv-done">

@@ -332,7 +332,7 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
       </label>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "10px 0" }}>
         <input type="checkbox" checked={extra.qrOnReceipt} onChange={(e) => setX({ qrOnReceipt: e.target.checked })} />
-        <span>Print a "Request e-Invoice" QR code on receipts</span>
+        <span>Print a QR code on every receipt (digital receipt, and the e-Invoice request form while e-Invoice is on)</span>
       </label>
       <div className="field-row">
         <div className="field"><label>Environment</label>
