@@ -250,7 +250,8 @@ function requestView(sale, ctx) {
  * token, action: "get" | "submit", buyer? }. The token printed on the
  * receipt is the only credential, so it must match the sale's. */
 exports.einvoiceRequest = onCall(async (request) => {
-  const limiterKey = request.data?.companyId + ":" + request.data?.saleId;\n  try { enforceRateLimit(limiterKey || "public", "einvoiceRequest", 12); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; }
+  const limiterKey = request.data?.companyId + ":" + request.data?.saleId;
+  try { enforceRateLimit(limiterKey || "public", "einvoiceRequest", 12); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; }
   const { companyId, saleId, token, action, buyer: buyerInput } = request.data || {};
   if (typeof companyId !== "string" || typeof saleId !== "string" || !companyId || !saleId || companyId.includes("/") || saleId.includes("/")) {
     throw new HttpsError("invalid-argument", "This link is incomplete — scan the QR code on your receipt again.");
