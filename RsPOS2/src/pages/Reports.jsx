@@ -141,7 +141,7 @@ function ReportsInner() {
   async function loadProfit() {
     const { fromDate, toDate } = dateRange();
     const [sales, products] = await Promise.all([
-      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
+      listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
       TenantDB.listDocs("products"),
     ]);
     const rows = profitByProduct(sales, products);
@@ -181,7 +181,7 @@ function ReportsInner() {
     const { fromDate, toDate } = dateRange();
     // Refunds made in the range may belong to older sales: look back 180 days.
     const [sales, settings] = await Promise.all([
-      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", new Date(fromDate.getTime() - 180 * 86400000)), TenantDB.where("createdAt", "<=", toDate)]),
+      listReportDocs("sales", [TenantDB.where("createdAt", ">=", new Date(fromDate.getTime() - 180 * 86400000)), TenantDB.where("createdAt", "<=", toDate)]),
       TenantDB.getDocById("settings", "company").catch(() => null),
     ]);
     const accounts = accountsOverride || settings?.accounting || {};
@@ -206,9 +206,9 @@ function ReportsInner() {
   async function loadFinance() {
     const { fromDate, toDate } = dateRange();
     const [sales, products, expenses] = await Promise.all([
-      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]),
+      listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]),
       TenantDB.listDocs("products"),
-      TenantDB.listDocs("expenses", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
+      listReportDocs("expenses", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
     ]);
     const costByProduct = Object.fromEntries(products.map((p) => [p.id, Number(p.costPrice || 0)]));
     const revenue = sales.reduce((s, x) => s + netSubtotal(x), 0);
@@ -239,7 +239,7 @@ function ReportsInner() {
 
   async function loadTax() {
     const { fromDate, toDate } = dateRange();
-    const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]);
+    const sales = await listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]);
     // taxBreakdown was added alongside the SST-aware tax engine — older
     // sales (completed before that update) only have the combined `tax`
     // field, so they're counted entirely as Sales Tax here rather than
@@ -267,7 +267,7 @@ function ReportsInner() {
   async function loadBranch() {
     const { fromDate, toDate } = dateRange();
     const [sales, branches] = await Promise.all([
-      TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]),
+      listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]),
       TenantDB.listDocs("branches"),
     ]);
     const byBranch = {};
@@ -298,7 +298,7 @@ function ReportsInner() {
 
   async function loadCashier() {
     const { fromDate, toDate } = dateRange();
-    const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
+    const sales = await listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]);
     const byCashier = {};
     sales.forEach((s) => {
       const key = s.cashierId || "unknown";
@@ -369,7 +369,7 @@ function ReportsInner() {
       });
     } else if (view === "ranking") {
       const { fromDate, toDate } = dateRange();
-      const sales = await TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]);
+      const sales = await listReportDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate), TenantDB.where("status", "==", "completed")]);
       const spendById = {};
       sales.forEach((s) => { if (s.customerId) spendById[s.customerId] = (spendById[s.customerId] || 0) + saleNet(s); });
       const ranked = customers
