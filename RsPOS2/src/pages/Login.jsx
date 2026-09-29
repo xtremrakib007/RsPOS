@@ -1,7 +1,6 @@
 // Login.jsx — ported from src/pages/login.html + src/js/auth/login.js.
-// Username + password sign-in. There is no self-service registration: the
-// superadmin creates a company and its first admin, and that admin creates
-// everyone else (ported in a later phase — see superadmin.js/employees.js).
+// Username + password sign-in. A new shop signs up itself (SignUp.jsx, free
+// trial) or is created by the superadmin; its owner then adds staff.
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { signInWithEmailAndPassword } from "firebase/auth";
@@ -112,6 +111,8 @@ export default function Login() {
           <p className="auth-form-sub" style={{ marginTop: 16 }}>
             <a href="/password-reset">Forgot your password?</a>
           </p>
+          <p className="auth-form-sub">{t("New shop?")} <a href="/signup">{t("Start a free 14-day trial")}</a></p>
+          <p className="auth-form-sub" style={{ fontSize: 12 }}><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
         </div>
       </main>
     </div>

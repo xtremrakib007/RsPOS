@@ -66,6 +66,15 @@ project id) is public by design; lock the key to your domain in Google
 Cloud Console → APIs & Services → Credentials, and consider Firebase App
 Check for extra protection.
 
+## Guides
+
+- `HARDWARE_SETUP.md` — printers, scanners, drawers, scales
+- `EINVOICE_SST_UPDATE.md` — LHDN e-Invoice and SST
+- `RETAIL_PHASE1_UPDATE.md` — rounding, packs, price levels, stock take, approvals, BM/中文
+- `RETAIL_PHASE2_UPDATE.md` — wholesale invoices, delivery, expiry, reorder, profit, customer display, accounting export
+- `SELLING_RSPOS.md` — self sign-up, trials and plans, setup wizard, Terms / PDPA
+- `PLAY_STORE.md` — publishing on Google Play (Trusted Web Activity)
+
 ## Project shape
 
 - `src/firebase.js` — Firebase SDK init (ported from `src/config/firebase-config.js`)

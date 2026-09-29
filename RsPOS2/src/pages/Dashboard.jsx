@@ -6,6 +6,7 @@ import { Link, Navigate } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { useSession, landingPageFor } from "../lib/session.jsx";
+import { useCompany } from "../lib/useCompany.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { fmtMoney } from "../lib/ui.jsx";
 import { saleNet, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
@@ -66,6 +67,7 @@ async function loadKpis(branchId) {
 
 function DashboardInner() {
   const { session } = useSession();
+  const liveCompany = useCompany(session?.companyId);
   const [kpis, setKpis] = useState(null);
 
   useEffect(() => {
@@ -83,6 +85,10 @@ function DashboardInner() {
   // they actually land on and use all shift, not a dead end.
   if (session?.role === "cashier") {
     return <Navigate to={landingPageFor(session.role)} replace />;
+  }
+  // A newly signed-up shop: finish the setup wizard first.
+  if (session?.role === "owner" && liveCompany?.setupDone === false) {
+    return <Navigate to="/setup" replace />;
   }
 
   const maxQty = Math.max(1, ...(kpis?.topSellers.map((p) => p[1]) || [1]));

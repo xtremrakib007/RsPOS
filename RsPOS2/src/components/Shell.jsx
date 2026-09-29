@@ -6,6 +6,9 @@
 // itself still lives in each route's own <RequireAuth roles=... page=...>
 // — this component never gates data, only what's shown in the nav.
 import React, { useEffect, useState } from "react";
+import { useCompany } from "../lib/useCompany.jsx";
+import { subscriptionState } from "../lib/subscription.js";
+import "../styles/onboarding.css";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useSession, Session } from "../lib/session.jsx";
 import { can } from "../lib/permissions.js";
@@ -91,6 +94,24 @@ const NAV_SECTIONS = [
     { path: "/backup-restore", label: "Backup & Restore", ico: "\u{1F4BE}", roles: ["owner"], key: "backup" },
   ]},
 ];
+
+/** Trial / expiry / suspension notice under the top bar. Owners and
+ * managers see trial reminders; everyone sees it once selling is affected. */
+function SubscriptionBanner({ session }) {
+  const company = useCompany(session?.companyId);
+  if (!company) return null;
+  const st = subscriptionState(company);
+  if (!st.message) return null;
+  const manager = ["owner", "manager"].includes(session?.role);
+  if ((st.state === "trial" || st.state === "active") && !manager) return null;
+  const cls = st.state === "expired" || st.state === "suspended" ? "bad" : st.state === "trial" ? "trial" : "";
+  return (
+    <div className={`sub-banner ${cls}`} role="status">
+      <span>{st.message}</span>
+      {manager && st.state !== "active" && <Link to="/settings?tab=account">Subscribe / account</Link>}
+    </div>
+  );
+}
 
 function visibleSections(session) {
   const role = session?.role;
@@ -195,6 +216,7 @@ export function Shell({ title, children }) {
             </div>
           </div>
         </div>
+        <SubscriptionBanner session={session} />
         <div id="shell-content">{children}</div>
       </div>
     </div>

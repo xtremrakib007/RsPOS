@@ -3,9 +3,11 @@ rules_version = '2';
 // ============================================================================
 // RsPos Firestore rules.
 //
-// Account hierarchy (no self-registration anywhere in this file):
+// Account hierarchy (no self-registration through these rules — shop
+// sign-up runs in the createMyCompany Cloud Function, functions/signup.js):
 //   superAdmins/{uid}     — platform operator; creates companies + their
-//                           first admin via the superadmin console.
+//                           first admin via the superadmin console, and
+//                           manages each company's subscription.
 //   companies/{id}/members/{uid} role:'owner' — the company admin the
 //                           superadmin created; creates all other staff.
 //   companies/{id}/members/{uid} role:<other> — staff created by the owner,
@@ -84,6 +86,16 @@ service cloud.firestore {
     // e.g. a cashier's checkout transaction decrementing product stockQty.
     // This is intentionally narrow: it grants nothing beyond those exact
     // fields, never a general write.
+    // Subscription gate for new sales (see src/lib/subscription.js): no
+    // subscription = older company, allowed; trial / paid period plus a
+    // 7-day grace; suspended = no.
+    function canSell(companyId) {
+      let sub = get(/databases/$(database)/documents/companies/$(companyId)).data.get('subscription', null);
+      return sub == null ||
+        (sub.status == 'trial' && sub.trialEndsAt + duration.value(7, 'd') > request.time) ||
+        (sub.status == 'active' && (sub.get('paidUntil', null) == null || sub.paidUntil + duration.value(7, 'd') > request.time));
+    }
+
     function onlyTouches(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -144,7 +156,12 @@ service cloud.firestore {
       // every sale and every member — kept owner-only, same as before.
       // settings.html additionally hides/disables this tab in the UI for
       // non-owners so a manager never sees a save button that would 403.
-      allow update: if isOwner(companyId);
+      // The owner edits the profile but never their own subscription
+      // (plan / trial / paid-until / suspension) or the sign-up record;
+      // those belong to the RsPOS operator (superadmin console).
+      allow update: if (isOwner(companyId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription', 'createdVia', 'legal'])) ||
+        (isSuperAdmin() && onlyTouches(['subscription', 'updatedAt', 'updatedBy']));
       allow delete: if isOwner(companyId); // UI additionally restricts to owner-only, per 3.1
 
       // Anything a Cloud Function needs to keep out of reach of every
@@ -379,7 +396,8 @@ service cloud.firestore {
           // pre-refunded, back-dated to another cashier, or negative.
           request.resource.data.cashierId == request.auth.uid &&
           request.resource.data.status == 'completed' &&
-          request.resource.data.total is number && request.resource.data.total >= 0;
+          request.resource.data.total is number && request.resource.data.total >= 0 &&
+          canSell(companyId);
         // voids/refunds must go through update, restricted to owner|manager|supervisor.
         // Cashiers and delivery drivers may only move a home delivery along
         // (assign driver, out / delivered / not delivered) — the `delivery`

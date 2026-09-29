@@ -1,0 +1,12 @@
+/* Setup wizard, legal pages, subscription banner. */
+.setup-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 8px 0 14px; counter-reset: step; }
+.setup-steps li { counter-increment: step; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-soft); font-size: 13px; }
+.setup-steps li::before { content: counter(step) ". "; }
+.setup-steps li.active { background: var(--teal-tint, #e6f3ef); border-color: var(--teal, #0f6e5c); color: var(--ink); font-weight: 600; }
+.setup-steps li.done { color: var(--teal, #0f6e5c); }
+.setup-next li { margin: 6px 0; line-height: 1.5; }
+.legal-card h2 { font-size: 1.05rem; margin: 18px 0 6px; }
+.legal-card p, .legal-card li { line-height: 1.55; }
+.sub-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px; font-size: 14px; background: rgba(200, 140, 20, 0.12); border-bottom: 1px solid rgba(200, 140, 20, 0.35); }
+.sub-banner.bad { background: rgba(190, 40, 40, 0.10); border-bottom-color: rgba(190, 40, 40, 0.35); }
+.sub-banner.trial { background: rgba(15, 110, 92, 0.08); border-bottom-color: rgba(15, 110, 92, 0.25); }
