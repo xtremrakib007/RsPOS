@@ -8,9 +8,10 @@ import { Shell } from "../components/Shell.jsx";
 import { useSession, landingPageFor } from "../lib/session.jsx";
 import { useCompany } from "../lib/useCompany.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
-import { fmtMoney } from "../lib/ui.jsx";
+import { fmtMoney, useToast } from "../lib/ui.jsx";
+import { functions } from "../firebase.js";
+import { httpsCallable } from "firebase/functions";
 import { saleNet, netSubtotal, netCost, netQty } from "../lib/saleMath.js";
-import { lowStockByBranch } from "../lib/stock.js";
 import { loadStockContext } from "../lib/stockOps.js";
 
 function startOfToday() {
@@ -25,8 +26,33 @@ function daysAgo(n) {
   return d;
 }
 
-function stockQtyOf(p) {
-  return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
+async function loadInventorySummary(branchId, stockCtx) {
+  const meta = await TenantDB.getDocById("inventorySummaryMeta", "state").catch(() => null);
+  if (!meta?.initialized) {
+    return { ready: false, stockValue: null, lowStock: [] };
+  }
+
+  const summaries = branchId
+    ? [await TenantDB.getDocById("inventorySummaries", branchId).catch(() => null)]
+    : await TenantDB.listDocs("inventorySummaries").catch(() => []);
+
+  const valid = summaries.filter(Boolean);
+  const stockValue = valid.reduce((sum, s) => sum + Number(s.stockValue || 0), 0);
+  const branchName = (id) => stockCtx.branches.find((b) => b.id === id)?.name || null;
+  const lowLists = await Promise.all(valid.map((s) =>
+    TenantDB.listDocs(`inventorySummaries/${s.branchId}/lowStock`, [
+      TenantDB.orderBy("qty", "asc"),
+      TenantDB.limit(8),
+    ]).catch(() => [])
+  ));
+  const lowStock = lowLists.flat().map((row) => ({
+    product: { id: row.productId, name: row.productName },
+    branchId: row.branchId === "main" ? null : row.branchId,
+    branchName: row.branchId === "main" ? null : branchName(row.branchId),
+    qty: Number(row.qty || 0),
+  }));
+
+  return { ready: true, stockValue, lowStock };
 }
 
 async function loadKpis(branchId) {
@@ -61,14 +87,11 @@ async function loadKpis(branchId) {
   }));
   const profitToday = salesToday.reduce((sum, s) => sum + (netSubtotal(s) - netCost(s, costByProduct)), 0);
 
-  // Stock value is already represented on product stock fields. Keep the
-  // dashboard bounded for now; the next summary/read-model phase can replace
-  // this with a single maintained aggregate without changing the UI contract.
-  const productsPage = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100);
-  const stockValue = null; // Avoid showing a misleading first-page-only total; maintained inventory summaries will supply this value.
-  const lowAll = lowStockByBranch(productsPage.rows, stockCtx.branches, stockCtx.homeId);
-  const mine = branchId ? lowAll.filter((x) => x.branchId === branchId) : [];
-  const lowStock = mine.length || branchId ? mine : lowAll;
+  // Inventory KPIs come from the maintained server-side read model. This avoids
+  // scanning the product catalog every dashboard refresh.
+  const inventory = await loadInventorySummary(branchId, stockCtx);
+  const stockValue = inventory.stockValue;
+  const lowStock = inventory.lowStock;
 
   const qtyByProduct = {};
   salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => {
@@ -85,6 +108,7 @@ async function loadKpis(branchId) {
   return {
     totalToday, txToday: salesToday.length, profitToday, stockValue,
     lowStock, topSellers, topCustomers, custById,
+    inventorySummaryReady: inventory.ready,
     customerCount: customerCount.count, productCount: productCount.count,
     stockBranches: stockCtx.branches.length,
   };
@@ -92,7 +116,9 @@ async function loadKpis(branchId) {
 function DashboardInner() {
   const { session } = useSession();
   const liveCompany = useCompany(session?.companyId);
+  const toast = useToast();
   const [kpis, setKpis] = useState(null);
+  const [initializingSummary, setInitializingSummary] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -115,6 +141,22 @@ function DashboardInner() {
     return <Navigate to="/setup" replace />;
   }
 
+  async function initializeInventorySummary() {
+    if (initializingSummary || session?.role !== "owner" || !session?.companyId) return;
+    setInitializingSummary(true);
+    try {
+      const call = httpsCallable(functions, "rebuildInventorySummary");
+      await call({ companyId: session.companyId });
+      toast.ok("Inventory summary initialized");
+      const refreshed = await loadKpis(session.branchId || null);
+      setKpis(refreshed);
+    } catch (e) {
+      toast.err(e?.message || "Could not initialize inventory summary.");
+    } finally {
+      setInitializingSummary(false);
+    }
+  }
+
   const maxQty = Math.max(1, ...(kpis?.topSellers.map((p) => p[1]) || [1]));
 
   return (
@@ -125,13 +167,18 @@ function DashboardInner() {
         <div className="grid grid-4">
           <div className="card stat"><div className="stat-label">Sales today</div><div className="stat-value money">{fmtMoney(kpis?.totalToday || 0)}</div><div className="stat-sub">{kpis ? `${kpis.txToday} transaction${kpis.txToday === 1 ? "" : "s"}` : "0 transactions"}</div></div>
           <div className="card stat"><div className="stat-label">Gross profit today</div><div className="stat-value money">{fmtMoney(kpis?.profitToday || 0)}</div></div>
-          <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">Full-catalog total is calculated by the inventory summary service.</div></div>
-          <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.lowStock.length ?? 0}</div></div>
+          <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">{kpis?.inventorySummaryReady ? "Maintained from product stock changes." : session?.role === "owner" ? "Initialize the inventory summary below." : "Inventory summary is not initialized yet."}</div></div>
+          <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.inventorySummaryReady ? (kpis.lowStock.length ?? 0) : "—"}</div></div>
         </div>
 
         <div className="grid grid-2" style={{ marginTop: 14 }}>
           <div className="card">
             <h2>Low stock</h2>
+            {!kpis?.inventorySummaryReady && session?.role === "owner" && (
+              <button className="btn btn-primary btn-sm" type="button" disabled={initializingSummary} onClick={initializeInventorySummary}>
+                {initializingSummary ? "Initializing…" : "Initialize inventory summary"}
+              </button>
+            )}
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {kpis && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
               {kpis?.lowStock.slice(0, 8).map((p) => (
