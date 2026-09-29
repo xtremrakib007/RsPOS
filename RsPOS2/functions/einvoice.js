@@ -14,6 +14,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { enforceRateLimit } = require("./rateLimit");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const MyInvois = require("./myinvois");
@@ -35,6 +36,7 @@ async function memberRole(companyId, uid) {
 
 async function requireRole(request, companyId, roles, message) {
   const uid = request.auth?.uid;
+  if (uid) { try { enforceRateLimit(uid, "createMyCompany", 5); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
   const role = await memberRole(companyId, uid);
   if (!role || (roles && !roles.includes(role))) throw new HttpsError("permission-denied", message || "You don't have access to this.");
@@ -144,6 +146,7 @@ async function refreshSale(saleRef, sale, ctx) {
 
 exports.saveEinvoiceCredentials = onCall(async (request) => {
   const { companyId, clientId, clientSecret, environment } = request.data || {};
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "saveEinvoiceCredentials", 10); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { uid } = await requireRole(request, companyId, ["owner"], "Only the company owner can manage e-Invoice settings.");
 
   const env = environment === "production" ? "production" : "sandbox";
@@ -167,6 +170,7 @@ exports.saveEinvoiceCredentials = onCall(async (request) => {
 exports.submitEInvoice = onCall(async (request) => {
   const { companyId, saleId, buyer: buyerInput } = request.data || {};
   if (!companyId || !saleId) throw new HttpsError("invalid-argument", "companyId and saleId are required.");
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "submitEInvoice", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { uid } = await requireRole(request, companyId, null, "Not a member of this company.");
 
   const saleRef = db().doc(`companies/${companyId}/sales/${saleId}`);
@@ -324,6 +328,7 @@ async function commitInBatches(updates) {
  * data: { companyId, month: "YYYY-MM" } */
 exports.consolidateEInvoices = onCall({ timeoutSeconds: 300, memory: "512MiB" }, async (request) => {
   const { companyId, month } = request.data || {};
+  if (request.auth?.uid) { try { enforceRateLimit(request.auth.uid, "consolidateEInvoices", 5); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const { uid } = await requireRole(request, companyId, ["owner", "manager", "accountant"], "Only an owner, manager or accountant can submit the monthly e-Invoice.");
   const range = monthRange(month);
   if (Date.now() < range.end.getTime()) throw new HttpsError("failed-precondition", "This month hasn't ended yet — submit it after the last day of the month (within 7 days).");
