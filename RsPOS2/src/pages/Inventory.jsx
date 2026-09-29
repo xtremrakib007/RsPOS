@@ -466,9 +466,32 @@ function SerialsTab({ products, serials }) {
 
 // Stock transfers move stock from one branch's count to another's in one
 // transaction (lib/stockOps.js transferStock) and keep a record here.
-function TransfersTab({ products, transfers, branches }) {
+function TransfersTab({ products, branches }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [cursor, setCursor] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function loadPage(nextCursor = null, nextHistory = []) {
+    setLoading(true);
+    setError("");
+    try {
+      const page = await TenantDB.listPage("stockTransfers", [TenantDB.orderBy("createdAt", "desc")], 100, nextCursor);
+      setTransfers(page.rows);
+      setCursor(page.cursor);
+      setHasMore(page.hasMore);
+      setHistory(nextHistory);
+    } catch (err) {
+      setError(err.message || "Could not load stock transfers.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadPage(); }, []);
 
   function newTransfer() {
     if (branches.length < 2) { toast.err("Add at least two branches (Branches page) before transferring stock."); return; }
@@ -477,23 +500,34 @@ function TransfersTab({ products, transfers, branches }) {
 
   return (
     <>
+      {error && <div className="error-banner">{error}</div>}
       <div className="toolbar">
         <div className="spacer"></div>
         <button className="btn btn-primary" type="button" onClick={newTransfer}>New transfer</button>
       </div>
       <p className="hint" style={{ margin: "0 0 10px" }}>A transfer takes stock off one branch and adds it to another straight away.</p>
-      <div className="table-wrap"><table>
-        <thead><tr><th>Date</th><th>Product</th><th className="num">Qty</th><th>From</th><th>To</th><th>Note</th></tr></thead>
-        <tbody>
-          {transfers.length ? transfers.map((t) => (
-            <tr key={t.id}>
-              <td>{fmtDate(t.createdAt)}</td><td>{t.productName}{t.variantLabel ? ` (${t.variantLabel})` : ""}</td><td className="num">{t.qty}</td>
-              <td>{t.fromBranchName || "—"}</td><td>{t.toBranchName || "—"}</td><td>{t.note || ""}{t.applied ? "" : <span className="hint"> (record only — before per-branch stock)</span>}</td>
-            </tr>
-          )) : <tr><td colSpan="6"><span className="hint">No transfers yet.</span></td></tr>}
-        </tbody>
-      </table></div>
-      {open && <NewTransferModal products={products} branches={branches} onClose={() => setOpen(false)} />}
+      {loading ? <div className="empty-state">Loading transfers…</div> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Date</th><th>Product</th><th className="num">Qty</th><th>From</th><th>To</th><th>Note</th></tr></thead>
+          <tbody>
+            {transfers.length ? transfers.map((t) => (
+              <tr key={t.id}>
+                <td>{fmtDate(t.createdAt)}</td><td>{t.productName}{t.variantLabel ? ` (${t.variantLabel})` : ""}</td><td className="num">{t.qty}</td>
+                <td>{t.fromBranchName || "—"}</td><td>{t.toBranchName || "—"}</td><td>{t.note || ""}{t.applied ? "" : <span className="hint"> (record only — before per-branch stock)</span>}</td>
+              </tr>
+            )) : <tr><td colSpan="6"><span className="hint">No transfers yet.</span></td></tr>}
+          </tbody>
+        </table></div>
+      )}
+      <div className="toolbar" style={{ marginTop: 12 }}>
+        <span className="hint">100 transfers per page</span><div className="spacer"></div>
+        <button className="btn" type="button" disabled={loading || history.length === 0} onClick={() => {
+          const nextHistory = history.slice(0, -1);
+          loadPage(history.length > 1 ? history[history.length - 2] : null, nextHistory);
+        }}>Previous</button>
+        <button className="btn" type="button" disabled={loading || !hasMore} onClick={() => loadPage(cursor, [...history, cursor])}>Next</button>
+      </div>
+      {open && <NewTransferModal products={products} branches={branches} onClose={() => { setOpen(false); loadPage(cursor, history); }} />}
     </>
   );
 }
@@ -572,7 +606,6 @@ function InventoryInner() {
   useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], setProducts), []);
   useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setBatches), []);
   useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setSerials), []);
-  useEffect(() => TenantDB.watchDocs("stockTransfers", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setTransfers), []);
   useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
 
   // Per-branch stock: which branch legacy stock belongs to, and which
@@ -634,7 +667,7 @@ function InventoryInner() {
           {tab === "history" && <HistoryTab />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
           {tab === "serials" && <SerialsTab products={products} serials={serials} />}
-          {tab === "transfers" && <TransfersTab products={products} transfers={transfers} branches={activeBranches} />}
+          {tab === "transfers" && <TransfersTab products={products} branches={activeBranches} />}
         </div>
         </StockCtx.Provider>
       </div>
