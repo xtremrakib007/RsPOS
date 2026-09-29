@@ -184,7 +184,8 @@ function DashboardInner() {
               </button>
             )}
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {kpis && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
+              {kpis && !kpis.inventorySummaryReady && <li>Inventory summary is not initialized yet.</li>}
+              {kpis?.inventorySummaryReady && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
               {kpis?.lowStock.slice(0, 8).map((p) => (
                 <li key={`${p.product.id}-${p.branchId}`}>{p.product.name} — {p.qty} left{p.branchName && kpis.stockBranches > 1 ? ` at ${p.branchName}` : ""}</li>
               ))}
