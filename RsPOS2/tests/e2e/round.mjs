@@ -1,0 +1,47 @@
+import { launch, login } from "./lib.mjs";
+import { openDayIfNeeded, gotoPos, scan, pay, openCheckout } from "./pos.mjs";
+import { ok, addProduct, saleByNo, receiptNo, results } from "./p1lib.mjs";
+addProduct("gula", { name: "Gula Pasir 1kg", sku: "GULA1", barcode: "9550000000283", unit: "pcs", price: 2.83, costPrice: 2.2, branchStock: { kl: 100, pj: 100 }, stockQty: 200 });
+const { browser, page, errors } = await launch();
+await page.addInitScript(() => { window.__printed = []; window.print = () => { const r = document.getElementById("rspos-print-root"); window.__printed.push(r ? r.innerHTML : ""); }; });
+await login(page, "cashier1", "Passw0rd!");
+await openDayIfNeeded(page);
+await gotoPos(page);
+await scan(page, "9550000000283");
+await openCheckout(page);
+let modal = await page.locator(".modal").innerText();
+ok("checkout shows Rounding Adj. +0.02 and RM 2.85 for cash", /Rounding Adj\.\s*\+RM ?0\.02/.test(modal) && /Total due\s*RM ?2\.85/.test(modal), modal.match(/Rounding[^\n]*\n?[^\n]*/)?.[0]);
+await page.locator(".modal").getByRole("button", { name: /^Card$/ }).click(); await page.waitForTimeout(300);
+modal = await page.locator(".modal").innerText();
+ok("card payment is not rounded (RM 2.83)", !/Rounding Adj/.test(modal) && /Total due\s*RM ?2\.83/.test(modal));
+await page.locator(".modal").getByRole("button", { name: /^Cash$/ }).click();
+await page.locator(".modal").getByRole("button", { name: /Exact cash/ }).click(); await page.waitForTimeout(3000);
+const toasts1 = (await page.locator(".toast, [class*=toast]").allInnerTexts()).join(" | ");
+let s = saleByNo(receiptNo({ toasts: toasts1 }));
+ok("cash sale saved at RM2.85 with roundingAdj 0.02", s?.total === 2.85 && s.roundingAdj === 0.02, JSON.stringify({ t: s?.total, r: s?.roundingAdj }));
+const html = await page.evaluate(() => window.__printed.at(-1) || "");
+ok("receipt prints the Rounding Adj. line", /Rounding Adj\.[\s\S]{0,80}0\.02/.test(html));
+// 3 x 2.83 = 8.49 -> 8.50 ; 2 x 2.83 = 5.66 -> 5.65 (rounds down)
+await gotoPos(page); await scan(page, "9550000000283"); await scan(page, "9550000000283");
+let r = await pay(page, "Cash");
+s = saleByNo(receiptNo(r));
+ok("5.66 rounds down to 5.65 in cash", s?.total === 5.65 && s.roundingAdj === -0.01, JSON.stringify({ t: s?.total, r: s?.roundingAdj }));
+await gotoPos(page); await scan(page, "9550000000283");
+r = await pay(page, "Card");
+s = saleByNo(receiptNo(r));
+ok("card sale stays exact", s?.total === 2.83 && !s.roundingAdj);
+// partial cash refund of a rounded sale is in 5-sen steps
+const plan = await page.evaluate(async () => {
+  const { planRefund } = await import("/src/lib/saleMath.js");
+  const sale = { status: "completed", paymentMethod: "cash", total: 8.5, roundingAdj: 0.01, lines: [{ name: "G", qty: 3, price: 2.83, lineTotal: 8.49 }] };
+  const a = planRefund(sale, [{ index: 0, qty: 1 }]);
+  const after = { ...sale, refundedQty: [1], refundedTotal: a.amount, refundedByMethod: a.byMethod };
+  const b = planRefund(after, [{ index: 0, qty: 2 }]);
+  return { a: a.amount, ac: a.byMethod.cash, b: b.amount };
+});
+ok("partial cash refund rounds to 5 sen and the rest closes exactly", plan.a === 2.85 && plan.ac === 2.85 && Math.abs(plan.a + plan.b - 8.5) < 1e-9, JSON.stringify(plan));
+const rnd = await page.evaluate(async () => { const { roundCash } = await import("/src/lib/rounding.js"); return [1.01, 1.02, 1.03, 1.04, 1.06, 1.07, 1.08, 1.09, 1.05, 1.10].map(roundCash); });
+ok("BNM rounding table", JSON.stringify(rnd) === "[1,1,1.05,1.05,1.05,1.05,1.1,1.1,1.05,1.1]", JSON.stringify(rnd));
+ok("no page errors", errors.length === 0, errors.join(" | "));
+console.log(`\n${results.filter((x) => x.startsWith("PASS")).length}/${results.length} passed`);
+await browser.close();

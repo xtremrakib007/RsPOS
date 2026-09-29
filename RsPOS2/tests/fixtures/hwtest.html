@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>hw test</title></head><body>
+<input id="search"><input id="qty" value="2"><button id="btn">btn</button>
+<script type="module">
+  import * as Scale from "/src/lib/scale.js";
+  import * as EscPos from "/src/lib/escpos.js";
+  import * as CashDrawer from "/src/lib/cashDrawer.js";
+  import * as RawPrinter from "/src/lib/rawPrinter.js";
+  import * as SerialPorts from "/src/lib/serialPorts.js";
+  import * as Barcode from "/src/lib/barcode.jsx";
+  import * as Print from "/src/lib/print.js";
+  import * as WB from "/src/lib/weightBarcode.js";
+  import * as BT from "/src/lib/bluetooth.js";
+  import * as Ble from "/src/lib/blePrinter.js";
+  import * as Qz from "/src/lib/qzTray.js";
+  import { HardwareManager } from "/src/lib/hardwareManager.js";
+  window.M = { Scale, EscPos, CashDrawer, RawPrinter, SerialPorts, Barcode, Print, WB, BT, Ble, Qz, HardwareManager };
+  window.ready = true;
+</script></body></html>
