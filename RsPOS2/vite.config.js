@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import JavaScriptObfuscator from "javascript-obfuscator";
 
 // Writes /precache-manifest.json — every file in the build — so the service
 // worker (public/service-worker.js) can cache the whole app on install and
@@ -17,14 +18,65 @@ function precacheManifest() {
   };
 }
 
+// Production builds are obfuscated so the app's own code isn't readable in
+// the browser's developer tools (no source maps are published either).
+// Only RsPos's own chunks are processed — the React / Firebase library
+// chunks are public open-source code, and obfuscating them would only make
+// the app slower. Settings favour a working, fast till over maximum
+// scrambling: identifiers renamed, strings moved into an encoded table,
+// no control-flow flattening or self-defending code (both slow down and
+// can break a POS on low-end Android tablets).
+function obfuscateAppCode() {
+  return {
+    name: "rspos-obfuscate",
+    apply: "build",
+    enforce: "post",
+    // Runs on the finished files (after Rollup has filled in the hashed
+    // file names chunks import each other by) — obfuscating earlier would
+    // scramble those placeholders and the app couldn't load its own files.
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk" || chunk.fileName.includes("vendor-")) continue;
+        chunk.code = JavaScriptObfuscator.obfuscate(chunk.code, {
+        compact: true,
+        target: "browser",
+        sourceMap: false,
+        identifierNamesGenerator: "hexadecimal",
+        renameGlobals: false,
+        stringArray: true,
+        stringArrayThreshold: 1,
+        stringArrayEncoding: ["base64"],
+        stringArrayRotate: true,
+        stringArrayShuffle: true,
+        splitStrings: false,
+        controlFlowFlattening: false,
+        deadCodeInjection: false,
+        selfDefending: false,
+        debugProtection: false,
+        transformObjectKeys: false,
+        unicodeEscapeSequence: false,
+        numbersToExpressions: false,
+      }).getObfuscatedCode();
+      }
+    },
+  };
+}
+
 // RsPos was originally a no-bundler, ES-module app served straight off
 // static hosting (see _redirects — SPA fallback for a router). Vite keeps
 // that same "no backend, deploy the dist folder anywhere" deployment model
 // while giving us JSX + npm packages.
-export default defineConfig({
-  plugins: [react(), precacheManifest()],
+export default defineConfig(({ command }) => ({
+  plugins: [react(), precacheManifest(), obfuscateAppCode()],
   server: { port: 5173 },
+  // Production: no debugger statements, no console.log/info/debug noise,
+  // no licence/comments left in the output. console.warn/error stay (the
+  // crash reporter and support rely on them).
+  esbuild: command === "build"
+    ? { drop: ["debugger"], pure: ["console.log", "console.info", "console.debug"], legalComments: "none" }
+    : {},
   build: {
+    sourcemap: false,
     // vendor-firebase (auth + firestore w/ offline persistence + storage,
     // already using firebase's tree-shaken modular imports) is ~590kB raw
     // / ~140kB gzipped on its own — that's the real floor for those three
@@ -51,4 +103,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
