@@ -1,8 +1,6 @@
 // index.js — Cloud Functions entry point: the e-Invoice callables and
-// the QZ Tray signer; if this project grows more server-side pieces (e.g. a scheduled
-// job polling MyInvois for async validation results instead of relying
-// on the synchronous submission response), add them as their own file
-// and re-export here, same pattern as einvoice.js.
+// the QZ Tray signer; inventory dashboard aggregates are maintained by
+// inventorySummary.js so the browser never scans the full product catalog.
 "use strict";
 
 const { initializeApp } = require("firebase-admin/app");
@@ -11,6 +9,7 @@ initializeApp();
 const einvoice = require("./einvoice");
 const qz = require("./qzSign");
 const signup = require("./signup");
+const inventorySummary = require("./inventorySummary");
 
 exports.saveEinvoiceCredentials = einvoice.saveEinvoiceCredentials;
 exports.submitEInvoice = einvoice.submitEInvoice;
@@ -21,3 +20,6 @@ exports.submitRefundNote = einvoice.submitRefundNote;
 exports.checkRefundNote = einvoice.checkRefundNote;
 exports.qzSign = qz.qzSign;
 exports.createMyCompany = signup.createMyCompany;
+exports.syncProductInventorySummary = inventorySummary.syncProductInventorySummary;
+exports.syncBranchInventorySummary = inventorySummary.syncBranchInventorySummary;
+exports.rebuildInventorySummary = inventorySummary.rebuildInventorySummary;
