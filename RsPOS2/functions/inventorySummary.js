@@ -5,7 +5,7 @@
 // The summary is intentionally additive: products remain the canonical
 // inventory records and this collection can be rebuilt at any time.
 
-const { onDocumentWritten, onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore } = require("firebase-admin/firestore");
 
