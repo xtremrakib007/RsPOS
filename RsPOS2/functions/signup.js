@@ -11,6 +11,7 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const crypto = require("crypto");
+const { enforceRateLimit } = require("./rateLimit");
 
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9._-]{1,28})[a-z0-9]$/;
 const TRIAL_DAYS = 14;
@@ -22,6 +23,7 @@ const clean = (v, max = 120) => String(v ?? "").trim().slice(0, max);
 
 exports.createMyCompany = onCall(async (request) => {
   const uid = request.auth?.uid;
+  if (uid) { try { enforceRateLimit(uid, "createMyCompany", 5); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; } }
   const email = request.auth?.token?.email;
   if (!uid || !email) throw new HttpsError("unauthenticated", "Create your login first.");
   const d = request.data || {};
