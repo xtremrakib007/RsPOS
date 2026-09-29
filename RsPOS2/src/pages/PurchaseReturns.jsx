@@ -93,8 +93,9 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
         const productIds = [...new Set(returnLines.map((l) => l.productId))];
         const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", session.companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
-        const supplierRef = TenantDB.doc(db, "companies", session.companyId, "suppliers", selectedPo.supplierId);
-        const supplierSnap = await tx.get(supplierRef);
+        // A PO raised without a supplier has no balance to reduce.
+        const supplierRef = selectedPo.supplierId ? TenantDB.doc(db, "companies", session.companyId, "suppliers", selectedPo.supplierId) : null;
+        const supplierSnap = supplierRef ? await tx.get(supplierRef) : null;
 
         const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
         const companySnap = await tx.get(TenantDB.doc(db, "companies", session.companyId));
@@ -117,11 +118,11 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
           tx.update(productRefs[i], { ...patchFor(w), updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
         });
 
-        if (supplierSnap.exists()) {
+        if (supplierSnap?.exists()) {
           tx.update(supplierRef, { outstanding: Math.max(0, Number(supplierSnap.data().outstanding || 0) - returnTotal), updatedAt: TenantDB.serverTimestamp() });
         }
         tx.set(TenantDB.doc(TenantDB.companyCollection("purchaseReturns")), {
-          companyId: session.companyId, poId: selectedPo.id, supplierId: selectedPo.supplierId, supplierName: selectedPo.supplierName,
+          companyId: session.companyId, poId: selectedPo.id, supplierId: selectedPo.supplierId || null, supplierName: selectedPo.supplierName || null,
           lines: returnLines.map((l) => ({ productId: l.productId, variantId: l.variantId || null, variantLabel: l.variantLabel || null, name: l.name, qty: l.qty, unitCost: l.unitCost })),
           total: returnTotal, reason: reason.trim(),
           createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,

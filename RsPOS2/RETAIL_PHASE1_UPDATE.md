@@ -118,6 +118,8 @@ month already consolidated — needs an LHDN refund note (type 04).
 - Refunding a later item of a receipt before an earlier one failed
   ("Unsupported field value: undefined" — a gap in `refundedQty`).
 - Stock take count boxes didn't refresh after scanning the same item again.
+- Recording a supplier return for a purchase order with no supplier failed
+  ("Invalid document reference").
 
 ## Deploy
 
