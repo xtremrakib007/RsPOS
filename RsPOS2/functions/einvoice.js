@@ -209,7 +209,7 @@ function requestView(sale, ctx) {
   const fullyRefunded = sale.status === "refunded" || (Number(sale.total) > 0 && Number(sale.refundedTotal || 0) >= Number(sale.total) - 0.004);
   let canRequest = ["pending", "requested", "rejected"].includes(status) && !fullyRefunded;
   let reason = null;
-  if (status === "not_required") reason = "This shop doesn't issue e-Invoices for this sale.";
+  if (status === "not_required") reason = null; // just the digital receipt
   else if (status === "consolidated") reason = "This receipt has already been included in the shop's monthly e-Invoice to LHDN, so a separate e-Invoice can't be issued now. Please contact the shop.";
   else if (fullyRefunded) reason = "This sale was refunded.";
   else if (status === "submitted") reason = "Your e-Invoice has been sent to LHDN and is waiting for validation.";
@@ -222,6 +222,18 @@ function requestView(sale, ctx) {
     date: created ? created.toISOString() : null,
     total: Number(sale.total) || 0,
     currency: ctx.company.currency || "MYR",
+    // The digital receipt.
+    lines: (sale.lines || []).map((l) => ({
+      name: l.name, variantLabel: l.variantLabel || null, qty: Number(l.qty) || 0,
+      total: Number(l.lineTotal ?? (Number(l.price || 0) * Number(l.qty || 0))),
+    })),
+    subtotal: Number(sale.subtotal) || 0,
+    tax: Number(sale.tax) || 0,
+    roundingAdj: Number(sale.roundingAdj) || 0,
+    promoDiscount: Number(sale.promoDiscount) || 0,
+    paymentMethod: sale.paymentMethod || null,
+    refundedTotal: Number(sale.refundedTotal) || 0,
+
     status, canRequest, reason,
     error: status === "rejected" ? sale.einvoiceError || null : null,
     buyer: sale.einvoiceBuyer ? { name: sale.einvoiceBuyer.name, email: sale.einvoiceBuyer.email } : null,

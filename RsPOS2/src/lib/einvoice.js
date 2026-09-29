@@ -70,13 +70,18 @@ export function newEinvoiceToken() {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 20);
 }
 
-/** Link behind the receipt's "Request e-Invoice" QR, or null when the
- * sale can't be requested any more. */
+/** Link behind the QR printed on every receipt: the receipt's own page
+ * (digital receipt + e-Invoice request/status). Null only for sales made
+ * before receipts carried a QR. */
 export function einvoiceRequestUrl(sale, origin = typeof location !== "undefined" ? location.origin : "") {
   if (!sale?.einvoiceToken || !sale.companyId || !sale.id) return null;
-  if (!["pending", "requested", "rejected"].includes(sale.einvoiceStatus)) return null;
   const q = new URLSearchParams({ c: sale.companyId, s: sale.id, t: sale.einvoiceToken });
   return `${origin}/e-invoice?${q}`;
+}
+
+/** True while the customer can still ask for their own e-Invoice. */
+export function einvoiceRequestable(sale, company = {}) {
+  return !!company.einvoice?.enabled && ["pending", "requested", "rejected"].includes(sale?.einvoiceStatus);
 }
 
 // ---- labels ----------------------------------------------------------------
