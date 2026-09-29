@@ -155,6 +155,7 @@ function SuggestModal({ suppliers, products, onLoadAllProducts, loadingAllProduc
   const [busy, setBusy] = useState("");
 
   useEffect(() => {
+    onLoadAllProducts?.();
     loadStockContext().then((c) => { setCtx(c); setBranchId((cur) => cur || c.branches[0]?.id || c.homeId); }).catch(() => setCtx({ branches: [], homeId: "main" }));
     const since = new Date(Date.now() - 30 * 86400000);
     TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", since)]).then(setSales).catch(() => setSales([]));
