@@ -180,14 +180,29 @@ function QuotationsInner() {
   const cart = useCart();
   const [quotes, setQuotes] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [customersCursor, setCustomersCursor] = useState(null);
+  const [customersHasMore, setCustomersHasMore] = useState(false);
+  const [loadingMoreCustomers, setLoadingMoreCustomers] = useState(false);
   const [products, setProducts] = useState([]);
+  const [productsCursor, setProductsCursor] = useState(null);
+  const [productsHasMore, setProductsHasMore] = useState(false);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
   const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
   const [statusFilter, setStatusFilter] = useState("");
   const [showNew, setShowNew] = useState(false);
 
   useEffect(() => {
-    TenantDB.listDocs("customers", [TenantDB.orderBy("name")]).then(setCustomers).catch(() => setCustomers([]));
-    TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts).catch(() => setProducts([]));
+    Promise.all([
+      TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100),
+      TenantDB.listPage("products", [TenantDB.orderBy("name")], 100),
+    ]).then(([customerPage, productPage]) => {
+      setCustomers(customerPage.rows);
+      setCustomersCursor(customerPage.cursor);
+      setCustomersHasMore(customerPage.hasMore);
+      setProducts(productPage.rows);
+      setProductsCursor(productPage.cursor);
+      setProductsHasMore(productPage.hasMore);
+    }).catch(() => { setCustomers([]); setProducts([]); });
     if (session?.companyId) {
       getDoc(doc(db, "companies", session.companyId)).then((snap) => setCompanyTax(resolveCompanyTax(snap.data()))).catch(() => {});
     }
@@ -198,6 +213,28 @@ function QuotationsInner() {
     [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(300)],
     setQuotes
   ), []);
+
+  async function loadMoreCustomers() {
+    if (loadingMoreCustomers || !customersHasMore || !customersCursor) return;
+    setLoadingMoreCustomers(true);
+    try {
+      const page = await TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100, customersCursor);
+      setCustomers((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setCustomersCursor(page.cursor);
+      setCustomersHasMore(page.hasMore);
+    } finally { setLoadingMoreCustomers(false); }
+  }
+
+  async function loadMoreProducts() {
+    if (loadingMoreProducts || !productsHasMore || !productsCursor) return;
+    setLoadingMoreProducts(true);
+    try {
+      const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, productsCursor);
+      setProducts((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setProductsCursor(page.cursor);
+      setProductsHasMore(page.hasMore);
+    } finally { setLoadingMoreProducts(false); }
+  }
 
   const filtered = quotes.filter((q) => !statusFilter || effectiveStatus(q) === statusFilter);
 
@@ -272,7 +309,14 @@ function QuotationsInner() {
           </table></div>
         )}
       </div>
-      {showNew && <NewQuotationModal customers={customers} products={products} companyTax={companyTax} onClose={() => setShowNew(false)} />}
+      {showNew && <NewQuotationModal customers={customers} products={products} companyTax={companyTax} onClose={() => setShowNew(false)} />
+      {(customersHasMore || productsHasMore) && (
+        <div className="content" style={{ paddingTop: 0 }}>
+          <div className="hint">Customer and product catalogs are loaded in pages to control Firestore reads.</div>
+          {customersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreCustomers} onClick={loadMoreCustomers}>{loadingMoreCustomers ? "Loading customers…" : "Load more customers"}</button>}{" "}
+          {productsHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreProducts} onClick={loadMoreProducts}>{loadingMoreProducts ? "Loading products…" : "Load more products"}</button>}
+        </div>
+      )}
     </Shell>
   );
 }
