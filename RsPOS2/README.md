@@ -43,6 +43,29 @@ Outputs a static `dist/` folder — deploy anywhere that serves static files
 (the included `_redirects` handles SPA routing on Netlify-style hosts;
 for other static hosts, configure a catch-all rewrite to `/index.html`).
 
+## Production build protection
+
+`npm run build` makes the published app hard to read in the browser's
+developer tools:
+
+- no source maps are generated or deployed (`*.map` is also excluded from
+  hosting);
+- RsPos's own JavaScript is obfuscated (renamed identifiers, all text moved
+  into an encoded table) — the React/Firebase library chunks are left as is;
+- `debugger` statements, `console.log/info/debug` calls and comments are
+  stripped;
+- hosting sends security headers (no framing, no MIME sniffing, HSTS,
+  permissions limited to camera / USB / serial / Bluetooth for the till).
+
+What this can and can't do: code that runs in a browser can always be
+downloaded, so obfuscation only makes it very hard to read or copy. Nothing
+secret is in the app — the MyInvois client secret and QZ Tray private key
+live only in Cloud Functions / Secret Manager, and every read/write is
+checked by the Firestore security rules. The Firebase web config (API key,
+project id) is public by design; lock the key to your domain in Google
+Cloud Console → APIs & Services → Credentials, and consider Firebase App
+Check for extra protection.
+
 ## Project shape
 
 - `src/firebase.js` — Firebase SDK init (ported from `src/config/firebase-config.js`)
