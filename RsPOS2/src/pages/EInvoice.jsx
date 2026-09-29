@@ -209,7 +209,7 @@ function MonthTab({ company, canWrite, canSubmit }) {
               <button className="btn" type="button" disabled={busy} onClick={checkStatus}>Check status with LHDN</button>
             )}
           </div>
-          {!hasApi && <p className="hint">MyInvois API isn't set up, so submit this in the MyInvois Portal and record it here — or add API credentials in <Link to="/settings">Settings → E-Invoice</Link> to submit with one click.</p>}
+          {!hasApi && <p className="hint">MyInvois API isn't set up, so submit this in the MyInvois Portal and record it here — or add API credentials in <Link to="/settings?tab=einvoice">Settings → E-Invoice</Link> to submit with one click.</p>}
         </>
       )}
       {recording && summary && <RecordPortalModal month={month} summary={summary} onClose={() => setRecording(false)} onDone={() => { setRecording(false); setTick((t) => t + 1); }} />}
@@ -365,7 +365,7 @@ function EInvoiceInner() {
     <Shell title="E-Invoice (LHDN)">
       <div className="content">
         {company && !company.einvoice?.enabled && (
-          <div className="card"><p>e-Invoice is turned off for this company. {session.role === "owner" ? <>Turn it on in <Link to="/settings">Settings → E-Invoice (LHDN)</Link>.</> : "Ask the owner to turn it on in Settings."}</p></div>
+          <div className="card"><p>e-Invoice is turned off for this company. {session.role === "owner" ? <>Turn it on in <Link to="/settings?tab=einvoice">Settings → E-Invoice (LHDN)</Link>.</> : "Ask the owner to turn it on in Settings."}</p></div>
         )}
         {company?.einvoice?.enabled && (
           <>
