@@ -140,13 +140,15 @@ async function countDocs(path, constraints = []) {
 /** Cursor-paginated one-shot list. Uses startAfter rather than offsets so Firestore does not read skipped pages. */
 async function listPage(path, constraints = [], pageSize = 100, cursor = null) {
   const companyId = requireCompanyId();
+  const size = Number(pageSize);
+  if (!Number.isInteger(size) || size < 1 || size > 200) throw new Error("Page size must be an integer between 1 and 200.");
   const base = cursor ? [...constraints, startAfter(cursor)] : constraints;
-  const q = query(companyCollection(path), ...base, fsLimit(pageSize));
+  const q = query(companyCollection(path), ...base, fsLimit(size));
   const snap = await getDocs(q);
   return {
     rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
     cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : null,
-    hasMore: snap.docs.length === pageSize,
+    hasMore: snap.docs.length === size,
     companyId,
   };
 }
