@@ -100,9 +100,38 @@ function StaffEditor({ emp, onClose }) {
 function StaffTab() {
   const toast = useToast();
   const [employees, setEmployees] = useState([]);
+  const [employeeCursor, setEmployeeCursor] = useState(null);
+  const [employeeHasMore, setEmployeeHasMore] = useState(false);
+  const [employeeLoadingMore, setEmployeeLoadingMore] = useState(false);
   const [editing, setEditing] = useState(undefined); // undefined = closed, null = new, emp = edit
 
-  useEffect(() => TenantDB.watchDocs("employees", [TenantDB.orderBy("name")], setEmployees), []);
+  useEffect(() => {
+    const unsubscribe = TenantDB.watchDocs(
+      "employees",
+      [TenantDB.orderBy("name"), TenantDB.limit(100)],
+      (rows) => {
+        setEmployees(rows);
+        setEmployeeCursor(rows.length ? rows[rows.length - 1] : null);
+        setEmployeeHasMore(rows.length === 100);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  async function loadMoreEmployees() {
+    if (employeeLoadingMore || !employeeHasMore || !employeeCursor) return;
+    setEmployeeLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("employees", [TenantDB.orderBy("name")], 100, employeeCursor);
+      setEmployees((current) => [...new Map([...current, ...page.rows].map((x) => [x.id, x])).values()]);
+      setEmployeeCursor(page.cursor);
+      setEmployeeHasMore(page.hasMore);
+    } catch (err) {
+      toast.err("Couldn't load more staff: " + err.message);
+    } finally {
+      setEmployeeLoadingMore(false);
+    }
+  }
 
   async function del(emp) {
     if (!confirm(`Remove ${emp.name} from the staff roster?`)) return;
@@ -128,6 +157,14 @@ function StaffTab() {
           )) : <tr><td colSpan={6}><div className="empty-state"><h3>No staff records yet</h3></div></td></tr>}
         </tbody>
       </table></div>
+      {employeeHasMore && (
+        <div style={{ textAlign: "center", marginTop: 12 }}>
+          <button className="btn" type="button" disabled={employeeLoadingMore} onClick={loadMoreEmployees}>
+            {employeeLoadingMore ? "Loading…" : "Load more staff"}
+          </button>
+          {!employeeLoadingMore && <div className="hint" style={{ marginTop: 6 }}>{employees.length} staff records loaded</div>}
+        </div>
+      )}
       {editing !== undefined && <StaffEditor emp={editing} onClose={() => setEditing(undefined)} />}
     </>
   );
@@ -281,7 +318,7 @@ function EditAccessPanel({ member, branches, onBack }) {
   );
 }
 
-function AccessList({ members, isOwner, onCreate, onEditAccess }) {
+function AccessList({ members, membersHasMore, membersLoadingMore, onLoadMoreMembers, isOwner, onCreate, onEditAccess }) {
   const toast = useToast();
   const { session } = useSession();
 
@@ -320,6 +357,14 @@ function AccessList({ members, isOwner, onCreate, onEditAccess }) {
           ))}
         </tbody>
       </table></div>
+      {membersHasMore && (
+        <div style={{ textAlign: "center", marginTop: 12 }}>
+          <button className="btn" type="button" disabled={membersLoadingMore} onClick={onLoadMoreMembers}>
+            {membersLoadingMore ? "Loading…" : "Load more team members"}
+          </button>
+          {!membersLoadingMore && <div className="hint" style={{ marginTop: 6 }}>{members.length} members loaded</div>}
+        </div>
+      )}
     </>
   );
 }
@@ -330,11 +375,66 @@ function EmployeesInner() {
   const [accessView, setAccessView] = useState("list"); // "list" | "create" | "edit"
   const [editingMemberId, setEditingMemberId] = useState(null);
   const [members, setMembers] = useState([]);
+  const [membersCursor, setMembersCursor] = useState(null);
+  const [membersHasMore, setMembersHasMore] = useState(false);
+  const [membersLoadingMore, setMembersLoadingMore] = useState(false);
   const [branches, setBranches] = useState([]);
+  const [branchesCursor, setBranchesCursor] = useState(null);
+  const [branchesHasMore, setBranchesHasMore] = useState(false);
   const isOwner = session?.role === "owner";
 
-  useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
-  useEffect(() => TenantDB.watchDocs("members", [], setMembers), []);
+  useEffect(() => {
+    const unsubscribe = TenantDB.watchDocs(
+      "branches",
+      [TenantDB.orderBy("name"), TenantDB.limit(100)],
+      (rows) => {
+        setBranches(rows);
+        setBranchesCursor(rows.length ? rows[rows.length - 1] : null);
+        setBranchesHasMore(rows.length === 100);
+      },
+    );
+    return unsubscribe;
+  }, []);
+  useEffect(() => {
+    const unsubscribe = TenantDB.watchDocs(
+      "members",
+      [TenantDB.limit(100)],
+      (rows) => {
+        setMembers(rows);
+        setMembersCursor(rows.length ? rows[rows.length - 1] : null);
+        setMembersHasMore(rows.length === 100);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  async function loadMoreMembers() {
+    if (membersLoadingMore || !membersHasMore || !membersCursor) return;
+    setMembersLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("members", [], 100, membersCursor);
+      setMembers((current) => [...new Map([...current, ...page.rows].map((x) => [x.id, x])).values()]);
+      setMembersCursor(page.cursor);
+      setMembersHasMore(page.hasMore);
+    } catch (err) {
+      // Keep the first page usable if an older member document cannot be paged.
+      console.warn("Couldn't load more team members", err);
+    } finally {
+      setMembersLoadingMore(false);
+    }
+  }
+
+  async function loadMoreBranches() {
+    if (!branchesHasMore || !branchesCursor) return;
+    try {
+      const page = await TenantDB.listPage("branches", [TenantDB.orderBy("name")], 100, branchesCursor);
+      setBranches((current) => [...new Map([...current, ...page.rows].map((x) => [x.id, x])).values()]);
+      setBranchesCursor(page.cursor);
+      setBranchesHasMore(page.hasMore);
+    } catch (err) {
+      console.warn("Couldn't load more branches", err);
+    }
+  }
 
   function switchTab(t) { setTab(t); setAccessView("list"); }
 
@@ -347,7 +447,7 @@ function EmployeesInner() {
         </div>
         {tab === "staff" && <StaffTab />}
         {tab === "access" && accessView === "list" && (
-          <AccessList members={members} isOwner={isOwner}
+          <AccessList members={members} membersHasMore={membersHasMore} membersLoadingMore={membersLoadingMore} onLoadMoreMembers={loadMoreMembers} isOwner={isOwner}
             onCreate={() => setAccessView("create")}
             onEditAccess={(id) => { setEditingMemberId(id); setAccessView("edit"); }} />
         )}
