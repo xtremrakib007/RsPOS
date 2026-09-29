@@ -10,7 +10,9 @@ service firebase.storage {
     function isMember(companyId) {
       return isSignedIn() && firestore.exists(
         /databases/(default)/documents/companies/$(companyId)/members/$(request.auth.uid)
-      );
+      ) && firestore.get(
+        /databases/(default)/documents/companies/$(companyId)/members/$(request.auth.uid)
+      ).data.active == true;
     }
 
     // /companies/{companyId}/logo/*, /products/{productId}/*, /receipts/{saleId}/*
