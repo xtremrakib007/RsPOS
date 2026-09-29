@@ -46,7 +46,6 @@ export default function SignUp() {
       navigate("/setup");
     } catch (err) {
       console.error(err);
-      // Don't leave a login behind with no company if setup failed.
       if (created) await deleteUser(created).catch(() => {});
       const code = err.code || "";
       setError(code === "auth/email-already-in-use" ? "That email already has an RsPOS login — sign in instead, or use another email."
@@ -64,10 +63,27 @@ export default function SignUp() {
           <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
           <div className="name">RsPos</div>
         </div>
+        <div className="auth-visual-promo">
+          <span className="auth-visual-promo-badge">14 DAYS FREE</span>
+          <h2>Everything you need to run your shop.</h2>
+          <p>Sell, manage stock and keep your daily operations organized from one place.</p>
+          <div className="auth-visual-points">
+            <span>✓ Fast checkout</span>
+            <span>✓ Inventory & sales</span>
+            <span>✓ Built for retail</span>
+          </div>
+        </div>
       </aside>
       <main className="auth-form-pane">
-        <div className="auth-form-card">
-          <div className="auth-form-eyebrow" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>{t("Free 14-day trial")}<LanguageSelect className="login-lang" /></div>
+        <div className="auth-form-card auth-signup-card">
+          <div className="auth-form-eyebrow">
+            <span>{t("Free 14-day trial")}</span>
+            <LanguageSelect className="login-lang" />
+          </div>
+          <div className="auth-trial-strip">
+            <span className="auth-trial-icon">14</span>
+            <span><strong>14 days free</strong><small>No card required · Set up in minutes</small></span>
+          </div>
           <h1>{t("Start selling with RsPos")}</h1>
           <p className="auth-form-sub">{t("No card needed. Set up your shop in a few minutes.")}</p>
           <form onSubmit={submit}>
@@ -96,7 +112,7 @@ export default function SignUp() {
             <button className="btn-primary btn-block" type="submit" disabled={busy}>{busy ? t("Creating your shop…") : t("Create my shop")}</button>
             {error && <div className="error-banner">{error}</div>}
           </form>
-          <p className="auth-form-sub" style={{ marginTop: 16 }}>{t("Already have an account?")} <Link to="/login">{t("Sign in")}</Link></p>
+          <p className="auth-form-sub auth-signin-note">{t("Already have an account?")} <Link to="/login">{t("Sign in")}</Link></p>
         </div>
       </main>
     </div>
