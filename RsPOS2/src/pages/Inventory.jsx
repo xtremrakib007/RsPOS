@@ -531,11 +531,13 @@ function InventoryInner() {
   const [transfers, setTransfers] = useState([]);
   const [branches, setBranches] = useState([]);
 
-  useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name")], setProducts), []);
-  useEffect(() => TenantDB.watchDocs("inventoryMovements", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(200)], setMovements), []);
-  useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(300)], setBatches), []);
-  useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(1000)], setSerials), []);
-  useEffect(() => TenantDB.watchDocs("stockTransfers", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(200)], setTransfers), []);
+  // Inventory uses bounded realtime windows. Full historical data is loaded only
+  // when a tab explicitly asks for another page, preventing unbounded listeners.
+  useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], setProducts), []);
+  useEffect(() => TenantDB.watchDocs("inventoryMovements", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setMovements), []);
+  useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setBatches), []);
+  useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setSerials), []);
+  useEffect(() => TenantDB.watchDocs("stockTransfers", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setTransfers), []);
   useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
 
   // Per-branch stock: which branch legacy stock belongs to, and which
