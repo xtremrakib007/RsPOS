@@ -37,7 +37,7 @@ function ViewOrderModal({ order, onClose }) {
   );
 }
 
-function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
+function NewOrderModal({ suppliers, products, suppliersHasMore, productsHasMore, loadingMoreSuppliers, loadingMoreProducts, onLoadMoreSuppliers, onLoadMoreProducts, prefillSupplierId, onClose }) {
   const toast = useToast();
   const [supplierId, setSupplierId] = useState(prefillSupplierId || suppliers[0]?.id || "");
   const [branches, setBranches] = useState([]);
@@ -133,6 +133,9 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
         </div>
       ))}
       <button className="btn btn-sm" type="button" onClick={addLine}>+ Add product</button>
+      {(productsHasMore || suppliersHasMore) && <div className="hint" style={{ marginTop: 8 }}>Lists are loaded in pages to keep Firestore reads bounded.</div>}
+      {productsHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreProducts} onClick={onLoadMoreProducts}>{loadingMoreProducts ? "Loading products…" : "Load more products"}</button>}
+      {suppliersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreSuppliers} onClick={onLoadMoreSuppliers}>{loadingMoreSuppliers ? "Loading suppliers…" : "Load more suppliers"}</button>
       <div style={{ textAlign: "right", marginTop: 10, fontWeight: 700 }}>Total: <span className="money">{fmtMoney(total)}</span></div>
       {error && <div className="error-banner">{error}</div>}
       <button className="btn btn-primary btn-block" type="button" onClick={save}>Create purchase order</button>
@@ -143,7 +146,7 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
 /** Suggested order: low / running-out products at a branch, grouped by
  * supplier, with the quantity to order (lib/reorder.js). Tick, adjust and
  * create one purchase order per supplier. */
-function SuggestModal({ suppliers, products, onClose }) {
+function SuggestModal({ suppliers, products, onLoadAllProducts, loadingAllProducts, onClose }) {
   const toast = useToast();
   const [ctx, setCtx] = useState(null);
   const [branchId, setBranchId] = useState(Session.get()?.branchId || "");
@@ -192,7 +195,7 @@ function SuggestModal({ suppliers, products, onClose }) {
 
   return (
     <Modal title="Suggested order" wide onClose={onClose}>
-      <p className="hint">Items at or below their minimum stock, or that will run out within 7 days at the last 30 days' selling rate. Quantity fills up to "Order up to" (Products → Edit), or 14 days of sales.</p>
+      <p className="hint">{loadingAllProducts ? "Loading the full product catalog for reorder suggestions…" : "Items at or below their minimum stock, or that will run out within 7 days at the last 30 days' selling rate. Quantity fills up to "Order up to" (Products → Edit), or 14 days of sales.</p>
       {ctx?.branches.length > 1 && (
         <div className="field"><label htmlFor="sg-branch">Branch</label>
           <select id="sg-branch" value={branchId} onChange={(e) => { setBranchId(e.target.value); setPicked({}); }}>
@@ -252,9 +255,68 @@ function PurchaseOrdersInner() {
   const [suggesting, setSuggesting] = useState(false);
 
   useEffect(() => {
-    TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers);
-    TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts);
+    Promise.all([
+      TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100),
+      TenantDB.listPage("products", [TenantDB.orderBy("name")], 100),
+    ]).then(([supPage, prodPage]) => {
+      setSuppliers(supPage.rows);
+      setSuppliersCursor(supPage.cursor);
+      setSuppliersHasMore(supPage.hasMore);
+      setProducts(prodPage.rows);
+      setProductsCursor(prodPage.cursor);
+      setProductsHasMore(prodPage.hasMore);
+    }).catch(() => {
+      setSuppliers([]);
+      setProducts([]);
+    });
   }, []);
+
+  async function loadMoreSuppliers() {
+    if (loadingMoreSuppliers || !suppliersHasMore || !suppliersCursor) return;
+    setLoadingMoreSuppliers(true);
+    try {
+      const page = await TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100, suppliersCursor);
+      setSuppliers((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setSuppliersCursor(page.cursor);
+      setSuppliersHasMore(page.hasMore);
+    } finally {
+      setLoadingMoreSuppliers(false);
+    }
+  }
+
+  async function loadMoreProducts() {
+    if (loadingMoreProducts || !productsHasMore || !productsCursor) return;
+    setLoadingMoreProducts(true);
+    try {
+      const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, productsCursor);
+      setProducts((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setProductsCursor(page.cursor);
+      setProductsHasMore(page.hasMore);
+    } finally {
+      setLoadingMoreProducts(false);
+    }
+  }
+
+  async function loadAllProducts() {
+    if (loadingAllProducts || !productsHasMore) return;
+    setLoadingAllProducts(true);
+    try {
+      let cursor = productsCursor;
+      let more = productsHasMore;
+      const loaded = [];
+      while (more && cursor) {
+        const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, cursor);
+        loaded.push(...page.rows);
+        cursor = page.cursor;
+        more = page.hasMore;
+      }
+      setProducts((rows) => [...new Map([...rows, ...loaded].map((x) => [x.id, x])).values()]);
+      setProductsCursor(cursor);
+      setProductsHasMore(more);
+    } finally {
+      setLoadingAllProducts(false);
+    }
+  }
   useEffect(() => TenantDB.watchDocs("purchaseOrders", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], (rows) => {
     setOrders((current) => {
       const byId = new Map(current.map((o) => [o.id, o]));
@@ -401,8 +463,8 @@ function PurchaseOrdersInner() {
         )}
       </div>
       {viewing && <ViewOrderModal order={viewing} onClose={() => setViewing(null)} />}
-      {suggesting && <SuggestModal suppliers={suppliers} products={products} onClose={() => setSuggesting(false)} />}
-      {creating && <NewOrderModal suppliers={suppliers} products={products} prefillSupplierId={params.get("supplier")} onClose={() => setCreating(false)} />}
+      {suggesting && <SuggestModal suppliers={suppliers} products={products} onLoadAllProducts={loadAllProducts} loadingAllProducts={loadingAllProducts} onClose={() => setSuggesting(false)} />}
+      {creating && <NewOrderModal suppliers={suppliers} products={products} suppliersHasMore={suppliersHasMore} productsHasMore={productsHasMore} loadingMoreSuppliers={loadingMoreSuppliers} loadingMoreProducts={loadingMoreProducts} onLoadMoreSuppliers={loadMoreSuppliers} onLoadMoreProducts={loadMoreProducts} prefillSupplierId={params.get("supplier")} onClose={() => setCreating(false)} />}
     </Shell>
   );
 }
