@@ -679,33 +679,46 @@ function PosInner() {
     resetSearch();
   }
 
-  function handleScan(code) {
+  async function handleScan(code) {
     const wbCfg = hwConfig.scanner.weightBarcode;
-    if (looksLikeWeightBarcode(code, wbCfg)) {
-      const decoded = decodeWeightBarcode(code, wbCfg);
-      const product = decoded && products.find((p) => samePlu(p.plu, decoded.pluCode));
-      if (decoded && product) {
-        if (decoded.mode === "weight-grams") {
-          const qty = weightQty(product, decoded.grams);
-          Cart.addWeighedItem(product, qty, Number(product.price), weightLabel(decoded.grams));
-          toast.ok(`${product.name} — ${weightLabel(decoded.grams)} added`);
-        } else {
-          const totalPrice = decoded.priceCents / 100;
-          Cart.addWeighedItem(product, 1, totalPrice, "weighed pack");
-          toast.ok(`${product.name} — ${fmtMoney(totalPrice)} added`);
-        }
-        resetSearch();
-        return;
-      }
-    }
-    // Not a weight label we recognise (or a normal product barcode that
-    // happens to start with an in-store prefix like "20") — try the
-    // catalogue before giving up.
-    const hit = findByBarcode(products, code);
-    if (hit) { addToCart(hit.product, hit.variant, hit.unit); resetSearch(); return; }
-    const custHit = findCustomerByCode(customers, code);
-    if (custHit) { selectCustomer(custHit); return; }
     const decoded = looksLikeWeightBarcode(code, wbCfg) ? decodeWeightBarcode(code, wbCfg) : null;
+    let product = decoded ? products.find((p) => samePlu(p.plu, decoded.pluCode)) : null;
+    if (decoded && !product) {
+      const matches = await TenantDB.exactLookup("products", ["plu"], decoded.pluCode).catch(() => []);
+      product = matches.find((p) => samePlu(p.plu, decoded.pluCode)) || null;
+    }
+    if (decoded && product) {
+      if (decoded.mode === "weight-grams") {
+        const qty = weightQty(product, decoded.grams);
+        Cart.addWeighedItem(product, qty, Number(product.price), weightLabel(decoded.grams));
+        toast.ok(`${product.name} — ${weightLabel(decoded.grams)} added`);
+      } else {
+        const totalPrice = decoded.priceCents / 100;
+        Cart.addWeighedItem(product, 1, totalPrice, "weighed pack");
+        toast.ok(`${product.name} — ${fmtMoney(totalPrice)} added`);
+      }
+      resetSearch();
+      return;
+    }
+    const localHit = findByBarcode(products, code);
+    if (localHit) { addToCart(localHit.product, localHit.variant, localHit.unit); resetSearch(); return; }
+    const [productGroups, customerMatches] = await Promise.all([
+      Promise.all([
+        TenantDB.exactLookup("products", ["barcode", "sku"], code),
+        TenantDB.listDocs("products", [TenantDB.where("altBarcodes", "array-contains", code), TenantDB.limit(10)]),
+      ]).catch(() => []).then((groups) => groups.flat()),
+      TenantDB.exactLookup("customers", ["phone", "qrCode", "code"], code).catch(() => []),
+    ]);
+    const exactProducts = [...new Map(productGroups.map((p) => [p.id, p])).values()];
+    const exactProduct = exactProducts[0];
+    if (exactProduct) {
+      const hit = findByBarcode([exactProduct], code);
+      addToCart(exactProduct, hit?.variant || null, hit?.unit || null);
+      resetSearch();
+      return;
+    }
+    const customerHit = customerMatches[0] || findCustomerByCode(customers, code);
+    if (customerHit) { selectCustomer(customerHit); return; }
     setNotFound(decoded
       ? `${code} — no product has this barcode, and no product has PLU ${decoded.pluCode} (read from it as a weight label).`
       : code);
