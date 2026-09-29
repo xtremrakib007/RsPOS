@@ -90,12 +90,12 @@ function AdjustModal({ product, onClose }) {
   );
 }
 
-function LevelsTab({ products }) {
+function LevelsTab({ products, productsHasMore, productsLoadingMore, onLoadMoreProducts }) {
   const { branches, homeId, branchId, setBranchId, branchName } = React.useContext(StockCtx);
   const [search, setSearch] = useState("");
   const [adjusting, setAdjusting] = useState(null);
   const term = search.toLowerCase().trim();
-  const list = term ? products.filter((p) => p.name.toLowerCase().includes(term)) : products;
+  const list = term ? products.filter((p) => String(p.name || "").toLowerCase().includes(term)) : products;
   const all = branchId === "all";
   const cols = all ? branches : [];
   const qtyOf = (p) => (all ? totalStock(p) : branchTotal(p, branchId, homeId));
@@ -144,6 +144,15 @@ function LevelsTab({ products }) {
             })}
           </tbody>
         </table></div>
+      )}
+      {productsHasMore && !term && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <span className="hint">Showing {products.length} products. Load more to inspect the next page.</span>
+          <div className="spacer"></div>
+          <button className="btn" type="button" disabled={productsLoadingMore} onClick={onLoadMoreProducts}>
+            {productsLoadingMore ? "Loading…" : "Load more products"}
+          </button>
+        </div>
       )}
       {adjusting && <AdjustModal product={adjusting} onClose={() => setAdjusting(null)} />}
     </>
@@ -597,13 +606,38 @@ function InventoryInner() {
   const [params] = useSearchParams();
   const [tab, setTab] = useState(() => params.get("tab") || "levels");
   const [products, setProducts] = useState([]);
+  const [productsCursor, setProductsCursor] = useState(null);
+  const [productsHasMore, setProductsHasMore] = useState(false);
+  const [productsLoadingMore, setProductsLoadingMore] = useState(false);
   const [batches, setBatches] = useState([]);
   const [serials, setSerials] = useState([]);
   const [branches, setBranches] = useState([]);
 
   // Inventory uses bounded realtime windows. Full historical data is loaded only
   // when a tab explicitly asks for another page, preventing unbounded listeners.
-  useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], setProducts), []);
+  useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], (rows) => {
+    setProducts(rows);
+    setProductsCursor(rows.length ? rows[rows.length - 1] : null);
+    setProductsHasMore(rows.length === 100);
+  }), []);
+
+  async function loadMoreProducts() {
+    if (productsLoadingMore || !productsHasMore || !productsCursor) return;
+    setProductsLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, productsCursor);
+      setProducts((current) => {
+        const seen = new Set(current.map((p) => p.id));
+        return [...current, ...page.rows.filter((p) => !seen.has(p.id))];
+      });
+      setProductsCursor(page.cursor);
+      setProductsHasMore(page.hasMore);
+    } catch (err) {
+      console.error("Could not load more inventory products:", err);
+    } finally {
+      setProductsLoadingMore(false);
+    }
+  }
   useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setBatches), []);
   useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setSerials), []);
   useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
@@ -662,7 +696,14 @@ function InventoryInner() {
         )}
         <StockCtx.Provider value={{ branches: activeBranches, homeId: homeId || NO_BRANCH, branchId, setBranchId: setViewBranch, branchName }}>
         <div className="card">
-          {tab === "levels" && <LevelsTab products={products} />}
+          {tab === "levels" && (
+            <LevelsTab
+              products={products}
+              productsHasMore={productsHasMore}
+              productsLoadingMore={productsLoadingMore}
+              onLoadMoreProducts={loadMoreProducts}
+            />
+          )}
           {tab === "stocktake" && <StockTakeTab products={products} branches={activeBranches} homeId={homeId || NO_BRANCH} defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH} />}
           {tab === "history" && <HistoryTab />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
