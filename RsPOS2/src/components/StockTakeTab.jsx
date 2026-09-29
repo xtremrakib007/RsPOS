@@ -269,7 +269,7 @@ function CountScreen({ take, products, homeId, onBack }) {
   );
 }
 
-export function StockTakeTab({ products, branches, homeId, defaultBranch, loadingProducts, onLoadProducts }) {
+export function StockTakeTab({ products, branches, homeId, defaultBranch, loadingProducts, loadedProductCount, loadError, onLoadProducts, onRetryProducts }) {
   const { session } = useSession();
   const [takes, setTakes] = useState([]);
   const [openId, setOpenId] = useState(null);
@@ -286,8 +286,24 @@ export function StockTakeTab({ products, branches, homeId, defaultBranch, loadin
   const categories = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
   const current = takes.find((t) => t.id === openId);
 
+  if (loadError) {
+    return (
+      <div className="empty-state">
+        <h3>Stock take catalog could not be loaded</h3>
+        <p>{loadError}</p>
+        <button className="btn btn-primary" type="button" disabled={loadingProducts} onClick={onRetryProducts}>
+          {loadingProducts ? "Retrying…" : "Retry"}
+        </button>
+      </div>
+    );
+  }
   if (loadingProducts && !products.length) {
-    return <div className="empty-state">Loading the full product catalog for stock take…</div>;
+    return (
+      <div className="empty-state">
+        <h3>Loading the full product catalog…</h3>
+        <p className="hint">Loaded {loadedProductCount || 0} products so far. Stock take needs the complete catalog so counts and category scope stay accurate.</p>
+      </div>
+    );
   }
   if (current) return <CountScreen take={current} products={products} homeId={homeId} onBack={() => setOpenId(null)} />;
 
