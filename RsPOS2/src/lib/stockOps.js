@@ -13,7 +13,9 @@ import { workingCopy, workingQty, applyDelta, patchFor, legacyMigrationPatch, bu
 
 /**
  * Applies stock changes atomically.
- * changes: [{ productId, variantId?, branchId, qty (signed), name?, variantLabel? }]
+ * changes: [{ productId, variantId?, branchId, qty (signed) | setTo, name?, variantLabel? }]
+ *   setTo: the count to set at that branch; the difference is worked out
+ *   inside the transaction, so sales made meanwhile aren't overwritten.
  * movement: fields for each inventoryMovements entry ({ type, reason, ... })
  * Refuses to take a branch below zero unless opts.allowNegative.
  * Returns the resulting branch quantities, one per change.
@@ -31,12 +33,14 @@ export async function changeStock(changes, movement = {}, opts = {}) {
     const work = new Map();
     snaps.forEach((sn, i) => { if (sn.exists()) work.set(ids[i], { w: workingCopy(sn.data(), homeId), name: sn.data().name }); });
 
+    const deltas = [];
     const results = changes.map((c) => {
       const entry = work.get(c.productId);
       if (!entry) throw new Error(`${c.name || "Product"} no longer exists.`);
       const have = workingQty(entry.w, c.branchId, c.variantId || null);
       if (have === null) throw new Error(`${entry.name}: that variant no longer exists.`);
-      const qty = Number(c.qty) || 0;
+      const qty = c.setTo != null ? +(Number(c.setTo) - have).toFixed(3) : (Number(c.qty) || 0);
+      deltas.push(qty);
       if (!opts.allowNegative && have + qty < -1e-9) {
         throw new Error(`${entry.name}${c.variantLabel ? ` (${c.variantLabel})` : ""}: only ${have} at this branch.`);
       }
@@ -51,7 +55,7 @@ export async function changeStock(changes, movement = {}, opts = {}) {
     changes.forEach((c, i) => {
       tx.set(doc(TenantDB.companyCollection("inventoryMovements")), {
         companyId, branchId: bucketFor(c.branchId), productId: c.productId, variantId: c.variantId || null,
-        productName: c.name || work.get(c.productId)?.name || "", qtyChange: Number(c.qty) || 0,
+        productName: c.name || work.get(c.productId)?.name || "", qtyChange: deltas[i],
         resultingStock: results[i], ...movement,
         createdAt: serverTimestamp(), createdBy: session.uid,
       });

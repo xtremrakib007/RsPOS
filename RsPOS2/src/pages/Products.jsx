@@ -18,7 +18,10 @@ import { db, storage } from "../firebase.js";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
 import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
 import { TAX_CATEGORIES } from "../lib/taxEngine.js";
-import { bucketFor } from "../lib/stock.js";
+import { bucketFor, branchQty } from "../lib/stock.js";
+import { changeStock, loadStockContext } from "../lib/stockOps.js";
+
+const STOCK_REASONS = ["Recount / correction", "Delivery received", "Damaged", "Expired", "Shrinkage", "Theft / loss", "Return to stock", "Other"];
 import { homeBranchFor } from "../lib/checkout.js";
 import { barcodeOwner } from "../lib/catalog.js";
 
@@ -33,13 +36,13 @@ function pluInUse(products, code, excludeId) {
   return products.some((p) => p.id !== excludeId && p.plu === code);
 }
 
-function VariantRow({ v, existing, onChange, onRemove }) {
+function VariantRow({ v, existing, count, onCount, onChange, onRemove }) {
   return (
     <div className="field-row" style={{ alignItems: "flex-end" }}>
       <div className="field"><label>Label</label><input value={v.label || ""} placeholder="e.g. Red / Large" onChange={(e) => onChange({ ...v, label: e.target.value })} /></div>
       <div className="field"><label>Price override</label><input type="number" step="0.01" value={v.priceOverride ?? ""} placeholder="base price" onChange={(e) => onChange({ ...v, priceOverride: e.target.value })} /></div>
       {existing
-        ? <div className="field"><label>Stock</label><input value={v.stockQty ?? 0} disabled title="Change stock from Inventory (adjust or transfer)" /></div>
+        ? <div className="field"><label>Stock here</label><input type="number" step="any" min="0" aria-label={`Stock of ${v.label || "variant"}`} value={count ?? ""} onChange={(e) => onCount(e.target.value)} /></div>
         : <div className="field"><label>Opening stock</label><input type="number" step="any" value={v.stockQty ?? 0} onChange={(e) => onChange({ ...v, stockQty: e.target.value })} /></div>}
       <div className="field"><label>Barcode</label><input className="mono" value={v.barcode || ""} placeholder="optional" onChange={(e) => onChange({ ...v, barcode: e.target.value })} /></div>
       <button className="btn btn-sm btn-ghost" type="button" onClick={onRemove}>&#x2715;</button>
@@ -116,6 +119,29 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const barcodeInputRef = useRef(null);
+
+  // Editing stock of an existing product: the count at one branch (the
+  // user's own, or picked), saved as an adjustment with a reason.
+  const [stockEdit, setStockEdit] = useState({ ctx: null, branchId: null, original: {}, counts: {} });
+  const [stockReason, setStockReason] = useState(STOCK_REASONS[0]);
+  const countsFor = (ctx, branchId) => {
+    const out = {};
+    if (product?.variants?.length) product.variants.forEach((v) => { out[v.id] = branchQty(product, branchId, ctx.homeId, v.id); });
+    else out[""] = branchQty(product, branchId, ctx.homeId, null);
+    return out;
+  };
+  useEffect(() => {
+    if (!product) return;
+    loadStockContext().then((ctx) => {
+      const branchId = (ctx.branches.some((b) => b.id === session?.branchId) && session.branchId) || ctx.branches[0]?.id || ctx.homeId;
+      const c = countsFor(ctx, branchId);
+      setStockEdit({ ctx, branchId, original: c, counts: { ...c } });
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product?.id]);
+  const setCount = (key, val) => setStockEdit((s) => ({ ...s, counts: { ...s.counts, [key]: val } }));
+  const setStockBranch = (branchId) => setStockEdit((s) => { const c = countsFor(s.ctx, branchId); return { ...s, branchId, original: c, counts: { ...c } }; });
+  const stockChanged = Object.keys(stockEdit.counts).some((k) => stockEdit.counts[k] !== "" && Number(stockEdit.counts[k]) !== Number(stockEdit.original[k]));
 
   useEffect(() => attachWedge(barcodeInputRef.current, setBarcode), []);
 
@@ -225,6 +251,15 @@ function ProductEditor({ product, products, suppliers, onClose }) {
         }
       }
 
+      // Stock typed into the form → adjustment at that branch.
+      if (!isNew && stockChanged) {
+        const changes = Object.keys(stockEdit.counts)
+          .filter((k) => stockEdit.counts[k] !== "" && Number(stockEdit.counts[k]) !== Number(stockEdit.original[k]))
+          .filter((k) => !k || payload.variants.some((v) => v.id === k))
+          .map((k) => ({ productId: id, variantId: k || null, variantLabel: k ? payload.variants.find((v) => v.id === k)?.label : null, name: payload.name, branchId: stockEdit.branchId, setTo: Number(stockEdit.counts[k]) }));
+        if (changes.length) await changeStock(changes, { type: "adjustment", reason: `${stockReason} (edited in product form)` });
+      }
+
       if (pendingImageFile) {
         const path = `companies/${session.companyId}/products/${id}/image.jpg`;
         const r = storageRef(storage, path);
@@ -293,15 +328,28 @@ function ProductEditor({ product, products, suppliers, onClose }) {
         {!variants.length
           ? (isNew
             ? <div className="field"><label>Opening stock</label><input type="number" step="any" value={stockQty} onChange={(e) => setStockQty(e.target.value)} /></div>
-            : <div className="field"><label>Stock (all branches)</label><input value={stockQty} disabled title="Change stock from Inventory (adjust or transfer)" /></div>)
-          : <div className="field"><label>Stock</label><input value="tracked per variant below" disabled /></div>}
+            : <div className="field"><label htmlFor="pe-stock">Stock{stockEdit.ctx?.branches.length > 1 ? " at this branch" : ""}</label><input id="pe-stock" type="number" step="any" min="0" value={stockEdit.counts[""] ?? ""} onChange={(e) => setCount("", e.target.value)} /></div>)
+          : <div className="field"><label>Stock</label><input value="per variant below" disabled /></div>}
       </div>
       {!isNew && (
-        <p className="hint" style={{ marginTop: -4 }}>
-          Stock is kept per branch and changed with a reason, so it isn't typed here.{" "}
-          <Link to={`/inventory?adjust=${product.id}`}>Adjust stock</Link> (or receive a purchase order / do a stock take).
-        </p>
+        <div className="field-row">
+          {stockEdit.ctx?.branches.length > 1 && (
+            <div className="field"><label htmlFor="pe-stock-branch">Stock at branch</label>
+              <select id="pe-stock-branch" value={stockEdit.branchId || ""} onChange={(e) => setStockBranch(e.target.value)}>
+                {stockEdit.ctx.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </div>
+          )}
+          {stockChanged && (
+            <div className="field"><label htmlFor="pe-stock-reason">Reason for the stock change</label>
+              <select id="pe-stock-reason" value={stockReason} onChange={(e) => setStockReason(e.target.value)}>
+                {STOCK_REASONS.map((r) => <option key={r}>{r}</option>)}
+              </select>
+            </div>
+          )}
+        </div>
       )}
+      {!isNew && <p className="hint" style={{ marginTop: -4 }}>Changing stock here records an adjustment in Inventory → History (who, when, why).{" "}<Link to={`/inventory?adjust=${product.id}`}>More stock options</Link></p>}
       <div className="checkbox-row"><input type="checkbox" id="pe-quick" checked={quickKey} onChange={(e) => setQuickKey(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-quick">Show as a quick button on the till (items without a barcode)</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-open" checked={openPrice} onChange={(e) => setOpenPrice(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-open">Open price — the cashier keys in the price each time</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-track-serials" checked={trackSerials} onChange={(e) => setTrackSerials(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-track-serials">Track by serial number (Inventory &gt; Serials)</label></div>
@@ -325,7 +373,10 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       </div>
 
       <h3 style={{ marginTop: 16 }}>Variants <span className="hint">(leave empty for a simple product — Size, Colour, Weight, Pack Size, Carton, Unit)</span></h3>
-      {variants.map((v, i) => <VariantRow key={v.id || i} v={v} existing={!isNew && (product?.variants || []).some((x) => x.id === v.id)} onChange={(next) => updateVariant(i, next)} onRemove={() => removeVariant(i)} />)}
+      {variants.map((v, i) => {
+        const existing = !isNew && (product?.variants || []).some((x) => x.id === v.id);
+        return <VariantRow key={v.id || i} v={v} existing={existing} count={existing ? stockEdit.counts[v.id] : undefined} onCount={(val) => setCount(v.id, val)} onChange={(next) => updateVariant(i, next)} onRemove={() => removeVariant(i)} />;
+      })}
       <button className="btn btn-sm" type="button" onClick={addVariant}>+ Add variant</button>
 
       {error && <div className="error-banner">{error}</div>}
