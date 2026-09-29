@@ -45,19 +45,36 @@ function alreadyReturnedFor(returns, poId) {
 
 const lineKey = (l) => `${l.productId}::${l.variantId || ""}`;
 
-function NewReturnModal({ receivedOrders, returns, onClose }) {
+function NewReturnModal({ receivedOrders, returns, onLoadMoreOrders, ordersHasMore, ordersLoadingMore, onClose }) {
   const toast = useToast();
   const [poId, setPoId] = useState("");
   const [lineQtys, setLineQtys] = useState([]); // parallel to computed lines
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [poReturns, setPoReturns] = useState([]);
+  const [poReturnsLoading, setPoReturnsLoading] = useState(false);
 
   const selectedPo = receivedOrders.find((o) => o.id === poId) || null;
-  const returnedSoFar = selectedPo ? alreadyReturnedFor(returns, selectedPo.id) : {};
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedPo) {
+      setPoReturns([]);
+      return undefined;
+    }
+    setPoReturnsLoading(true);
+    TenantDB.listDocs("purchaseReturns", [TenantDB.where("poId", "==", selectedPo.id), TenantDB.orderBy("createdAt", "desc")])
+      .then((rows) => { if (!cancelled) setPoReturns(rows); })
+      .catch(() => { if (!cancelled) setPoReturns([]); })
+      .finally(() => { if (!cancelled) setPoReturnsLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedPo?.id]);
+
+  const returnedSoFar = selectedPo ? alreadyReturnedFor(poReturns, selectedPo.id) : {};
   // Already-returned quantities are used up line by line, per product AND
   // variant, so returning size S never reduces what's left of size M.
   const lines = [];
-  if (selectedPo) {
+  if (selectedPo && !poReturnsLoading) {
     const left = { ...returnedSoFar };
     selectedPo.lines.forEach((l) => {
       const k = lineKey(l);
@@ -142,8 +159,14 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
           <option value="">— Choose a received PO —</option>
           {receivedOrders.map((o) => <option key={o.id} value={o.id}>{o.id.slice(0, 8)} &middot; {o.supplierName} &middot; {fmtMoney(o.total)}</option>)}
         </select>
+        {ordersHasMore && (
+          <button className="btn btn-sm" type="button" onClick={onLoadMoreOrders} disabled={ordersLoadingMore} style={{ marginTop: 6 }}>
+            {ordersLoadingMore ? "Loading…" : "Load more received POs"}
+          </button>
+        )}
       </div>
-      {selectedPo && (
+      {selectedPo && poReturnsLoading && <p className="hint">Loading previous returns for this PO…</p>}
+      {selectedPo && !poReturnsLoading && (
         lines.length ? (
           <div className="table-wrap"><table>
             <thead><tr><th>Product</th><th className="num">Received</th><th className="num">Available to return</th><th className="num">Return qty</th></tr></thead>
@@ -169,14 +192,84 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
 
 function PurchaseReturnsInner() {
   const [returns, setReturns] = useState([]);
+  const [returnsCursor, setReturnsCursor] = useState(null);
+  const [returnsHasMore, setReturnsHasMore] = useState(false);
+  const [returnsLoadingMore, setReturnsLoadingMore] = useState(false);
   const [receivedOrders, setReceivedOrders] = useState([]);
+  const [ordersCursor, setOrdersCursor] = useState(null);
+  const [ordersHasMore, setOrdersHasMore] = useState(false);
+  const [ordersLoadingMore, setOrdersLoadingMore] = useState(false);
   const [viewing, setViewing] = useState(null);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    TenantDB.listDocs("purchaseOrders", [TenantDB.where("status", "==", "received"), TenantDB.orderBy("receivedAt", "desc")]).then(setReceivedOrders);
+    TenantDB.listPage("purchaseOrders", [TenantDB.where("status", "==", "received"), TenantDB.orderBy("receivedAt", "desc")], 100)
+      .then((page) => {
+        setReceivedOrders(page.rows);
+        setOrdersCursor(page.cursor || null);
+        setOrdersHasMore(page.hasMore);
+      });
   }, []);
-  useEffect(() => TenantDB.watchDocs("purchaseReturns", [TenantDB.orderBy("createdAt", "desc")], setReturns), []);
+
+  useEffect(() => TenantDB.watchDocs(
+    "purchaseReturns",
+    [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)],
+    (rows) => {
+      setReturns((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setReturnsCursor(rows.length ? rows[rows.length - 1] : null);
+      setReturnsHasMore(rows.length === 100);
+    }
+  ), []);
+
+  const loadMoreReceivedOrders = async () => {
+    if (!ordersCursor || !ordersHasMore || ordersLoadingMore) return;
+    setOrdersLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("purchaseOrders", [TenantDB.where("status", "==", "received"), TenantDB.orderBy("receivedAt", "desc")], 100, ordersCursor);
+      setReceivedOrders((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.receivedAt?.toMillis?.() ?? (a.receivedAt?.seconds ? a.receivedAt.seconds * 1000 : Date.parse(a.receivedAt || "") || 0);
+          const bt = b.receivedAt?.toMillis?.() ?? (b.receivedAt?.seconds ? b.receivedAt.seconds * 1000 : Date.parse(b.receivedAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setOrdersCursor(page.cursor || null);
+      setOrdersHasMore(page.hasMore);
+    } finally {
+      setOrdersLoadingMore(false);
+    }
+  };
+
+  const loadMoreReturns = async () => {
+    if (!returnsCursor || !returnsHasMore || returnsLoadingMore) return;
+    setReturnsLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("purchaseReturns", [TenantDB.orderBy("createdAt", "desc")], 100, returnsCursor);
+      setReturns((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setReturnsCursor(page.cursor || null);
+      setReturnsHasMore(page.hasMore);
+    } finally {
+      setReturnsLoadingMore(false);
+    }
+  };
 
   return (
     <Shell title="Purchase Returns">
@@ -189,6 +282,7 @@ function PurchaseReturnsInner() {
         {!returns.length ? (
           <div className="empty-state"><h3>No purchase returns yet</h3></div>
         ) : (
+          <>
           <div className="table-wrap"><table>
             <thead><tr><th>Return #</th><th>Supplier</th><th>PO #</th><th>Date</th><th>Reason</th><th className="num">Total</th><th></th></tr></thead>
             <tbody>
@@ -205,10 +299,19 @@ function PurchaseReturnsInner() {
               ))}
             </tbody>
           </table></div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 12 }}>
+            <span className="hint">{returns.length} returns loaded</span>
+            {returnsHasMore && (
+              <button className="btn btn-sm" type="button" onClick={loadMoreReturns} disabled={returnsLoadingMore}>
+                {returnsLoadingMore ? "Loading…" : "Load more returns"}
+              </button>
+            )}
+          </div>
+          </>
         )}
       </div>
       {viewing && <ViewReturnModal r={viewing} onClose={() => setViewing(null)} />}
-      {creating && <NewReturnModal receivedOrders={receivedOrders} returns={returns} onClose={() => setCreating(false)} />}
+      {creating && <NewReturnModal receivedOrders={receivedOrders} returns={returns} onLoadMoreOrders={loadMoreReceivedOrders} ordersHasMore={ordersHasMore} ordersLoadingMore={ordersLoadingMore} onClose={() => setCreating(false)} />}
     </Shell>
   );
 }
