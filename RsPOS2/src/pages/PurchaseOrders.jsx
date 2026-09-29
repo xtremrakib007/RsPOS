@@ -242,6 +242,9 @@ function PurchaseOrdersInner() {
   const { session } = useSession();
   const [params] = useSearchParams();
   const [orders, setOrders] = useState([]);
+  const [ordersCursor, setOrdersCursor] = useState(null);
+  const [ordersHasMore, setOrdersHasMore] = useState(false);
+  const [ordersLoadingMore, setOrdersLoadingMore] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
   const [viewing, setViewing] = useState(null);
@@ -252,7 +255,40 @@ function PurchaseOrdersInner() {
     TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers);
     TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts);
   }, []);
-  useEffect(() => TenantDB.watchDocs("purchaseOrders", [TenantDB.orderBy("createdAt", "desc")], setOrders), []);
+  useEffect(() => TenantDB.watchDocs("purchaseOrders", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], (rows) => {
+    setOrders((current) => {
+      const byId = new Map(current.map((o) => [o.id, o]));
+      rows.forEach((o) => byId.set(o.id, o));
+      return [...byId.values()].sort((a, b) => {
+        const at = a.createdAt?.toMillis?.() ?? new Date(a.createdAt || 0).getTime();
+        const bt = b.createdAt?.toMillis?.() ?? new Date(b.createdAt || 0).getTime();
+        return bt - at;
+      });
+    });
+    setOrdersCursor(rows.length ? rows[rows.length - 1] : null);
+    setOrdersHasMore(rows.length === 100);
+  }), []);
+
+  async function loadMoreOrders() {
+    if (ordersLoadingMore || !ordersHasMore || !ordersCursor) return;
+    setOrdersLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("purchaseOrders", [TenantDB.orderBy("createdAt", "desc")], 100, ordersCursor);
+      setOrders((current) => {
+        const byId = new Map(current.map((o) => [o.id, o]));
+        page.rows.forEach((o) => byId.set(o.id, o));
+        return [...byId.values()].sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? new Date(a.createdAt || 0).getTime();
+          const bt = b.createdAt?.toMillis?.() ?? new Date(b.createdAt || 0).getTime();
+          return bt - at;
+        });
+      });
+      setOrdersCursor(page.cursor);
+      setOrdersHasMore(page.hasMore);
+    } finally {
+      setOrdersLoadingMore(false);
+    }
+  }
   useEffect(() => {
     if (params.get("supplier")) setCreating(true);
     if (params.get("suggest")) setSuggesting(true);
