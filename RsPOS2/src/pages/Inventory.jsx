@@ -151,6 +151,7 @@ function LevelsTab({ products }) {
 }
 
 function HistoryTab() {
+  const [movements, setMovements] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [history, setHistory] = useState([]);
   const [hasMore, setHasMore] = useState(false);
@@ -468,6 +469,7 @@ function SerialsTab({ products, serials }) {
 // transaction (lib/stockOps.js transferStock) and keep a record here.
 function TransfersTab({ products, branches }) {
   const toast = useToast();
+  const [transfers, setTransfers] = useState([]);
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(null);
   const [history, setHistory] = useState([]);
@@ -595,10 +597,8 @@ function InventoryInner() {
   const [params] = useSearchParams();
   const [tab, setTab] = useState(() => params.get("tab") || "levels");
   const [products, setProducts] = useState([]);
-  const [movements, setMovements] = useState([]);
   const [batches, setBatches] = useState([]);
   const [serials, setSerials] = useState([]);
-  const [transfers, setTransfers] = useState([]);
   const [branches, setBranches] = useState([]);
 
   // Inventory uses bounded realtime windows. Full historical data is loaded only
