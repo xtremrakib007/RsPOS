@@ -7,11 +7,33 @@
 // the DOM, so the only change moving to React is where imports come from.
 import { db } from "../firebase.js";
 import { Session } from "./session.jsx";
+import { cacheKey, cachedList, invalidatePath, shareWatch } from "./firestoreCache.js";
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
-  onSnapshot, query, where, orderBy, limit as fsLimit, serverTimestamp,
+  onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, serverTimestamp,
   runTransaction, increment,
 } from "firebase/firestore";
+
+// Stable keys for application-level caching. Wrapping the three query builders
+// lets us retain the exact Firestore QueryConstraint while also recording a
+// deterministic cache key.
+const constraintKeys = new WeakMap();
+function keyed(constraint, key) {
+  constraintKeys.set(constraint, key);
+  return constraint;
+}
+function where(fieldPath, opStr, value) {
+  return keyed(fsWhere(fieldPath, opStr, value), `where:${fieldPath}:${opStr}:${JSON.stringify(value)}`);
+}
+function orderBy(fieldPath, directionStr) {
+  return keyed(fsOrderBy(fieldPath, directionStr), `orderBy:${fieldPath}:${directionStr || "asc"}`);
+}
+function limit(n) {
+  return keyed(fsLimit(n), `limit:${n}`);
+}
+function constraintsKey(constraints = []) {
+  return constraints.map((c) => constraintKeys.get(c) || String(c)).join("|");
+}
 
 function requireCompanyId() {
   const s = Session.get();
@@ -64,6 +86,7 @@ async function createDoc(path, data, id) {
   };
   const ref = id ? companyDoc(path, id) : doc(companyCollection(path));
   await setDoc(ref, payload);
+  invalidatePath(s.companyId, path);
   writeActivityLog("create", path, ref.id, null, payload);
   return ref.id;
 }
@@ -75,6 +98,7 @@ async function updateDocById(path, id, patch) {
   const before = (await getDoc(ref)).data() || null;
   const payload = { ...patch, updatedAt: serverTimestamp(), updatedBy: s.uid };
   await updateDoc(ref, payload);
+  invalidatePath(s.companyId, path);
   writeActivityLog("update", path, id, before, payload);
 }
 
@@ -82,6 +106,7 @@ async function deleteDocById(path, id) {
   const ref = companyDoc(path, id);
   const before = (await getDoc(ref)).data() || null;
   await deleteDoc(ref);
+  invalidatePath(requireCompanyId(), path);
   writeActivityLog("delete", path, id, before, null);
 }
 
@@ -92,20 +117,40 @@ async function getDocById(path, id) {
 
 /** One-shot list, optionally with query constraints: listDocs('products', [where('category','==','Snacks')]) */
 async function listDocs(path, constraints = []) {
-  const q = query(companyCollection(path), ...constraints);
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const companyId = requireCompanyId();
+  const key = cacheKey(companyId, path, constraintsKey(constraints));
+  // Short TTL avoids stale cross-device data while preventing repeated page
+  // navigation/dashboard renders from re-reading the same full collection.
+  return cachedList(key, async () => {
+    const q = query(companyCollection(path), ...constraints);
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  });
 }
 
 /** Realtime subscription — served from Firestore's IndexedDB cache instantly
  * when offline, per SRS 2.3. Returns an unsubscribe function. Pair with a
  * useEffect in components (see hooks in lib/useTenantDocs.js in a later
  * phase) rather than calling directly in render. */
-function watchDocs(path, constraints, onData, onError) {
-  const q = query(companyCollection(path), ...constraints);
-  return onSnapshot(q, (snap) => {
-    onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  }, (err) => { console.error(`watchDocs(${path}) error`, err); if (onError) onError(err); });
+function watchDocs(path, constraints = [], onData, onError) {
+  const companyId = requireCompanyId();
+  const key = cacheKey(companyId, path, constraintsKey(constraints));
+  // Identical realtime queries share one Firestore listener. This matters
+  // when dashboard/widgets or nested components mount at the same time.
+  return shareWatch(
+    key,
+    (next, error) => {
+      const q = query(companyCollection(path), ...constraints);
+      return onSnapshot(q, (snap) => {
+        next(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      }, (err) => {
+        console.error(`watchDocs(${path}) error`, err);
+        error(err);
+      });
+    },
+    onData,
+    onError
+  );
 }
 
 export const TenantDB = {
@@ -113,6 +158,6 @@ export const TenantDB = {
   createDoc, updateDocById, deleteDocById, getDocById, listDocs, watchDocs,
   // re-exported so feature modules build constraints without importing the
   // Firestore SDK directly (keeps the SDK import surface to this one file)
-  where, orderBy, limit: fsLimit, serverTimestamp, runTransaction, increment,
+  where, orderBy, limit, serverTimestamp, runTransaction, increment,
   doc, collection: companyCollection,
 };
