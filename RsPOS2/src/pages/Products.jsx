@@ -287,6 +287,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
             <option value="">—</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
+          <SupplierOptions />
         </div>
         <div className="field"><label>Minimum stock</label><input type="number" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} /></div>
         <div className="field"><label>Order up to <span className="hint">(blank = by sales)</span></label><input type="number" min="0" value={maxStock} onChange={(e) => setMaxStock(e.target.value)} /></div>
