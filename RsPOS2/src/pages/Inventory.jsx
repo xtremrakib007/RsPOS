@@ -319,7 +319,7 @@ function WriteOffModal({ batch, onClose }) {
   );
 }
 
-function BatchesTab({ products, batches }) {
+function BatchesTab({ products, batches, hasMore, loadingMore, onLoadMore }) {
   const { session } = useSession();
   const { homeId, branchName } = React.useContext(StockCtx);
   const canEdit = ["owner", "manager", "storekeeper", "supervisor"].includes(session?.role);
@@ -376,6 +376,12 @@ function BatchesTab({ products, batches }) {
         </tbody>
       </table></div>
       {receiving && <ReceiveBatchModal products={products} onClose={() => setReceiving(false)} />}
+      {hasMore && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <span className="hint">Showing {batches.length} batches.</span><div className="spacer"></div>
+          <button className="btn" type="button" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more batches"}</button>
+        </div>
+      )}
       {writingOff && <WriteOffModal batch={writingOff} onClose={() => setWritingOff(null)} />}
     </>
   );
@@ -424,7 +430,7 @@ function AddSerialsModal({ product, existingSerials, onClose }) {
 // manual tracking tool, not wired into POS — see original's header note:
 // checkout's cart/line schema has no concept of "which specific unit" was
 // sold, only quantities. A serial's status here is set by hand.
-function SerialsTab({ products, serials }) {
+function SerialsTab({ products, serials, hasMore, loadingMore, onLoadMore }) {
   const toast = useToast();
   const trackable = products.filter((p) => p.trackSerials);
   const [selectedId, setSelectedId] = useState(null);
@@ -469,6 +475,12 @@ function SerialsTab({ products, serials }) {
           )) : <tr><td colSpan="4"><span className="hint">No serials added for this product yet.</span></td></tr>}
         </tbody>
       </table></div>
+      {hasMore && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <span className="hint">Showing {serials.length} serials.</span><div className="spacer"></div>
+          <button className="btn" type="button" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more serials"}</button>
+        </div>
+      )}
       {adding && product && <AddSerialsModal product={product} existingSerials={forProduct} onClose={() => setAdding(false)} />}
     </>
   );
