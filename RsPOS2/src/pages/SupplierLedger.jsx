@@ -33,11 +33,28 @@ function buildRows(invoices, payments, returns) {
 function SupplierLedgerInner() {
   const [params] = useSearchParams();
   const [suppliers, setSuppliers] = useState([]);
+  const [suppliersCursor, setSuppliersCursor] = useState(null);
+  const [suppliersHasMore, setSuppliersHasMore] = useState(false);
+  const [loadingMoreSuppliers, setLoadingMoreSuppliers] = useState(false);
   const [supplierId, setSupplierId] = useState(params.get("supplier") || "");
   const [rows, setRows] = useState([]);
   const [supplier, setSupplier] = useState(null);
 
-  useEffect(() => { TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers); }, []);
+  useEffect(() => {
+    TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100).then((page) => {
+      setSuppliers(page.rows); setSuppliersCursor(page.cursor); setSuppliersHasMore(page.hasMore);
+    });
+  }, []);
+
+  async function loadMoreSuppliers() {
+    if (loadingMoreSuppliers || !suppliersHasMore || !suppliersCursor) return;
+    setLoadingMoreSuppliers(true);
+    try {
+      const page = await TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100, suppliersCursor);
+      setSuppliers((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setSuppliersCursor(page.cursor); setSuppliersHasMore(page.hasMore);
+    } finally { setLoadingMoreSuppliers(false); }
+  }
 
   useEffect(() => {
     if (!supplierId) { setRows([]); setSupplier(null); return; }
@@ -71,6 +88,7 @@ function SupplierLedgerInner() {
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <div className="spacer"></div>
+          {suppliersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreSuppliers} onClick={loadMoreSuppliers}>{loadingMoreSuppliers ? "Loading suppliers…" : "Load more suppliers"}</button>}
           <button className="btn" type="button" onClick={exportCsv}>Export CSV</button>
         </div>
 
