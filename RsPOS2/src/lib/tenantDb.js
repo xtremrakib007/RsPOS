@@ -11,7 +11,7 @@ import { cacheKey, cachedList, invalidatePath, shareWatch } from "./firestoreCac
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
   onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, startAfter as fsStartAfter, getCountFromServer, serverTimestamp,
-  runTransaction, increment,
+  runTransaction, increment, or as fsOr,
 } from "firebase/firestore";
 
 // Stable keys for application-level caching. Wrapping the three query builders
@@ -131,6 +131,31 @@ async function listDocs(path, constraints = []) {
   });
 }
 
+async function exactLookup(path, fields, value) {
+  const companyId = requireCompanyId();
+  const clean = String(value ?? "").trim();
+  if (!clean || !Array.isArray(fields) || !fields.length) return [];
+  const clauses = fields.map((field) => fsWhere(field, "==", clean));
+  const constraint = clauses.length === 1 ? clauses[0] : fsOr(...clauses);
+  const snap = await getDocs(query(companyCollection(path), constraint, fsLimit(10)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+async function prefixLookup(path, field, value, pageSize = 10) {
+  const companyId = requireCompanyId();
+  const clean = String(value ?? "").trim().toLowerCase();
+  if (!clean) return [];
+  const q = query(
+    companyCollection(path),
+    fsWhere(field, ">=", clean),
+    fsWhere(field, "<", clean + "\uf8ff"),
+    fsOrderBy(field),
+    fsLimit(Math.min(20, Math.max(1, Number(pageSize) || 10)))
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
 async function countDocs(path, constraints = []) {
   const companyId = requireCompanyId();
   const snap = await getCountFromServer(query(companyCollection(path), ...constraints));
@@ -180,7 +205,7 @@ function watchDocs(path, constraints = [], onData, onError) {
 
 export const TenantDB = {
   companyCollection, companyDoc,
-  createDoc, updateDocById, deleteDocById, getDocById, listDocs, watchDocs,
+  createDoc, updateDocById, deleteDocById, getDocById, listDocs, watchDocs, exactLookup, prefixLookup,
   // re-exported so feature modules build constraints without importing the
   // Firestore SDK directly (keeps the SDK import surface to this one file)
   where, orderBy, limit, startAfter, listPage, countDocs, serverTimestamp, runTransaction, increment,
