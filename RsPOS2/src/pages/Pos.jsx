@@ -420,6 +420,8 @@ function PosInner() {
 
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [lookupHits, setLookupHits] = useState([]);
+  const [lookupLoading, setLookupLoading] = useState(false);
   const [promotions, setPromotions] = useState([]);
   const [rewards, setRewards] = useState([]);
   const [term, setTerm] = useState("");
@@ -450,10 +452,13 @@ function PosInner() {
 
   useEffect(() => {
     if (!openTill) return;
-    TenantDB.listDocs("customers", [TenantDB.orderBy("name")]).then(setCustomers).catch(() => setCustomers([]));
-    TenantDB.listDocs("promotions", [TenantDB.orderBy("name")]).then(setPromotions).catch(() => setPromotions([]));
-    TenantDB.listDocs("loyaltyRewards", [TenantDB.orderBy("pointsCost")]).then(setRewards).catch(() => setRewards([]));
-    return TenantDB.watchDocs("products", [TenantDB.orderBy("name")], setProducts);
+    // Keep only small operational lists in memory. The product/customer catalog
+    // can be very large, so lookup uses indexed exact/prefix queries below.
+    TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100).then((r) => setCustomers(r.rows)).catch(() => setCustomers([]));
+    TenantDB.listDocs("promotions", [TenantDB.orderBy("name"), TenantDB.limit(100)]).then(setPromotions).catch(() => setPromotions([]));
+    TenantDB.listDocs("loyaltyRewards", [TenantDB.orderBy("pointsCost"), TenantDB.limit(100)]).then(setRewards).catch(() => setRewards([]));
+    TenantDB.listPage("products", [TenantDB.orderBy("name")], 100).then((r) => setProducts(r.rows)).catch(() => setProducts([]));
+    return undefined;
   }, [openTill]);
 
   // Auto-focus the scan field as soon as the till is open, so a USB/Bluetooth
@@ -502,12 +507,49 @@ function PosInner() {
       })
       .catch(() => setCompanyTax({ salesTaxRate: 0, serviceTaxRate: 0 }));
   }, [session?.companyId, session?.branchId]);
-  const productHits = term ? matchProducts(products, term) : [];
-  const customerHits = term ? matchCustomers(customers, term) : [];
+  const localProductHits = term ? matchProducts(products, term) : [];
+  const localCustomerHits = term ? matchCustomers(customers, term) : [];
+  const productHits = lookupHits.filter((x) => x.kind === "product").map((x) => x.item);
+  const customerHits = lookupHits.filter((x) => x.kind === "customer").map((x) => x.item);
+
   const combinedHits = useMemo(() => [
     ...productHits.map((p) => ({ kind: "product", item: p })),
     ...customerHits.map((c) => ({ kind: "customer", item: c })),
   ], [productHits, customerHits]);
+
+  useEffect(() => {
+    const value = term.trim();
+    if (!value) { setLookupHits([]); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLookupLoading(true);
+      try {
+        const [pExact, cExact, pPrefix, cPrefix] = await Promise.all([
+          TenantDB.exactLookup("products", ["barcode", "sku"], value),
+          TenantDB.exactLookup("customers", ["phone", "qrCode", "code"], value),
+          TenantDB.prefixLookup("products", "name", value, 6),
+          TenantDB.prefixLookup("customers", "name", value, 5),
+        ]);
+        if (cancelled) return;
+        const productsMap = new Map([...pExact, ...pPrefix].map((p) => [p.id, p]));
+        const customersMap = new Map([...cExact, ...cPrefix].map((x) => [x.id, x]));
+        setLookupHits([
+          ...[...productsMap.values()].slice(0, MAX_PRODUCT_RESULTS).map((item) => ({ kind: "product", item })),
+          ...[...customersMap.values()].slice(0, MAX_CUSTOMER_RESULTS).map((item) => ({ kind: "customer", item })),
+        ]);
+      } catch {
+        if (!cancelled) {
+          setLookupHits([
+            ...localProductHits.map((item) => ({ kind: "product", item })),
+            ...localCustomerHits.map((item) => ({ kind: "customer", item })),
+          ]);
+        }
+      } finally { if (!cancelled) setLookupLoading(false); }
+    }, 180);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [term]);
+
+  const combinedHits = useMemo(() => lookupHits, [lookupHits]);
 
   // Enter submits a scan the same way a USB/Bluetooth wedge does (fast
   // typing ending in Enter). This used to ALWAYS treat the field as a
