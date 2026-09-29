@@ -58,7 +58,9 @@ function CompanyTab({ company, setCompany, isOwner }) {
     const payload = {
       name: name.trim(), registrationNo: reg.trim(), taxNo: taxNo.trim(),
       address: address.trim(), phone: phone.trim(), currency,
-      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),\n      vatRate: vatRate === "" ? null : Number(vatRate), gstRate: gstRate === "" ? null : Number(gstRate),\n      cgstRate: cgstRate === "" ? null : Number(cgstRate), sgstRate: sgstRate === "" ? null : Number(sgstRate), igstRate: igstRate === "" ? null : Number(igstRate),
+      salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
+      vatRate: vatRate === "" ? null : Number(vatRate), gstRate: gstRate === "" ? null : Number(gstRate),
+      cgstRate: cgstRate === "" ? null : Number(cgstRate), sgstRate: sgstRate === "" ? null : Number(sgstRate), igstRate: igstRate === "" ? null : Number(igstRate),
       openingFloatTarget: Number(floatTarget || 200),
       cashRounding,
     };
@@ -154,7 +156,9 @@ function AccountTab() {
       <div className="table-wrap"><table><tbody>
         {BILLING.plans.map((p) => <tr key={p.id}><td className="bold">{p.name}</td><td>{p.note}</td><td className="num">{p.price}</td></tr>)}
       </tbody></table></div>
-      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
+      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{"
+"}{BILLING.payTo}{"
+"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
 
       <h2 style={{ marginTop: 20 }}>Your data</h2>
       <p className="hint">Your shop's data belongs to you. Download everything any time as a backup file.</p>
@@ -230,7 +234,12 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
         <select value={receiptLanguage} onChange={(e) => setReceiptLanguage(e.target.value)}>
           <option value="en">English</option>
           <option value="ms">Bahasa Melayu</option>
-          <option value="en-ms">English + Bahasa Melayu</option>\n          <option value="bn">বাংলা</option>\n          <option value="hi">हिन्दी</option>\n          <option value="ur">اردو</option>\n          <option value="ne">नेपाली</option>\n          <option value="en-local">English + local language</option>
+          <option value="en-ms">English + Bahasa Melayu</option>
+          <option value="bn">বাংলা</option>
+          <option value="hi">हिन्दी</option>
+          <option value="ur">اردو</option>
+          <option value="ne">नेपाली</option>
+          <option value="en-local">English + local language</option>
         </select>
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
@@ -256,7 +265,8 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
       <h2>A4 invoices &amp; statements</h2>
       <p className="hint">Used on A4 tax invoices, delivery orders and statements of account (Accounting → Invoices &amp; Aging). The company name, address, SSM, TIN and SST numbers come from the Company profile.</p>
       <div className="field"><label>Invoice title</label><input value={invoiceTitle} onChange={(e) => setInvoiceTitle(e.target.value)} placeholder="TAX INVOICE" /></div>
-      <div className="field"><label>Payment details <span className="hint">(bank, account no., DuitNow)</span></label><textarea rows={3} value={bankDetails} placeholder={"Maybank 5123 4567 8901\nRS Trading Sdn Bhd"} onChange={(e) => setBankDetails(e.target.value)} /></div>
+      <div className="field"><label>Payment details <span className="hint">(bank, account no., DuitNow)</span></label><textarea rows={3} value={bankDetails} placeholder={"Maybank 5123 4567 8901
+RS Trading Sdn Bhd"} onChange={(e) => setBankDetails(e.target.value)} /></div>
       <div className="field"><label>Invoice footer / terms</label><textarea rows={3} value={invoiceFooter} placeholder="Goods sold are not returnable. Interest of 1.5% per month on overdue accounts." onChange={(e) => setInvoiceFooter(e.target.value)} /></div>
       <button className="btn btn-primary" type="button" onClick={save}>Save</button>
     </div>
