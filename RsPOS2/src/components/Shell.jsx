@@ -50,6 +50,7 @@ const NAV_SECTIONS = [
     { path: "/held-sales", label: "Held Sales", ico: "\u23F8", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "held-sales" },
     { path: "/order-history", label: "Order History", ico: "\u{1F4DC}", roles: ["owner","manager","supervisor","cashier","sales_rep","accountant","auditor","viewer"], key: "order-history" },
     { path: "/refunds", label: "Refunds", ico: "\u21A9", roles: ["owner","manager","supervisor"], key: "refunds" },
+    { path: "/deliveries", label: "Deliveries", ico: "\u{1F69A}", roles: ["owner","manager","supervisor","cashier","delivery_driver"], key: "deliveries" },
     { path: "/quotations", label: "Quotations", ico: "\u{1F4CB}", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "quotations" },
   ]},
   { label: "Operations", items: [
@@ -71,6 +72,7 @@ const NAV_SECTIONS = [
     { path: "/promotions", label: "Promotions", ico: "\u{1F3F7}\uFE0F", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "promotions" },
   ]},
   { label: "Accounting", items: [
+    { path: "/invoices", label: "Invoices & Aging", ico: "\u{1F4C4}", roles: ["owner","manager","accountant","auditor"], key: "invoices" },
     { path: "/customer-ledger", label: "Customer Ledger", ico: "\u{1F464}", roles: ["owner","manager","accountant","auditor"], key: "customer-ledger" },
     { path: "/supplier-ledger", label: "Supplier Ledger", ico: "\u{1F3E2}", roles: ["owner","manager","accountant","auditor"], key: "supplier-ledger" },
     { path: "/cash-book", label: "Cash Book", ico: "\u{1F4D8}", roles: ["owner","manager","accountant","auditor"], key: "cash-book" },

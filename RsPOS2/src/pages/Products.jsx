@@ -101,6 +101,8 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   const [taxCategory, setTaxCategory] = useState(product?.taxCategory || "sales");
   const [supplierId, setSupplierId] = useState(product?.supplierId || "");
   const [reorderLevel, setReorderLevel] = useState(product?.reorderLevel ?? 0);
+  const [maxStock, setMaxStock] = useState(product?.maxStock ?? "");
+  const [orderInPacks, setOrderInPacks] = useState(!!product?.orderInPacks);
   const [stockQty, setStockQty] = useState(product?.stockQty ?? 0);
   const [trackSerials, setTrackSerials] = useState(!!product?.trackSerials);
   const [openPrice, setOpenPrice] = useState(!!product?.openPrice);
@@ -157,6 +159,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       taxRateOverride: taxOverride === "" ? null : Number(taxOverride),
       taxCategory,
       supplierId: supplierId || null, reorderLevel: Number(reorderLevel || 0),
+      maxStock: maxStock === "" ? null : Number(maxStock), orderInPacks,
       stockQty: cleanVariants.length ? 0 : (Number(stockQty) || 0),
       variants: cleanVariants, trackSerials, unitConversions: cleanUnitConversions,
       openPrice, quickKey,
@@ -201,6 +204,24 @@ function ProductEditor({ product, products, suppliers, onClose }) {
           });
           tx.update(ref, { ...rest, updatedAt: serverTimestamp(), updatedBy: session.uid });
         });
+      }
+      // Price history, and a shelf label to reprint when the selling price
+      // changed (Barcode Labels → Price changed). Best effort: never blocks
+      // the save itself.
+      if (!isNew) {
+        const priceChanged = Number(product.price) !== payload.price;
+        const costChanged = Number(product.costPrice || 0) !== payload.costPrice;
+        if (priceChanged || costChanged) {
+          await TenantDB.createDoc("priceChanges", {
+            productId: id, productName: payload.name,
+            oldPrice: Number(product.price), newPrice: payload.price,
+            oldCost: Number(product.costPrice || 0), newCost: payload.costPrice,
+            changedByName: session.name || session.email || "",
+          }).catch(() => {});
+        }
+        if (priceChanged) {
+          await TenantDB.createDoc("labelQueue", { productId: id, productName: payload.name, oldPrice: Number(product.price), newPrice: payload.price }).catch(() => {});
+        }
       }
 
       if (pendingImageFile) {
@@ -267,6 +288,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
           </select>
         </div>
         <div className="field"><label>Minimum stock</label><input type="number" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} /></div>
+        <div className="field"><label>Order up to <span className="hint">(blank = by sales)</span></label><input type="number" min="0" value={maxStock} onChange={(e) => setMaxStock(e.target.value)} /></div>
         {!variants.length
           ? (isNew
             ? <div className="field"><label>Opening stock</label><input type="number" step="any" value={stockQty} onChange={(e) => setStockQty(e.target.value)} /></div>
@@ -280,6 +302,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       <h3 style={{ marginTop: 16 }}>Packs &amp; cartons <span className="hint">(e.g. "Carton = 24 pcs" — sell it at the till with its own barcode and price, and receive deliveries by the carton; stock is always counted in {unit || "base units"})</span></h3>
       {unitConversions.map((u, i) => <UnitRow key={u.id || i} u={u} unitLabel={unit || "base units"} onChange={(next) => updateUnit(i, next)} onRemove={() => removeUnit(i)} />)}
       <button className="btn btn-sm" type="button" onClick={addUnit}>+ Add pack / carton</button>
+      {unitConversions.length > 0 && <div className="checkbox-row"><input type="checkbox" id="pe-order-packs" checked={orderInPacks} onChange={(e) => setOrderInPacks(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-order-packs">Suggested orders in whole cartons (largest pack)</label></div>}
 
       <h3 style={{ marginTop: 16 }}>Quantity prices <span className="hint">(e.g. buy 12 or more at RM 2.30 each — applied automatically at the till)</span></h3>
       {qtyBreaks.map((b, i) => <BreakRow key={i} b={b} unitLabel={unit || "pcs"} onChange={(next) => setQtyBreaks((bs) => bs.map((x, idx) => (idx === i ? next : x)))} onRemove={() => setQtyBreaks((bs) => bs.filter((_, idx) => idx !== i))} />)}

@@ -60,3 +60,12 @@
 .einv-lines { font-size: 14px; }
 .einv-lines > div > span:first-child { color: var(--ink); }
 .einv-total { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+
+/* Deliveries */
+.dl-list { display: grid; gap: 10px; }
+.dl-card { padding: 12px 14px; }
+.dl-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dl-head .badge { margin-left: 6px; }
+.dl-addr { margin: 8px 0 4px; white-space: pre-line; }
+.dl-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+.dl-actions .spacer { flex: 1; }

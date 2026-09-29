@@ -380,8 +380,15 @@ service cloud.firestore {
           request.resource.data.cashierId == request.auth.uid &&
           request.resource.data.status == 'completed' &&
           request.resource.data.total is number && request.resource.data.total >= 0;
-        // voids/refunds must go through update, restricted to owner|manager|supervisor
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']);
+        // voids/refunds must go through update, restricted to owner|manager|supervisor.
+        // Cashiers and delivery drivers may only move a home delivery along
+        // (assign driver, out / delivered / not delivered) — the `delivery`
+        // map and nothing else, and only on a sale that already is a delivery.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']) ||
+          (hasRole(companyId, ['cashier', 'delivery_driver']) &&
+            resource.data.get('delivery', null) != null &&
+            request.resource.data.delivery is map &&
+            onlyTouches(['delivery', 'updatedAt', 'updatedBy']));
         allow delete: if false; // sales are never hard-deleted, only refunded
       }
 
@@ -577,6 +584,21 @@ service cloud.firestore {
       match /loyalty/{document=**} {
         allow read: if isMember(companyId);
         allow write: if isOwnerOrManager(companyId);
+      }
+
+      // Price history (Products → Edit): append-only.
+      match /priceChanges/{id} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer', 'storekeeper', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+
+      // Shelf labels waiting to be reprinted after a price change.
+      match /labelQueue/{id} {
+        allow read: if isMember(companyId);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        allow delete: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+        allow update: if false;
       }
 
       match /settings/{doc} {

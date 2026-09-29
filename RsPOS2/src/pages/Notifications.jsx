@@ -23,6 +23,7 @@ import { useSession } from "../lib/session.jsx";
 import { approveCreditRequest, declineCreditRequest } from "../lib/creditLimit.jsx";
 import { lowStockByBranch } from "../lib/stock.js";
 import { loadStockContext } from "../lib/stockOps.js";
+import { estimateBatches, expiryAlerts } from "../lib/expiry.js";
 
 const APPROVER_ROLES = ["owner", "manager", "supervisor"];
 
@@ -105,11 +106,31 @@ function NotificationsInner() {
   const low = ctx.homeId ? lowStockByBranch(products, ctx.branches, ctx.homeId)
     .sort((a, b) => (b.branchId === session?.branchId) - (a.branchId === session?.branchId) || String(a.product.name).localeCompare(String(b.product.name))) : [];
   const multi = ctx.branches.length > 1;
+  const [batches, setBatches] = useState([]);
+  useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(500)], setBatches), []);
+  const expiring = ctx.homeId ? expiryAlerts(estimateBatches(batches, products, ctx.homeId, 30)) : [];
 
   return (
     <Shell title="Notifications">
       <div className="content">
         {APPROVER_ROLES.includes(session?.role) && <CreditRequestsSection />}
+        {expiring.length > 0 && (
+          <div className="card" style={{ marginBottom: 14 }}>
+            <h2>Expiry alerts</h2>
+            <p className="hint">Stock probably still on the shelf from batches that have expired or expire within 30 days.</p>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th className="num">Est. left</th><th></th></tr></thead>
+              <tbody>{expiring.slice(0, 50).map((b) => (
+                <tr key={b.id}>
+                  <td>{b.productName}</td><td className="mono">{b.batchNo || "—"}</td>
+                  <td className={b.status === "expired" ? "text-danger" : "text-warn"}>{b.expiryDate}{b.status === "expired" ? " (expired)" : ` (${b.daysLeft} days)`}</td>
+                  <td className="num">{b.estLeft}</td>
+                  <td style={{ textAlign: "right" }}><Link className="btn btn-sm" to="/inventory?tab=batches">Open</Link></td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          </div>
+        )}
         <div className="card">
           <h2>Low-stock alerts</h2>
           <p className="hint">Live — reflects current stock vs. each product's minimum stock level.</p>
@@ -125,7 +146,7 @@ function NotificationsInner() {
                     {multi && <td>{branchName}</td>}
                     <td className="num text-danger">{qty}</td>
                     <td className="num">{p.reorderLevel ?? 0}</td>
-                    <td style={{ textAlign: "right" }}><Link className="btn btn-sm" to="/purchase-orders">Reorder</Link></td>
+                    <td style={{ textAlign: "right" }}><Link className="btn btn-sm" to="/purchase-orders?suggest=1">Reorder</Link></td>
                   </tr>
                 ))}
               </tbody>

@@ -1,11 +1,13 @@
-// i18n.jsx — screen language (English / Bahasa Malaysia / 中文) for the
-// cashier-facing screens and the menu, plus receipt wording (English,
-// Bahasa Malaysia, or both).
+// i18n.jsx — screen language (English / Bahasa Malaysia / 中文) for every
+// screen (cashier screens via t(), back office via domTranslate.js), plus
+// receipt wording (English, Bahasa Malaysia, or both).
 //
 // Text is looked up by its English wording: t("Sub Total") gives the
 // Malay or Chinese text when one exists, else the English. The language is
 // per device/browser (a till can be BM while the office PC is English);
 // changing it reloads the page so every screen switches at once.
+
+import { MS_BACKOFFICE, ZH_BACKOFFICE } from "./i18nBackOffice.js";
 
 const KEY = "rspos.lang";
 
@@ -23,7 +25,7 @@ const MS = {
   "Goods Received (GRN)": "Terimaan Barang (GRN)", "Suppliers": "Pembekal", "Supplier Invoices": "Invois Pembekal",
   "Purchase Returns": "Pulangan Belian", "Branches": "Cawangan", "Cash Register": "Mesin Tunai", "Barcode Labels": "Label Kod Bar",
   "People": "Orang", "Customers": "Pelanggan", "Employees & Access": "Pekerja & Akses", "Loyalty": "Kesetiaan", "Promotions": "Promosi",
-  "Accounting": "Perakaunan", "Customer Ledger": "Lejar Pelanggan", "Supplier Ledger": "Lejar Pembekal", "Cash Book": "Buku Tunai",
+  "Accounting": "Perakaunan", "Customer Ledger": "Lejar Pelanggan", "Invoices & Aging": "Invois & Umur Hutang", "Deliveries": "Penghantaran", "Supplier Ledger": "Lejar Pembekal", "Cash Book": "Buku Tunai",
   "Petty Cash": "Tunai Runcit", "Expenses": "Perbelanjaan", "E-Invoice (LHDN)": "e-Invois (LHDN)",
   "Insights": "Laporan", "Reports": "Laporan", "Notifications": "Pemberitahuan", "Audit Log": "Log Audit",
   "Setup": "Tetapan", "Settings": "Tetapan", "Hardware & Devices": "Perkakasan & Peranti", "Backup & Restore": "Sandaran & Pulih",
@@ -33,7 +35,7 @@ const MS = {
   "Enter ITEM CODE or Scan Product": "Masukkan KOD ITEM atau Imbas Produk", "Quick items": "Item pantas",
   "Cash sale — walk-in customer": "Jualan tunai — pelanggan biasa", "Select customer for credit": "Pilih pelanggan untuk kredit",
   "Change customer": "Tukar pelanggan", "Use walk-in / cash": "Guna pelanggan biasa / tunai",
-  "Product Name/Desc": "Nama Produk", "Unit Price": "Harga Seunit", "Qty": "Kuantiti", "Discount": "Diskaun", "Total": "Jumlah",
+  "Product Name/Desc": "Nama Produk", "Unit Price": "Harga Seunit", "Qty": "Kuantiti", "Discount": "Diskaun", "Total": "Jumlah", "Customer display": "Paparan Pelanggan",
   "Scan a barcode/QR, or search above to add a product.": "Imbas kod bar/QR, atau cari di atas untuk tambah produk.",
   "Return": "Pulangan", "Exchange": "Tukar Barang", "Price Inquiry": "Semak Harga", "Home Delivery": "Penghantaran",
   "Loyalty ID": "ID Ahli", "Loyalty Update": "Kemas Kini Ahli", "Void": "Batal", "No Sale": "Buka Laci", "Hold": "Tahan",
@@ -64,7 +66,7 @@ const ZH = {
   "Quotations": "报价", "Operations": "运营", "Products": "商品", "Inventory": "库存", "Purchase Orders": "采购订单",
   "Goods Received (GRN)": "收货 (GRN)", "Suppliers": "供应商", "Supplier Invoices": "供应商发票", "Purchase Returns": "采购退货",
   "Branches": "分店", "Cash Register": "收银机", "Barcode Labels": "条码标签", "People": "人员", "Customers": "顾客",
-  "Employees & Access": "员工与权限", "Loyalty": "会员积分", "Promotions": "促销", "Accounting": "会计", "Customer Ledger": "顾客账",
+  "Employees & Access": "员工与权限", "Loyalty": "会员积分", "Promotions": "促销", "Accounting": "会计", "Customer Ledger": "顾客账", "Invoices & Aging": "发票与账龄", "Deliveries": "送货",
   "Supplier Ledger": "供应商账", "Cash Book": "现金簿", "Petty Cash": "零用现金", "Expenses": "开支", "E-Invoice (LHDN)": "电子发票 (LHDN)",
   "Insights": "分析", "Reports": "报表", "Notifications": "通知", "Audit Log": "审计日志", "Setup": "设置", "Settings": "设置",
   "Hardware & Devices": "硬件设备", "Backup & Restore": "备份与恢复", "Log out": "登出", "Switch company": "切换公司",
@@ -72,7 +74,7 @@ const ZH = {
   "Enter ITEM CODE or Scan Product": "输入商品代码或扫描商品", "Quick items": "快捷商品",
   "Cash sale — walk-in customer": "现金销售 — 散客", "Select customer for credit": "选择赊账顾客", "Change customer": "更换顾客",
   "Use walk-in / cash": "改为散客 / 现金", "Product Name/Desc": "商品名称", "Unit Price": "单价", "Qty": "数量", "Discount": "折扣",
-  "Total": "合计", "Scan a barcode/QR, or search above to add a product.": "扫描条码/二维码，或在上方搜索添加商品。",
+  "Total": "合计", "Customer display": "顾客显示屏", "Scan a barcode/QR, or search above to add a product.": "扫描条码/二维码，或在上方搜索添加商品。",
   "Return": "退货", "Exchange": "换货", "Price Inquiry": "查价", "Home Delivery": "送货", "Loyalty ID": "会员号",
   "Loyalty Update": "会员更新", "Void": "作废", "No Sale": "开钱箱", "Hold": "挂单", "Sub Total": "小计", "Promo": "促销", "Tax": "税",
   "Total Items": "商品数", "Total Amount": "应付总额", "Receipt No: ": "收据号: ", "Cashier: ": "收银员: ", "Assigned at checkout": "结账时分配",
@@ -91,7 +93,11 @@ const ZH = {
   "Signing in…": "登录中…", "Enter the username and password provided by your admin.": "请输入管理员提供的用户名和密码。",
 };
 
-const DICTS = { ms: MS, zh: ZH };
+// Back-office screens: the POS / menu wording above wins where both exist.
+const DICTS = { ms: { ...MS_BACKOFFICE, ...MS }, zh: { ...ZH_BACKOFFICE, ...ZH } };
+
+/** The dictionary for the current screen language (null for English). */
+export function currentDictionary() { return DICTS[lang] || null; }
 
 function readLang() {
   try {

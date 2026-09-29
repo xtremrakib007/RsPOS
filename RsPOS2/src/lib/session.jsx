@@ -107,7 +107,7 @@ onAuthStateChanged(auth, async (user) => {
  * New Sale — the Dashboard (company-wide KPIs/profit/stock value) isn't
  * meant for the till, only for owners/managers/back-office roles. */
 export function landingPageFor(role) {
-  return role === "cashier" ? "/pos" : "/dashboard";
+  return role === "cashier" ? "/pos" : role === "delivery_driver" ? "/deliveries" : "/dashboard";
 }
 
 export const Session = {

@@ -11,11 +11,12 @@
 // company-wide "Top customers" -> Dashboard; Sales/Finance/Tax reporting
 // -> Reports.jsx's own Customers tab.
 import React, { useEffect, useMemo, useState } from "react";
-import { doc, runTransaction, serverTimestamp, writeBatch } from "firebase/firestore";
+import { serverTimestamp, writeBatch } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
+import { recordCreditTransaction } from "../lib/credit.js";
 import { Modal, useToast, fmtMoney, fmtDate, downloadCsv, debounce } from "../lib/ui.jsx";
 import { Session, useSession } from "../lib/session.jsx";
 import { db, storage } from "../firebase.js";
@@ -179,29 +180,9 @@ function GroupsModal({ groups, setGroups, customers, isOwnerMgr, onClose }) {
   );
 }
 
-/** Records a manual credit-limit payment/collection or goodwill/penalty
- * adjustment. Uses a Firestore transaction (unlike Suppliers.jsx's simple
- * read-then-write "Record payment") because a customer's credit balance
- * can also move from a concurrent POS credit sale via checkout.js at the
- * same moment a manager is recording a collection here; a transaction
- * guarantees the balance is read and written atomically against whatever
- * checkout.js may have just committed, rather than this modal's stale
- * in-memory balance silently overwriting a sale that landed in between. */
-async function recordCreditTransaction(cust, { kind, amount, reason }) {
-  const s = Session.get();
-  const custRef = doc(db, "companies", s.companyId, "customers", cust.id);
-  const delta = kind === "payment" ? -Math.abs(amount) : Math.abs(amount);
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(custRef);
-    if (!snap.exists()) throw new Error("Customer no longer exists.");
-    const newBalance = Math.max(0, Number(snap.data().creditBalance || 0) + delta);
-    tx.update(custRef, { creditBalance: newBalance, updatedAt: serverTimestamp(), updatedBy: s.uid });
-  });
-  await TenantDB.createDoc("creditTransactions", {
-    customerId: cust.id, customerName: displayName(cust), kind, amount: Math.abs(amount), reason: reason || "",
-  });
-}
-
+// Payments / adjustments go through recordCreditTransaction (lib/credit.js):
+// a transaction, because a POS credit sale can move the same balance at the
+// same moment.
 function CreditActionModal({ cust, kind, onClose }) {
   const toast = useToast();
   const isPayment = kind === "payment";
@@ -453,6 +434,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, onClose }
   const [isCreditCustomer, setIsCreditCustomer] = useState(!!cust?.isCreditCustomer);
   const [creditLimit, setCreditLimit] = useState(cust?.creditLimit ?? 0);
   const [paymentTerms, setPaymentTerms] = useState(cust?.paymentTerms || "");
+  const [termsDays, setTermsDays] = useState(cust?.termsDays ?? "");
   const [priceTier, setPriceTier] = useState(cust?.priceTier || "retail");
   const [negotiatedPrices, setNegotiatedPrices] = useState(cust?.negotiatedPrices || {});
   const [qrCode, setQrCode] = useState(cust?.qrCode || "");
@@ -504,6 +486,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, onClose }
       phone: phone.trim(), altPhone: altPhone.trim(), email: email.trim(),
       groupId: groupId || null, preferredBranchId: preferredBranchId || null, preferredPayment: preferredPayment || "",
       isCreditCustomer, creditLimit: Number(creditLimit || 0), paymentTerms: paymentTerms.trim(),
+      termsDays: termsDays === "" ? null : Math.max(0, Math.round(Number(termsDays) || 0)),
       priceTier,
       negotiatedPrices: Object.fromEntries(Object.entries(negotiatedPrices).map(([id, v]) => [id, Number(v) || 0])),
       qrCode: qrCode.trim(), whatsapp: whatsapp.trim(), remarks: remarks.trim(),
@@ -669,6 +652,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, onClose }
       <div className="field-row">
         <div className="field"><label>Credit limit</label><input type="number" step="0.01" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} /></div>
         <div className="field"><label>Payment terms</label><input placeholder="e.g. Net 30" value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} /></div>
+        <div className="field"><label>Credit days <span className="hint">— invoice due date; blank = from terms</span></label><input type="number" min="0" step="1" placeholder="30" value={termsDays} onChange={(e) => setTermsDays(e.target.value)} /></div>
       </div>
 
       <h3 style={{ marginTop: 16 }}>Pricing</h3>

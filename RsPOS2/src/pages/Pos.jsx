@@ -46,6 +46,7 @@ import { t } from "../lib/i18n.jsx";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
+import { publishDisplay, lastDisplayMessage, openCustomerDisplay } from "../lib/customerDisplay.js";
 
 const MAX_PRODUCT_RESULTS = 6;
 const MAX_CUSTOMER_RESULTS = 5;
@@ -131,6 +132,51 @@ function VariantPickerModal({ product, onPick, onClose }) {
 }
 
 // ---- Selling unit picker (piece / pack / carton) ------------------------
+
+/** Home delivery details for the sale in progress (saved on the sale as
+ * `delivery`, tracked on the Deliveries page). Prefilled from the chosen
+ * customer. A delivery fee is just an item: make an open-price
+ * "Delivery charge" product and add it from Quick items. */
+function DeliveryModal({ customer, current, onSave, onClear, onClose }) {
+  const addr = (c) => {
+    if (!c) return "";
+    if (c.shippingAddress) return c.shippingAddress;
+    if (c.billingAddress) return c.billingAddress;
+    if (c.companyAddress) return c.companyAddress;
+    const a = c.address || {};
+    return typeof a === "string" ? a : [a.line1, a.line2, [a.postcode, a.city].filter(Boolean).join(" "), a.state].filter(Boolean).join(", ");
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const [name, setName] = useState(current?.name ?? (customer?.contactPerson || customer?.name || ""));
+  const [phone, setPhone] = useState(current?.phone ?? (customer?.contactPhone || customer?.phone || ""));
+  const [address, setAddress] = useState(current?.address ?? addr(customer));
+  const [date, setDate] = useState(current?.date || today);
+  const [slot, setSlot] = useState(current?.slot || "");
+  const [note, setNote] = useState(current?.note || "");
+  const [error, setError] = useState("");
+  function save() {
+    if (!address.trim()) { setError("Enter the delivery address."); return; }
+    if (!phone.trim()) { setError("Enter a phone number for the driver."); return; }
+    onSave({ name: name.trim(), phone: phone.trim(), address: address.trim(), date, slot: slot.trim(), note: note.trim() });
+  }
+  return (
+    <Modal title={t("Home Delivery")} onClose={onClose}>
+      <div className="field"><label htmlFor="dl-name">Receiver</label><input id="dl-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+      <div className="field"><label htmlFor="dl-phone">Phone</label><input id="dl-phone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+      <div className="field"><label htmlFor="dl-addr">Address</label><textarea id="dl-addr" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} /></div>
+      <div className="field-row">
+        <div className="field"><label htmlFor="dl-date">Deliver on</label><input id="dl-date" type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} /></div>
+        <div className="field"><label htmlFor="dl-slot">Time</label><input id="dl-slot" placeholder="e.g. 2–4pm" value={slot} onChange={(e) => setSlot(e.target.value)} /></div>
+      </div>
+      <div className="field"><label htmlFor="dl-note">Note for driver</label><input id="dl-note" placeholder="e.g. Call when arrive, Blok B lvl 3" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+      {error && <div className="error-banner">{error}</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        {current && <button className="btn" type="button" onClick={onClear}>Not a delivery</button>}
+        <button className="btn btn-primary" style={{ flex: 1 }} type="button" onClick={save}>Save delivery</button>
+      </div>
+    </Modal>
+  );
+}
 
 function UnitPickerModal({ product, customer, onPick, onClose }) {
   const units = sellUnits(product);
@@ -365,7 +411,8 @@ function PosInner() {
   const toast = useToast();
   const navigate = useNavigate();
   const { checking, openTill } = useOpenTill();
-  const { lines, subtotal, customerId } = useCart();
+  const { lines, subtotal, customerId, delivery } = useCart();
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
   const { session } = useSession();
 
   const [products, setProducts] = useState([]);
@@ -713,6 +760,22 @@ function PosInner() {
   const { salesTax, serviceTax, tax: taxAmount } = computeTax(taxableLines, companyTax, Cart.lineTotal);
   const grandTotal = +(subtotal - promoResult.totalDiscount + taxAmount).toFixed(2);
 
+  // Customer-facing display (second screen): mirror the cart as it changes.
+  useEffect(() => {
+    const base = { companyName: session?.companyName || "", logoUrl: companyInfo.logoUrl || null, currencyPrefix: fmtMoney(0).replace(/[\d.\s]+$/, "") };
+    if (!lines.length) {
+      if (lastDisplayMessage()?.type !== "done") publishDisplay({ type: "idle", ...base });
+      return;
+    }
+    publishDisplay({
+      type: "cart", ...base,
+      lines: lines.map((l) => ({ name: `${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""}`, qty: l.qty, total: Cart.lineTotal(l) })),
+      itemCount: +totalItems.toFixed(3), discount: +(discountTotal + promoResult.totalDiscount).toFixed(2), tax: taxAmount, total: grandTotal,
+      customerName: customer?.name || null,
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, grandTotal, customer?.id, companyInfo.logoUrl]);
+
   /** Numeric keypad taps behave like typing into the item-code/search
    * field above — "00" appends two digits at once, everything else is
    * appended as-is and re-triggers the same live product/customer search
@@ -823,6 +886,12 @@ function PosInner() {
             </>
           )}
         </div>
+        {delivery && (
+          <div className="pos-customer-row pos-delivery-row" style={{ marginTop: 6 }}>
+            <span className="hint">&#128666; {t("Home Delivery")}: {delivery.name ? `${delivery.name}, ` : ""}{delivery.address} · {delivery.date}{delivery.slot ? ` ${delivery.slot}` : ""}</span>
+            <button className="btn btn-sm" type="button" onClick={() => setDeliveryOpen(true)}>Edit</button>
+          </div>
+        )}
         {customer && (() => {
           const status = creditStatus(customer);
           if (!status.nearLimit) return null;
@@ -903,7 +972,7 @@ function PosInner() {
             <button className="ps-action-tile" type="button" onClick={() => setPriceCheckerOpen(true)}>
               <span className="ico">&#128269;</span>{t("Price Inquiry")}
             </button>
-            <button className="ps-action-tile" type="button" onClick={() => toast.info("Home delivery isn't wired into POS yet.")}>
+            <button className={`ps-action-tile ${delivery ? "active" : ""}`} type="button" onClick={() => setDeliveryOpen(true)}>
               <span className="ico">&#128666;</span>{t("Home Delivery")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => { searchRef.current?.focus(); toast.info("Scan or search the customer's phone/loyalty code to attach them to this sale."); }}>
@@ -918,6 +987,9 @@ function PosInner() {
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setCalcOpen(true)}>
               <span className="ico">%</span>{t("Total")}
+            </button>
+            <button className="ps-action-tile" type="button" onClick={() => { openCustomerDisplay().then((w) => { if (!w) toast.err("Allow pop-ups for this site to open the customer display."); }); }}>
+              <span className="ico">&#128250;</span>{t("Customer display")}
             </button>
           </div>
 
@@ -979,6 +1051,11 @@ function PosInner() {
       )}
       {scanning && <CameraScannerModal onScan={(code) => { handleScan(code); setScanning(false); }} onClose={() => setScanning(false)} />}
       {calcOpen && <CalculatorModal onClose={() => setCalcOpen(false)} />}
+      {deliveryOpen && (
+        <DeliveryModal customer={customer} current={delivery} onClose={() => setDeliveryOpen(false)}
+          onClear={() => { Cart.setDelivery(null); setDeliveryOpen(false); }}
+          onSave={(d) => { Cart.setDelivery(d); setDeliveryOpen(false); toast.ok("Delivery details added to this sale"); }} />
+      )}
       {priceCheckerOpen && <PriceCheckerModal products={products} onClose={() => setPriceCheckerOpen(false)} />}
       {requestingIncrease && customer && <RequestIncreaseModal customer={customer} onClose={() => setRequestingIncrease(false)} />}
       {discountLine && <LineDiscountModal line={discountLine} product={products.find((p) => p.id === discountLine.productId)} policy={approvalPolicy} approve={approve} onClose={() => setDiscountLine(null)} />}

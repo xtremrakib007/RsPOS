@@ -4,7 +4,7 @@
 // every line, logs an inventoryMovements entry per line, and writes a
 // Goods Received Note that SupplierInvoices later matches an invoice
 // against (PO -> GRN -> Invoice 3-way match).
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
@@ -14,6 +14,8 @@ import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { planStockChanges, stockVariantId, homeBranchFor } from "../lib/checkout.js";
 import { patchFor } from "../lib/stock.js";
+import { loadStockContext } from "../lib/stockOps.js";
+import { suggestReorder } from "../lib/reorder.js";
 
 function statusClass(status) {
   return { draft: "badge-muted", ordered: "badge-warn", received: "badge-ok", cancelled: "badge-bad" }[status] || "badge-muted";
@@ -138,6 +140,103 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
   );
 }
 
+/** Suggested order: low / running-out products at a branch, grouped by
+ * supplier, with the quantity to order (lib/reorder.js). Tick, adjust and
+ * create one purchase order per supplier. */
+function SuggestModal({ suppliers, products, onClose }) {
+  const toast = useToast();
+  const [ctx, setCtx] = useState(null);
+  const [branchId, setBranchId] = useState(Session.get()?.branchId || "");
+  const [sales, setSales] = useState(null);
+  const [picked, setPicked] = useState({}); // key -> { on, qty, supplierId }
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    loadStockContext().then((c) => { setCtx(c); setBranchId((cur) => cur || c.branches[0]?.id || c.homeId); }).catch(() => setCtx({ branches: [], homeId: "main" }));
+    const since = new Date(Date.now() - 30 * 86400000);
+    TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", since)]).then(setSales).catch(() => setSales([]));
+  }, []);
+
+  const rows = useMemo(() => (ctx && sales ? suggestReorder({ products, sales, branchId, homeId: ctx.homeId }) : []), [ctx, sales, products, branchId]);
+  const keyOf = (r) => `${r.product.id}|${r.variant?.id || ""}`;
+  const state = (r) => picked[keyOf(r)] || { on: true, qty: r.suggest, supplierId: r.supplierId };
+  const set = (r, patch) => setPicked((p) => ({ ...p, [keyOf(r)]: { ...state(r), ...patch } }));
+  const groups = useMemo(() => {
+    const g = new Map();
+    rows.forEach((r) => { const sid = state(r).supplierId || ""; if (!g.has(sid)) g.set(sid, []); g.get(sid).push(r); });
+    return [...g.entries()];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, picked]);
+
+  async function createPo(supplierId, list) {
+    const chosen = list.filter((r) => state(r).on && Number(state(r).qty) > 0);
+    if (!supplierId) { toast.err("Choose a supplier for these items first."); return; }
+    if (!chosen.length) { toast.err("Tick at least one item."); return; }
+    const supplier = suppliers.find((x) => x.id === supplierId);
+    const branch = ctx.branches.find((b) => b.id === branchId);
+    const lines = chosen.map((r) => ({ productId: r.product.id, variantId: r.variant?.id || null, variantLabel: r.variant?.label || null, name: r.product.name, qty: Number(state(r).qty), unitCost: r.unitCost }));
+    setBusy(supplierId);
+    try {
+      await TenantDB.createDoc("purchaseOrders", {
+        supplierId, supplierName: supplier?.name || "", branchId: branchId || null, branchName: branch?.name || null,
+        status: "ordered", lines, total: Math.round(lines.reduce((s, l) => s + l.qty * l.unitCost, 0) * 100) / 100, source: "suggested",
+      });
+      toast.ok(`Purchase order created for ${supplier?.name || "supplier"}`);
+      setPicked((p) => { const n = { ...p }; chosen.forEach((r) => { n[keyOf(r)] = { ...state(r), on: false, done: true }; }); return n; });
+    } catch (e) {
+      toast.err("Failed: " + e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <Modal title="Suggested order" wide onClose={onClose}>
+      <p className="hint">Items at or below their minimum stock, or that will run out within 7 days at the last 30 days' selling rate. Quantity fills up to "Order up to" (Products → Edit), or 14 days of sales.</p>
+      {ctx?.branches.length > 1 && (
+        <div className="field"><label htmlFor="sg-branch">Branch</label>
+          <select id="sg-branch" value={branchId} onChange={(e) => { setBranchId(e.target.value); setPicked({}); }}>
+            {ctx.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+      )}
+      {!ctx || !sales ? <p className="hint">Working it out…</p> : !rows.length ? <div className="empty-state"><h3>Nothing to reorder</h3><p>Everything is above its minimum and not running out.</p></div> : groups.map(([sid, list]) => {
+        const sup = suppliers.find((x) => x.id === sid);
+        const total = list.filter((r) => state(r).on).reduce((s, r) => s + Number(state(r).qty || 0) * r.unitCost, 0);
+        return (
+          <div className="card" key={sid || "none"} style={{ marginBottom: 12 }}>
+            <h3 style={{ marginTop: 0 }}>{sup?.name || "No supplier set"}</h3>
+            <div className="table-wrap"><table>
+              <thead><tr><th></th><th>Product</th><th className="num">In stock</th><th className="num">Min</th><th className="num">Sells/day</th><th className="num">Days left</th><th className="num">Order</th>{!sid && <th>Supplier</th>}</tr></thead>
+              <tbody>{list.map((r) => {
+                const st = state(r);
+                return (
+                  <tr key={keyOf(r)} className={st.done ? "text-muted" : ""}>
+                    <td><input type="checkbox" aria-label={`Order ${r.product.name}`} checked={!!st.on} disabled={st.done} onChange={(e) => set(r, { on: e.target.checked })} /></td>
+                    <td>{r.product.name}{r.variant ? ` (${r.variant.label})` : ""}{st.done ? " — ordered" : ""}</td>
+                    <td className={`num ${r.qty <= r.min ? "text-danger" : ""}`}>{r.qty}</td><td className="num">{r.min}</td>
+                    <td className="num">{r.perDay || "—"}</td><td className="num">{r.daysLeft ?? "—"}</td>
+                    <td className="num"><input type="number" min="0" style={{ width: 80 }} aria-label="Order qty" value={st.qty} disabled={st.done} onChange={(e) => set(r, { qty: e.target.value })} />
+                      {r.pack && Number(st.qty) >= r.pack.factor ? <div className="hint">= {Math.floor(Number(st.qty) / r.pack.factor)} {r.pack.name}{Number(st.qty) % r.pack.factor ? ` + ${Number(st.qty) % r.pack.factor}` : ""}</div> : null}</td>
+                    {!sid && <td><select aria-label="Supplier" value={st.supplierId || ""} onChange={(e) => set(r, { supplierId: e.target.value })}><option value="">—</option>{suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></td>}
+                  </tr>
+                );
+              })}</tbody>
+            </table></div>
+            {sid && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+                <span className="spacer" style={{ flex: 1 }}></span>
+                <span className="money">{fmtMoney(total)}</span>
+                <button className="btn btn-primary btn-sm" type="button" disabled={busy === sid} onClick={() => createPo(sid, list)}>Create PO for {sup?.name || "supplier"}</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </Modal>
+  );
+}
+
 function PurchaseOrdersInner() {
   const toast = useToast();
   const { session } = useSession();
@@ -147,6 +246,7 @@ function PurchaseOrdersInner() {
   const [products, setProducts] = useState([]);
   const [viewing, setViewing] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
 
   useEffect(() => {
     TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers);
@@ -155,6 +255,7 @@ function PurchaseOrdersInner() {
   useEffect(() => TenantDB.watchDocs("purchaseOrders", [TenantDB.orderBy("createdAt", "desc")], setOrders), []);
   useEffect(() => {
     if (params.get("supplier")) setCreating(true);
+    if (params.get("suggest")) setSuggesting(true);
   }, [params]);
 
   async function receiveOrder(order) {
@@ -229,6 +330,7 @@ function PurchaseOrdersInner() {
         <div className="toolbar">
           <h1 style={{ margin: 0 }}>Purchase Orders</h1>
           <div className="spacer"></div>
+          <button className="btn" type="button" onClick={() => setSuggesting(true)}>Suggested order</button>
           <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}>+ New purchase order</button>
         </div>
         {!orders.length ? (
@@ -255,6 +357,7 @@ function PurchaseOrdersInner() {
         )}
       </div>
       {viewing && <ViewOrderModal order={viewing} onClose={() => setViewing(null)} />}
+      {suggesting && <SuggestModal suppliers={suppliers} products={products} onClose={() => setSuggesting(false)} />}
       {creating && <NewOrderModal suppliers={suppliers} products={products} prefillSupplierId={params.get("supplier")} onClose={() => setCreating(false)} />}
     </Shell>
   );

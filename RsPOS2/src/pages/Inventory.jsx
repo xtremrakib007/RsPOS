@@ -6,11 +6,12 @@
 // serials, and transfers are separate tabs — see the original's per-tab
 // header comments, carried down into each render function below.
 import React, { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { useSession } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
-import { Modal, useToast, fmtDate, downloadCsv } from "../lib/ui.jsx";
+import { Modal, useToast, fmtDate, fmtMoney, downloadCsv } from "../lib/ui.jsx";
 import { db } from "../firebase.js";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { branchQty, branchTotal, resolveHomeBranchId, legacyMigrationPatch, NO_BRANCH } from "../lib/stock.js";
@@ -18,6 +19,8 @@ import { changeStock, transferStock, migrateLegacyStock } from "../lib/stockOps.
 import { StockTakeTab } from "../components/StockTakeTab.jsx";
 
 const ADJUST_REASONS = ["Damaged", "Recount / stock take", "Shrinkage", "Theft / loss", "Return to stock", "Other"];
+import { estimateBatches, expiryAlerts } from "../lib/expiry.js";
+
 const EXPIRY_WARN_DAYS = 30;
 
 function totalStock(p) {
@@ -237,39 +240,97 @@ function ReceiveBatchModal({ products, onClose }) {
   );
 }
 
+function WriteOffModal({ batch, onClose }) {
+  const toast = useToast();
+  const { homeId } = React.useContext(StockCtx);
+  const [qty, setQty] = useState(String(batch.estLeft));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    const n = Number(qty);
+    if (!(n > 0)) { setError("Enter how many to write off."); return; }
+    setSaving(true);
+    try {
+      await changeStock([{ productId: batch.productId, name: batch.productName, branchId: batch.branchId || homeId, qty: -n }], {
+        type: "expired", reason: `${batch.status === "expired" ? "Expired" : "Near expiry"} — ${batch.batchNo ? `batch ${batch.batchNo}, ` : ""}exp ${batch.expiryDate}`,
+        batchNo: batch.batchNo || null, expiryDate: batch.expiryDate || null,
+      });
+      await TenantDB.updateDocById("stockBatches", batch.id, { writtenOff: Number(batch.writtenOff || 0) + n });
+      toast.ok(`${n} × ${batch.productName} written off`);
+      onClose();
+    } catch (err) {
+      setError("Failed: " + err.message);
+      setSaving(false);
+    }
+  }
+  return (
+    <Modal title={`Write off — ${batch.productName}`} onClose={onClose}>
+      <p className="hint">Takes the units out of stock (logged as <b>expired</b> in History) and off this batch. Value at cost: {fmtMoney(Number(qty || 0) * batch.costPrice)}.</p>
+      <div className="field"><label htmlFor="wo-qty">Quantity</label><input id="wo-qty" type="number" min="0" step="1" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
+      {error && <div className="error-banner">{error}</div>}
+      <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Write off"}</button>
+    </Modal>
+  );
+}
+
 function BatchesTab({ products, batches }) {
+  const { session } = useSession();
+  const { homeId, branchName } = React.useContext(StockCtx);
+  const canEdit = ["owner", "manager", "storekeeper", "supervisor"].includes(session?.role);
   const [receiving, setReceiving] = useState(false);
-  const now = Date.now();
-  const warnCutoff = now + EXPIRY_WARN_DAYS * 86400000;
-  const expiredCount = batches.filter((b) => b.expiryDate && new Date(b.expiryDate).getTime() < now && Number(b.qtyRemaining) > 0).length;
-  const expiringCount = batches.filter((b) => b.expiryDate && new Date(b.expiryDate).getTime() >= now && new Date(b.expiryDate).getTime() < warnCutoff && Number(b.qtyRemaining) > 0).length;
+  const [writingOff, setWritingOff] = useState(null);
+  const [warnDays, setWarnDays] = useState(EXPIRY_WARN_DAYS);
+  const [show, setShow] = useState("attention");
+  const estimated = React.useMemo(() => estimateBatches(batches, products, homeId, warnDays), [batches, products, homeId, warnDays]);
+  const alerts = expiryAlerts(estimated);
+  const expired = alerts.filter((b) => b.status === "expired");
+  const soon = alerts.filter((b) => b.status === "soon");
+  const valueOf = (list) => list.reduce((s, b) => s + b.estLeft * b.costPrice, 0);
+  const rows = show === "attention" ? alerts : estimated;
+
+  function exportCsv() {
+    downloadCsv("expiry.csv", ["Product", "Branch", "Batch", "Expiry", "Days left", "Received", "Est. left", "Value at cost"],
+      rows.map((b) => [b.productName, branchName(b.branchId || homeId), b.batchNo || "", b.expiryDate || "", b.daysLeft ?? "", b.qtyReceived ?? 0, b.estLeft, (b.estLeft * b.costPrice).toFixed(2)]));
+  }
 
   return (
     <>
-      <div className="toolbar">
-        {expiredCount > 0 && <span className="badge badge-bad">{expiredCount} batch{expiredCount === 1 ? "" : "es"} expired</span>}
-        {expiringCount > 0 && <span className="badge badge-warn" style={{ marginLeft: 6 }}>{expiringCount} expiring within {EXPIRY_WARN_DAYS} days</span>}
-        <div className="spacer"></div>
-        <button className="btn btn-primary" type="button" onClick={() => setReceiving(true)} disabled={!products.length}>Receive batch</button>
+      <div className="einv-stats">
+        <div><div className="label">Expired, still in stock</div><div className="value text-danger">{expired.length} <span className="hint">({fmtMoney(valueOf(expired))})</span></div></div>
+        <div><div className="label">Expiring in {warnDays} days</div><div className="value">{soon.length} <span className="hint">({fmtMoney(valueOf(soon))})</span></div></div>
       </div>
+      <div className="toolbar">
+        <select value={show} onChange={(e) => setShow(e.target.value)} aria-label="Show">
+          <option value="attention">Expired &amp; expiring</option>
+          <option value="all">All batches</option>
+        </select>
+        <select value={warnDays} onChange={(e) => setWarnDays(Number(e.target.value))} aria-label="Warn days">
+          {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>Warn {d} days before</option>)}
+        </select>
+        <div className="spacer"></div>
+        <button className="btn" type="button" onClick={exportCsv}>Export CSV</button>
+        {canEdit && <button className="btn btn-primary" type="button" onClick={() => setReceiving(true)} disabled={!products.length}>Receive batch</button>}
+      </div>
+      <p className="hint">"Est. left" assumes older batches sell first (first in, first out): today's stock is counted against the newest batches. Put older stock at the front of the shelf.</p>
       <div className="table-wrap"><table>
-        <thead><tr><th>Product</th><th>Batch no.</th><th>Expiry</th><th className="num">Received</th><th className="num">Remaining</th><th>Received</th></tr></thead>
+        <thead><tr><th>Product</th><th>Branch</th><th>Batch no.</th><th>Expiry</th><th className="num">Received</th><th className="num">Est. left</th><th className="num">Value</th><th></th></tr></thead>
         <tbody>
-          {batches.length ? batches.map((b) => {
-            const exp = b.expiryDate ? new Date(b.expiryDate).getTime() : null;
-            const status = exp == null ? "" : exp < now ? "text-danger" : exp < warnCutoff ? "text-warn" : "";
+          {rows.length ? rows.map((b) => {
+            const cls = b.status === "expired" ? "text-danger" : b.status === "soon" ? "text-warn" : "";
             return (
               <tr key={b.id}>
-                <td>{b.productName}</td><td className="mono">{b.batchNo || "—"}</td>
-                <td className={status}>{b.expiryDate || "—"}{exp != null && exp < now ? " (expired)" : ""}</td>
-                <td className="num">{b.qtyReceived ?? 0}</td><td className="num">{b.qtyRemaining ?? 0}</td>
-                <td>{fmtDate(b.createdAt)}</td>
+                <td>{b.productName}</td><td>{branchName(b.branchId || homeId)}</td><td className="mono">{b.batchNo || "—"}</td>
+                <td className={cls}>{b.expiryDate || "—"}{b.status === "expired" ? " (expired)" : b.status === "soon" ? ` (${b.daysLeft} days)` : ""}</td>
+                <td className="num">{b.qtyReceived ?? 0}</td><td className="num">{b.estLeft}</td>
+                <td className="num money">{fmtMoney(b.estLeft * b.costPrice)}</td>
+                <td>{canEdit && b.estLeft > 0 && (b.status === "expired" || b.status === "soon") && <button className="btn btn-sm" type="button" onClick={() => setWritingOff(b)}>Write off</button>}</td>
               </tr>
             );
-          }) : <tr><td colSpan="6"><span className="hint">No batches recorded yet.</span></td></tr>}
+          }) : <tr><td colSpan="8"><span className="hint">{show === "attention" ? "Nothing expired or expiring soon." : "No batches recorded yet."}</span></td></tr>}
         </tbody>
       </table></div>
       {receiving && <ReceiveBatchModal products={products} onClose={() => setReceiving(false)} />}
+      {writingOff && <WriteOffModal batch={writingOff} onClose={() => setWritingOff(null)} />}
     </>
   );
 }
@@ -461,7 +522,8 @@ function NewTransferModal({ products, branches, onClose }) {
 }
 
 function InventoryInner() {
-  const [tab, setTab] = useState("levels");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(() => params.get("tab") || "levels");
   const [products, setProducts] = useState([]);
   const [movements, setMovements] = useState([]);
   const [batches, setBatches] = useState([]);

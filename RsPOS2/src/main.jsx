@@ -34,8 +34,13 @@ Promise.all([
   import("./App.jsx"),
   import("./components/ErrorBoundary.jsx"),
   import("./lib/crashReporter.js"),
-]).then(([React, ReactDOM, { BrowserRouter }, { default: App }, { ErrorBoundary }, { installCrashReporter }]) => {
+  import("./lib/i18n.jsx"),
+  import("./lib/domTranslate.js"),
+]).then(([React, ReactDOM, { BrowserRouter }, { default: App }, { ErrorBoundary }, { installCrashReporter }, { currentDictionary }, { startDomTranslation }]) => {
   installCrashReporter();
+  // Bahasa Melayu / 中文: translate the back-office screens' labels too.
+  const dict = currentDictionary();
+  if (dict) startDomTranslation(dict, rootEl);
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
       <ErrorBoundary>
