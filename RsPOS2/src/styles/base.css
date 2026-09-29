@@ -437,3 +437,77 @@ h1, h2, h3, p, .hint, .modal-head { overflow-wrap: break-word; }
 .nav-lang select { flex: 1; min-width: 0; background: #fff; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font-size: 13px; }
 .nav-lang select option { color: #111; }
 .login-lang { width: auto; font-size: 12px; padding: 2px 6px; }
+
+
+/* ---------- Visual polish (CSS-only; no feature or interaction changes) ---------- */
+:root {
+  --radius: 8px;
+  --radius-lg: 14px;
+  --shadow: 0 1px 2px rgba(27,36,48,.04), 0 8px 24px rgba(27,36,48,.055);
+}
+body { line-height: 1.5; }
+h1, h2, h3 { letter-spacing: -.025em; line-height: 1.25; }
+h1 { font-size: clamp(22px, 2vw, 29px); }
+h2 { font-size: 19px; }
+a { text-underline-offset: 3px; }
+::selection { background: var(--teal-tint); color: var(--teal-dark); }
+
+/* Give the app frame a calmer, more consistent hierarchy. */
+.sidebar { padding: 20px 12px 14px; }
+.sidebar-brand { padding: 6px 10px 20px; margin-bottom: 4px; }
+.sidebar-brand .mark { border-radius: 9px; }
+.nav-group { margin-top: 18px; margin-bottom: 4px; font-weight: 700; font-size: 10px; }
+.nav-link { min-height: 36px; border-radius: 8px; transition: background-color .15s ease, color .15s ease; }
+.nav-link.active { box-shadow: inset 3px 0 0 var(--teal); }
+.topbar { min-height: 58px; padding: 12px 24px; }
+.topbar-title { font-size: 17px; font-weight: 600; }
+.content { padding: 26px; }
+
+/* More legible cards and data summaries, without changing their layout or data. */
+.card { box-shadow: 0 1px 2px rgba(27,36,48,.025); transition: box-shadow .16s ease, border-color .16s ease; }
+.card h2 { margin-bottom: 12px; }
+.stat { padding: 18px; }
+.stat-label { font-size: 10.5px; font-weight: 700; letter-spacing: .065em; }
+.stat-value { font-size: clamp(20px, 1.8vw, 26px); line-height: 1.25; overflow-wrap: anywhere; }
+th { padding-top: 11px; padding-bottom: 11px; }
+td { padding-top: 10px; padding-bottom: 10px; }
+tbody tr:hover { background: rgba(226,240,236,.38); }
+
+/* Consistent controls and clearer keyboard focus. */
+.btn, .btn-primary, .btn-sm,
+button:where(:not(.icon-btn):not(.pill):not(.tab):not(.nav-link)) {
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.btn:hover, .btn-primary:hover { box-shadow: 0 2px 7px rgba(27,36,48,.09); }
+.btn:active, .btn-primary:active { transform: translateY(1px); }
+input, select, textarea { border-radius: 8px; min-height: 38px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+.badge { padding: 4px 9px; }
+.sync-strip { border-style: solid; border-color: #c6e0d7; padding: 7px 11px; }
+
+/* Product selection stays tactile; avoid hover motion on touch-only devices. */
+.product-tile { border-radius: 12px; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.product-tile:hover { transform: translateY(-1px); }
+.search-dropdown { border-radius: 12px; }
+
+/* Responsive spacing: preserve existing breakpoints and mobile POS behaviour. */
+@media (max-width: 900px) {
+  .content { padding: 18px; }
+  .topbar { min-height: 54px; }
+}
+@media (max-width: 600px) {
+  .content { padding: 14px 12px; }
+  .card { border-radius: 12px; }
+  .stat { padding: 12px; }
+  .stat-label { line-height: 1.35; }
+  .nav-link { min-height: 42px; }
+}
+@media (hover: none) {
+  .product-tile:hover { transform: none; }
+  .card:hover { box-shadow: 0 1px 2px rgba(27,36,48,.025); }
+}
