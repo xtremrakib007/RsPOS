@@ -45,7 +45,7 @@ function alreadyReturnedFor(returns, poId) {
 
 const lineKey = (l) => `${l.productId}::${l.variantId || ""}`;
 
-function NewReturnModal({ receivedOrders, returns, onLoadMoreOrders, ordersHasMore, ordersLoadingMore, onClose }) {
+function NewReturnModal({ receivedOrders, onLoadMoreOrders, ordersHasMore, ordersLoadingMore, onClose }) {
   const toast = useToast();
   const [poId, setPoId] = useState("");
   const [lineQtys, setLineQtys] = useState([]); // parallel to computed lines
@@ -63,7 +63,7 @@ function NewReturnModal({ receivedOrders, returns, onLoadMoreOrders, ordersHasMo
       return undefined;
     }
     setPoReturnsLoading(true);
-    TenantDB.listDocs("purchaseReturns", [TenantDB.where("poId", "==", selectedPo.id), TenantDB.orderBy("createdAt", "desc")])
+    TenantDB.listDocs("purchaseReturns", [TenantDB.where("poId", "==", selectedPo.id)])
       .then((rows) => { if (!cancelled) setPoReturns(rows); })
       .catch(() => { if (!cancelled) setPoReturns([]); })
       .finally(() => { if (!cancelled) setPoReturnsLoading(false); });
@@ -311,7 +311,7 @@ function PurchaseReturnsInner() {
         )}
       </div>
       {viewing && <ViewReturnModal r={viewing} onClose={() => setViewing(null)} />}
-      {creating && <NewReturnModal receivedOrders={receivedOrders} returns={returns} onLoadMoreOrders={loadMoreReceivedOrders} ordersHasMore={ordersHasMore} ordersLoadingMore={ordersLoadingMore} onClose={() => setCreating(false)} />}
+      {creating && <NewReturnModal receivedOrders={receivedOrders} onLoadMoreOrders={loadMoreReceivedOrders} ordersHasMore={ordersHasMore} ordersLoadingMore={ordersLoadingMore} onClose={() => setCreating(false)} />}
     </Shell>
   );
 }
