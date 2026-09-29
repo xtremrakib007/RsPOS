@@ -25,19 +25,21 @@ import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals
 import { useCompany } from "../lib/useCompany.jsx";
 import { DEFAULT_RECEIPT_FOOTER, DEFAULT_RECEIPT_POLICY } from "../lib/print.js";
 import { subscriptionState, BILLING } from "../lib/subscription.js";
+import { COUNTRY_OPTIONS, marketFor } from "../lib/marketConfig.js";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
-const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
+const CURRENCIES = [...new Set(COUNTRY_OPTIONS.map((p) => p.currency))];
 
 function CompanyTab({ company, setCompany, isOwner }) {
   const toast = useToast();
   const { session } = useSession();
   const [name, setName] = useState(company.name || "");
+  const [country, setCountry] = useState(company.country || "MY");
   const [reg, setReg] = useState(company.registrationNo || "");
   const [taxNo, setTaxNo] = useState(company.taxNo || "");
   const [address, setAddress] = useState(company.address || "");
   const [phone, setPhone] = useState(company.phone || "");
-  const [currency, setCurrency] = useState(company.currency || "MYR");
+  const [currency, setCurrency] = useState(company.currency || marketFor(company.country).currency);
   const [salesTaxRate, setSalesTaxRate] = useState(() => resolveCompanyTax(company).salesTaxRate);
   const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
   const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
@@ -99,7 +101,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
         <div className="field"><label>Service tax rate (%) <span className="hint">— SST on services</span></label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "4px 0 12px" }}>
-        <input type="checkbox" checked={cashRounding} onChange={(e) => setCashRounding(e.target.checked)} disabled={!isOwner || currency !== "MYR"} />
+        <input type="checkbox" checked={cashRounding} onChange={(e) => setCashRounding(e.target.checked)} disabled={!isOwner || country !== "MY"} />
         <span>Round cash bills to the nearest 5 sen <span className="hint">(Bank Negara rounding — card/e-wallet stay exact)</span></span>
       </label>
       <div className="field"><label>Opening float target (RM) <span className="hint">— the exact amount a cashier must count at Open Day</span></label><input type="number" step="0.01" min="0" value={floatTarget} onChange={(e) => setFloatTarget(e.target.value)} disabled={!isOwner} /></div>
@@ -215,7 +217,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
         <select value={receiptLanguage} onChange={(e) => setReceiptLanguage(e.target.value)}>
           <option value="en">English</option>
           <option value="ms">Bahasa Melayu</option>
-          <option value="en-ms">English + Bahasa Melayu</option>
+          <option value="en-ms">English + Bahasa Melayu</option>\n          <option value="bn">বাংলা</option>\n          <option value="hi">हिन्दी</option>\n          <option value="ur">اردو</option>\n          <option value="ne">नेपाली</option>\n          <option value="en-local">English + local language</option>
         </select>
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
