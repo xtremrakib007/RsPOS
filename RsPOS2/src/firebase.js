@@ -19,6 +19,7 @@
 // admin SDK keys/service-account JSON, THOSE are real secrets and must
 // never be imported into client code.
 import { initializeApp } from "firebase/app";
+import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
 import { getAuth, setPersistence, browserLocalPersistence, connectAuthEmulator } from "firebase/auth";
 import {
   initializeFirestore,
