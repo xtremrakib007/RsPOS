@@ -73,7 +73,15 @@ export async function isRemembered(role, port) {
  * the chosen port for `role`. */
 export async function requestPort(role) {
   if (!isSupported()) throw new Error("This browser doesn't support Web Serial (use Chrome or Edge).");
-  const port = await navigator.serial.requestPort();
+  // Also list Bluetooth printers/scales paired in the OS (Serial Port
+  // Profile), not just wired ports.
+  let port;
+  try {
+    port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: ["00001101-0000-1000-8000-00805f9b34fb"] });
+  } catch (e) {
+    if (e.name !== "TypeError") throw e; // older Chrome: option not understood
+    port = await navigator.serial.requestPort();
+  }
   await rememberPort(role, port);
   return port;
 }

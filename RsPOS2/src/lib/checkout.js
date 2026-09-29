@@ -29,7 +29,8 @@ import { TenantDB } from "./tenantDb.js";
 import { Cart } from "./cart.jsx";
 import { computeTax, resolveCompanyTax } from "./taxEngine.js";
 import { computeApplicablePromotions, linesWithPromotions } from "./promotions.js";
-import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch } from "firebase/firestore";
+import { doc, getDoc, getDocFromCache, serverTimestamp, increment, writeBatch, FieldPath } from "firebase/firestore";
+import { NO_BRANCH, resolveHomeBranchId, workingCopy, workingQty, applyDelta, patchFor, bucketFor } from "./stock.js";
 import { getOpenTill } from "./tillGuard.jsx";
 import { getTerminalId } from "./terminal.js";
 import { planRefund, refundableLines } from "./saleMath.js";
@@ -45,13 +46,16 @@ export function stockVariantId(line) {
 
 const round3 = (n) => +Number(n).toFixed(3);
 
-/** Works out the stock changes for `lines` against current product data,
- * combining lines that touch the same product (two packs of rice, or a
- * variant plus the base item) so each product gets exactly ONE write
- * with the correct final figure. sign: -1 for a sale, +1 for a refund.
- * Returns { work: Map(productId -> {stockQty, variants, touchedTop,
- * touchedVariants}), insufficient: string[], resulting: number[] }. */
-export function planStockChanges(lines, dataById, sign) {
+/** Works out the stock changes for `lines` against current product data
+ * at one branch (see stock.js), combining lines that touch the same
+ * product (two packs of rice, or a variant plus the base item) so each
+ * product gets exactly ONE write with the correct final figures.
+ * sign: -1 takes stock out (sale, supplier return), +1 puts it in
+ * (refund, delivery). where: { branchId, homeId }.
+ * Returns { work: Map(productId -> working copy), insufficient: string[],
+ * resulting: number[] } — resulting is each line's branch qty after it. */
+export function planStockChanges(lines, dataById, sign, where = {}) {
+  const { branchId = null, homeId = NO_BRANCH } = where;
   const work = new Map();
   const insufficient = [];
   const resulting = [];
@@ -62,41 +66,41 @@ export function planStockChanges(lines, dataById, sign) {
       resulting.push(null);
       continue;
     }
-    if (!work.has(l.productId)) {
-      work.set(l.productId, {
-        stockQty: Number(data.stockQty || 0),
-        variants: (data.variants || []).map((v) => ({ ...v })),
-        touchedTop: false, touchedVariants: false,
-      });
-    }
+    if (!work.has(l.productId)) work.set(l.productId, workingCopy(data, homeId));
     const w = work.get(l.productId);
     const qty = Number(l.qty) || 0;
     const vid = stockVariantId(l);
-    if (vid) {
-      const v = w.variants.find((x) => x.id === vid);
-      const stock = v ? Number(v.stockQty || 0) : 0;
-      if (sign < 0 && stock < qty) insufficient.push(`${l.name} (${l.variantLabel || vid}): only ${stock} left, ${qty} requested`);
-      if (v) { v.stockQty = round3(stock + sign * qty); w.touchedVariants = true; resulting.push(v.stockQty); } else resulting.push(null);
-    } else {
-      if (sign < 0 && w.stockQty < qty) insufficient.push(`${l.name}: only ${w.stockQty} left, ${qty} requested`);
-      w.stockQty = round3(w.stockQty + sign * qty);
-      w.touchedTop = true;
-      resulting.push(w.stockQty);
+    const have = workingQty(w, branchId, vid);
+    if (vid && have === null) { resulting.push(null); continue; }
+    if (sign < 0 && have < qty - 1e-9) {
+      insufficient.push(`${l.name}${vid ? ` (${l.variantLabel || vid})` : ""}: only ${have} left at this branch, ${qty} requested`);
     }
+    resulting.push(applyDelta(w, branchId, round3(sign * qty), vid));
   }
   return { work, insufficient, resulting };
 }
 
+let homeCache = null; // { companyId, id }
+/** Home branch for legacy stock (stock.js resolveHomeBranchId), cached
+ * per company for the session. */
+export async function homeBranchFor(companyId, companyData) {
+  if (companyData?.stockHomeBranchId) return companyData.stockHomeBranchId;
+  if (homeCache?.companyId === companyId) return homeCache.id;
+  const branches = await TenantDB.listDocs("branches").catch(() => []);
+  const id = resolveHomeBranchId(companyData, branches);
+  homeCache = { companyId, id };
+  return id;
+}
+
 /** Applies a planStockChanges() result inside a transaction: one update
- * per product, carrying the final stock figure(s). */
-function writeStockPlan(tx, plan, productRefs, productIds, uid) {
+ * per product, carrying the final branch counts and company totals. */
+export function writeStockPlan(tx, plan, productRefs, productIds, uid) {
   productIds.forEach((id, i) => {
     const w = plan.work.get(id);
     if (!w) return;
-    const patch = { updatedAt: serverTimestamp(), updatedBy: uid };
-    if (w.touchedTop) patch.stockQty = w.stockQty;
-    if (w.touchedVariants) patch.variants = w.variants;
-    tx.update(productRefs[i], patch);
+    const patch = patchFor(w);
+    if (!Object.keys(patch).length) return;
+    tx.update(productRefs[i], { ...patch, updatedAt: serverTimestamp(), updatedBy: uid });
   });
 }
 
@@ -156,6 +160,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
   const companySnap = await getDoc(doc(db, "companies", companyId));
   const companyData = companySnap.data() || {};
   const companyTax = resolveCompanyTax(companyData);
+  const homeId = await homeBranchFor(companyId, companyData);
+  const where = { branchId, homeId };
   const allPromotions = await TenantDB.listDocs("promotions").catch(() => []);
   // Promotions (Phase B) reduce the TAXABLE amount, same as a cashier's
   // own per-line discount — see lib/promotions.js's header comment for
@@ -294,7 +300,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
       }
     }
 
-    const plan = planStockChanges(lines, dataById, -1);
+    const plan = planStockChanges(lines, dataById, -1, where);
     if (plan.insufficient.length) throw new Error("Insufficient stock — " + plan.insufficient.join("; "));
     snapshotUnitCosts(dataById);
 
@@ -344,17 +350,24 @@ export async function completeCheckout(payment, redeemedReward = null) {
     if (redeemedReward) throw new Error("Redeeming points needs an internet connection — remove the reward, or wait until the till is back online.");
     const snaps = await Promise.all(productRefs.map((ref) => getDocFromCache(ref).catch(() => null)));
     const dataById = new Map(snaps.filter((sn) => sn && sn.exists()).map((sn) => [sn.id, sn.data()]));
-    const plan = planStockChanges(lines, dataById, -1);
+    const plan = planStockChanges(lines, dataById, -1, where);
     snapshotUnitCosts(dataById);
     const batch = writeBatch(db);
+    const bucket = bucketFor(branchId);
     productIds.forEach((id, i) => {
       const w = plan.work.get(id);
       if (!w) return;
+      const cached = dataById.get(id);
       const qtyTop = lines.filter((l) => l.productId === id && !stockVariantId(l)).reduce((sum, l) => sum + Number(l.qty || 0), 0);
-      const patch = { updatedAt: serverTimestamp(), updatedBy: session.uid };
-      if (w.touchedTop) patch.stockQty = increment(-round3(qtyTop));
-      if (w.touchedVariants) patch.variants = w.variants;
-      batch.update(productRefs[i], patch);
+      const meta = { updatedAt: serverTimestamp(), updatedBy: session.uid };
+      if (w.touchedTop && cached.branchStock && !w.touchedVariants) {
+        // Merge-safe while offline: other tills' sales of this product
+        // made meanwhile add up instead of overwriting each other.
+        batch.update(productRefs[i], new FieldPath("branchStock", bucket), increment(-round3(qtyTop)),
+          "stockQty", increment(-round3(qtyTop)), "updatedAt", meta.updatedAt, "updatedBy", meta.updatedBy);
+      } else {
+        batch.update(productRefs[i], { ...patchFor(w), ...meta });
+      }
     });
     lines.forEach((l, i) => batch.set(movementRefs[i], movementDoc(l, i, plan.resulting[i])));
     const pointsAwarded = customerRef && pointsPerCurrency > 0 ? Math.floor(total / pointsPerCurrency) : 0;
@@ -428,6 +441,8 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
   const saleRef = doc(db, "companies", companyId, "sales", saleId);
   const till = opts.till !== undefined ? opts.till : await getOpenTill().catch(() => null);
   const reason = (opts.reason || "").trim() || null;
+  const companySnap = await getDoc(doc(db, "companies", companyId)).catch(() => null);
+  const homeId = await homeBranchFor(companyId, companySnap?.data?.() || {});
 
   return TenantDB.runTransaction(db, async (tx) => {
     const saleSnap = await tx.get(saleRef);
@@ -446,12 +461,14 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
     const tillSnap = tillRef ? await tx.get(tillRef) : null;
 
     const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
-    const stockPlan = planStockChanges(returned, dataById, +1);
+    // Returned goods go back on the shelf of the branch doing the refund.
+    const refundBranch = till?.branchId || session.branchId || sale.branchId || null;
+    const stockPlan = planStockChanges(returned, dataById, +1, { branchId: refundBranch, homeId });
     writeStockPlan(tx, stockPlan, productRefs, productIds, session.uid);
     returned.forEach((l, i) => {
       if (!dataById.has(l.productId)) return;
       tx.set(doc(TenantDB.companyCollection("inventoryMovements")), {
-        companyId, branchId: sale.branchId, productId: l.productId, variantId: stockVariantId(l),
+        companyId, branchId: refundBranch, productId: l.productId, variantId: stockVariantId(l),
         productName: l.name, type: "refund", qtyChange: l.qty, resultingStock: stockPlan.resulting[i] ?? null, saleId,
         createdAt: serverTimestamp(), createdBy: session.uid,
       });

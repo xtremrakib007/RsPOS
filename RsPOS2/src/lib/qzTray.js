@@ -90,6 +90,15 @@ export async function printRaw(printerName, bytes) {
   await qz.print(config, [{ type: "raw", format: "command", flavor: "base64", data: toBase64(bytes) }]);
 }
 
+/** Sends raw bytes straight to a network printer's IP (usually port 9100,
+ * "RAW/JetDirect") — no printer driver needed. Browsers can't open network
+ * sockets themselves, so this goes through QZ Tray on the till PC. */
+export async function printRawNetwork(host, port, bytes) {
+  const qz = await connect();
+  const config = qz.configs.create({ host, port: Number(port) || 9100 });
+  await qz.print(config, [{ type: "raw", format: "command", flavor: "base64", data: toBase64(bytes) }]);
+}
+
 /** Prints a full HTML document silently to a named printer. widthMm /
  * heightMm size the page (height omitted = continuous receipt roll). */
 export async function printHtml(printerName, html, { widthMm, heightMm } = {}) {

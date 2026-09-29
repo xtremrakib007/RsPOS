@@ -21,14 +21,10 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { useSession } from "../lib/session.jsx";
 import { approveCreditRequest, declineCreditRequest } from "../lib/creditLimit.jsx";
+import { lowStockByBranch } from "../lib/stock.js";
+import { loadStockContext } from "../lib/stockOps.js";
 
 const APPROVER_ROLES = ["owner", "manager", "supervisor"];
-
-function totalStock(p) {
-  return (p.variants && p.variants.length)
-    ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0)
-    : Number(p.stockQty || 0);
-}
 
 function CreditRequestsSection() {
   const toast = useToast();
@@ -101,8 +97,14 @@ function NotificationsInner() {
   const [products, setProducts] = useState([]);
 
   useEffect(() => TenantDB.watchDocs("products", [], setProducts), []);
+  const [ctx, setCtx] = useState({ branches: [], homeId: null });
+  useEffect(() => { loadStockContext().then(setCtx).catch(() => {}); }, []);
 
-  const low = products.filter((p) => totalStock(p) <= Number(p.reorderLevel ?? 0));
+  // Per branch: a product can run out in one shop while another has plenty.
+  // A user tied to one branch sees that branch first.
+  const low = ctx.homeId ? lowStockByBranch(products, ctx.branches, ctx.homeId)
+    .sort((a, b) => (b.branchId === session?.branchId) - (a.branchId === session?.branchId) || String(a.product.name).localeCompare(String(b.product.name))) : [];
+  const multi = ctx.branches.length > 1;
 
   return (
     <Shell title="Notifications">
@@ -115,12 +117,13 @@ function NotificationsInner() {
             <div className="empty-state"><h3>All stocked up</h3><p>Nothing is below its minimum stock level right now.</p></div>
           ) : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Product</th><th className="num">Stock</th><th className="num">Minimum</th><th></th></tr></thead>
+              <thead><tr><th>Product</th>{multi && <th>Branch</th>}<th className="num">Stock</th><th className="num">Minimum</th><th></th></tr></thead>
               <tbody>
-                {low.map((p) => (
-                  <tr key={p.id}>
+                {low.map(({ product: p, branchId, branchName, qty }) => (
+                  <tr key={`${p.id}-${branchId}`}>
                     <td>{p.name}</td>
-                    <td className="num text-danger">{totalStock(p)}</td>
+                    {multi && <td>{branchName}</td>}
+                    <td className="num text-danger">{qty}</td>
                     <td className="num">{p.reorderLevel ?? 0}</td>
                     <td style={{ textAlign: "right" }}><Link className="btn btn-sm" to="/purchase-orders">Reorder</Link></td>
                   </tr>

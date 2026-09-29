@@ -12,7 +12,8 @@ import { useSession, Session } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
-import { planStockChanges, stockVariantId } from "../lib/checkout.js";
+import { planStockChanges, stockVariantId, homeBranchFor } from "../lib/checkout.js";
+import { patchFor } from "../lib/stock.js";
 
 function statusClass(status) {
   return { draft: "badge-muted", ordered: "badge-warn", received: "badge-ok", cancelled: "badge-bad" }[status] || "badge-muted";
@@ -29,7 +30,7 @@ function ViewOrderModal({ order, onClose }) {
         </tbody>
       </table>
       <div style={{ textAlign: "right", marginTop: 10, fontWeight: 700 }}>Total: <span className="money">{fmtMoney(order.total)}</span></div>
-      <p className="hint" style={{ marginTop: 10 }}>Status: <span className={`badge ${statusClass(order.status)}`}>{order.status}</span></p>
+      <p className="hint" style={{ marginTop: 10 }}>Status: <span className={`badge ${statusClass(order.status)}`}>{order.status}</span>{order.branchName ? ` · Deliver to ${order.branchName}` : ""}</p>
     </Modal>
   );
 }
@@ -37,6 +38,15 @@ function ViewOrderModal({ order, onClose }) {
 function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
   const toast = useToast();
   const [supplierId, setSupplierId] = useState(prefillSupplierId || suppliers[0]?.id || "");
+  const [branches, setBranches] = useState([]);
+  const [branchId, setBranchId] = useState(Session.get()?.branchId || "");
+  useEffect(() => {
+    TenantDB.listDocs("branches").then((b) => {
+      const active = b.filter((x) => x.isActive !== false);
+      setBranches(active);
+      setBranchId((cur) => cur || active[0]?.id || "");
+    }).catch(() => {});
+  }, []);
   const [lines, setLines] = useState([]);
   const [error, setError] = useState("");
   const total = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitCost || 0), 0);
@@ -67,6 +77,8 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
     const supplier = suppliers.find((s) => s.id === supplierId);
     const payload = {
       supplierId, supplierName: supplier?.name || "",
+      // Stock arrives at this branch when the PO is received.
+      branchId: branchId || null, branchName: branches.find((b) => b.id === branchId)?.name || null,
       status: "ordered",
       lines: lines.map((l) => {
         const p = productById[l.productId];
@@ -91,6 +103,13 @@ function NewOrderModal({ suppliers, products, prefillSupplierId, onClose }) {
           {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </div>
+      {branches.length > 0 && (
+        <div className="field"><label>Deliver to branch</label>
+          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+      )}
       {lines.map((l, i) => (
         <div className="field-row" key={i}>
           <div className="field" style={{ flex: 2 }}><label>Product</label>
@@ -155,7 +174,12 @@ function PurchaseOrdersInner() {
         const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
         const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
-        const plan = planStockChanges(order.lines, dataById, +1);
+        // Delivered into the PO's receiving branch (older POs: the branch
+        // of whoever receives it).
+        const companySnap = await tx.get(TenantDB.doc(db, "companies", companyId));
+        const homeId = await homeBranchFor(companyId, companySnap.data() || {});
+        const receiveBranch = order.branchId || s.branchId || null;
+        const plan = planStockChanges(order.lines, dataById, +1, { branchId: receiveBranch, homeId });
 
         // Weighted-average cost: stock already on hand at its cost plus this
         // delivery at the PO's unit cost. Keeps Dashboard/Reports profit right
@@ -174,7 +198,7 @@ function PurchaseOrdersInner() {
           if (qty > 0 && unitCost > 0) c.cost = c.onHand > 0 ? +(((c.onHand * c.cost) + (qty * unitCost)) / (c.onHand + qty)).toFixed(4) : unitCost;
           c.onHand += qty;
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
-            companyId, branchId: s.branchId || null, productId: l.productId, variantId: stockVariantId(l),
+            companyId, branchId: receiveBranch, productId: l.productId, variantId: stockVariantId(l),
             productName: l.name, type: "purchase", qtyChange: qty, resultingStock: plan.resulting[i] ?? null,
             purchaseOrderId: order.id, createdAt: TenantDB.serverTimestamp(), createdBy: s.uid,
           });
@@ -182,14 +206,11 @@ function PurchaseOrdersInner() {
         productIds.forEach((id, i) => {
           const w = plan.work.get(id);
           if (!w) return;
-          const patch = { costPrice: cost.get(id).cost, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid };
-          if (w.touchedTop) patch.stockQty = w.stockQty;
-          if (w.touchedVariants) patch.variants = w.variants;
-          tx.update(productRefs[i], patch);
+          tx.update(productRefs[i], { ...patchFor(w), costPrice: cost.get(id).cost, updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid });
         });
 
         tx.set(TenantDB.doc(TenantDB.companyCollection("goodsReceivedNotes")), {
-          companyId, poId: order.id, supplierId: order.supplierId, supplierName: order.supplierName,
+          companyId, poId: order.id, branchId: receiveBranch, supplierId: order.supplierId, supplierName: order.supplierName,
           lines: order.lines, total: order.total, invoiced: false, supplierInvoiceId: null,
           createdAt: TenantDB.serverTimestamp(), createdBy: s.uid,
           updatedAt: TenantDB.serverTimestamp(), updatedBy: s.uid,

@@ -3,8 +3,8 @@
 // Every printout goes to one of three outputs, picked per till in
 // Settings → Hardware & Devices:
 //
-//   "browser"  — HTML printed from a hidden iframe (no popup window, so
-//                popup blockers can't stop it). Shows the browser print
+//   "browser"  — HTML printed from the page itself (no popup window, so
+//                popup blockers can't stop it; works on Android too). Shows the browser print
 //                dialog unless Chrome runs with --kiosk-printing, which
 //                prints silently to the default printer (HARDWARE_SETUP.md).
 //   "qz"       — the same HTML printed silently to a named printer through
@@ -90,36 +90,58 @@ async function qrSvg(text) {
   }
 }
 
-/** Prints a full HTML document from a hidden iframe. Resolves once the
- * print has been handed to the browser. */
-function printInIframe(html) {
+const RAW_TYPES = ["escpos-usb", "escpos-serial", "escpos-ble", "escpos-network"];
+/** Receipt printer that takes raw ESC/POS bytes (no print dialog). */
+export function isRawReceiptPrinter(cfg) {
+  return RAW_TYPES.includes(cfg?.connectionType);
+}
+
+/** Prints a full HTML document through the browser's print dialog, from
+ * the page itself: the printout is placed in a container that is the ONLY
+ * thing visible when printing (the app is hidden by print CSS). Printing
+ * from a hidden iframe instead works on desktop, but Chrome on Android
+ * prints the app screen rather than the iframe — this way works on every
+ * browser. Resolves once the print has been handed to the browser. */
+function printInPage(html) {
   return new Promise((resolve, reject) => {
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
-    document.body.appendChild(iframe);
-    const win = iframe.contentWindow;
-    if (!win) { iframe.remove(); reject(new Error("Couldn't prepare the print frame.")); return; }
-    const d = win.document;
-    d.open();
-    d.write(html);
-    d.close();
-    const remove = () => setTimeout(() => iframe.remove(), 500);
-    const images = Array.from(d.images || []);
-    const loaded = images.map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; })));
-    // Don't let one slow logo hold the receipt forever.
-    Promise.race([Promise.all(loaded), new Promise((r) => setTimeout(r, 3000))]).then(() => {
-      try {
-        win.addEventListener("afterprint", remove, { once: true });
-        win.focus();
-        win.print();
-        setTimeout(remove, 60000); // safety net if afterprint never fires
+    try {
+      const parsed = new DOMParser().parseFromString(html, "text/html");
+      const css = Array.from(parsed.querySelectorAll("style")).map((st) => st.textContent).join("\n");
+      // The printout's own CSS only applies while printing, so it can't
+      // restyle the app on screen; @page rules stay top-level.
+      const pageRules = (css.match(/@page\s*\{[^}]*\}/g) || []).join("\n");
+      const printOnly = css.replace(/@page\s*\{[^}]*\}/g, "");
+      document.getElementById("rspos-print-root")?.remove();
+      document.getElementById("rspos-print-style")?.remove();
+      const style = document.createElement("style");
+      style.id = "rspos-print-style";
+      style.textContent = `
+        #rspos-print-root { display: none; }
+        ${pageRules}
+        @media print {
+          body > *:not(#rspos-print-root) { display: none !important; }
+          #rspos-print-root { display: block !important; }
+          ${printOnly}
+        }`;
+      const root = document.createElement("div");
+      root.id = "rspos-print-root";
+      root.innerHTML = parsed.body.innerHTML;
+      document.head.appendChild(style);
+      document.body.appendChild(root);
+      const cleanup = () => { root.remove(); style.remove(); };
+      const images = Array.from(root.querySelectorAll("img"));
+      const loaded = images.map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; })));
+      Promise.race([Promise.all(loaded), new Promise((r) => setTimeout(r, 3000))]).then(() => {
+        window.addEventListener("afterprint", () => setTimeout(cleanup, 500), { once: true });
+        // Mobile browsers may return from print() before the dialog closes
+        // and not fire afterprint — clean up well after either way.
+        setTimeout(cleanup, 60000);
+        window.print();
         resolve();
-      } catch (e) {
-        iframe.remove();
-        reject(e);
-      }
-    });
+      });
+    } catch (e) {
+      reject(e);
+    }
   });
 }
 
@@ -135,7 +157,7 @@ async function outputHtml(html, kind, size = {}) {
     await Qz.printHtml(cfg.qzPrinter, html, size);
     return;
   }
-  await printInIframe(html);
+  await printInPage(html);
 }
 
 function paperMm(paperWidth) {
@@ -176,7 +198,7 @@ export async function printReceipt(sale, opts = {}) {
   const showTaxInfo = cfg.showTaxInfoOnReceipt !== false;
 
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
-  if (printerCfg.connectionType === "escpos-usb" || printerCfg.connectionType === "escpos-serial") {
+  if (isRawReceiptPrinter(printerCfg)) {
     const bytes = buildReceiptEscPos(sale, {
       paperWidth, companyName, branchName, footerMessage, showTaxInfo,
       address: profile.address, taxNo: profile.taxNo, registrationNo: profile.registrationNo,
@@ -359,7 +381,7 @@ function parseLabelSize(sizeMm) {
 export async function printTestReceipt(opts = {}) {
   const paperWidth = opts.paperWidth === "58mm" ? "58mm" : "80mm";
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
-  if (printerCfg.connectionType === "escpos-usb" || printerCfg.connectionType === "escpos-serial") {
+  if (isRawReceiptPrinter(printerCfg)) {
     await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), buildTestSlipEscPos({ paperWidth, companyName: opts.companyName }));
     return;
   }
@@ -417,7 +439,7 @@ async function printRollDocument(title, body) {
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
   const html = buildDocument(title, body, rollPageCss(paperWidth));
   if (printerCfg.connectionType === "qz") await outputHtml(html, "receipt", { widthMm: paperMm(paperWidth) });
-  else await printInIframe(html);
+  else await printInPage(html);
 }
 
 /** Prints an A4-style day-closing report for a closed cash register session:

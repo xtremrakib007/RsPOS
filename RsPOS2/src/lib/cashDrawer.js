@@ -6,6 +6,7 @@
 //                       on Windows only if the printer uses the WinUSB driver)
 //   "serial"          — Web Serial (RS-232 / virtual COM / Bluetooth SPP)
 //   "qz"              — QZ Tray through the normal OS driver (best on Windows)
+//   "ble"             — a Bluetooth LE printer (Android phones/tablets)
 //   "same-as-receipt" — whatever direct connection the receipt printer uses
 //
 // kickDrawer() never throws: it resolves { ok, message } so a checkout can
@@ -13,6 +14,7 @@
 import * as RawPrinter from "./rawPrinter.js";
 import * as SerialPorts from "./serialPorts.js";
 import * as Qz from "./qzTray.js";
+import * as BlePrinter from "./blePrinter.js";
 import { drawerKickBytes } from "./escpos.js";
 
 export const DRAWER_ROLE = "drawer";
@@ -31,8 +33,9 @@ const LEGACY_STORAGE_KEY = "rspos.cashDrawer.device";
 
 /** True when this browser can reach a drawer over `connectionType`. */
 export function isSupported(connectionType = "usb") {
-  if (connectionType === "qz") return true; // QZ Tray is a local app, reachable from any browser
+  if (connectionType === "qz" || connectionType === "network") return true; // via QZ Tray, a local app
   if (connectionType === "serial") return SerialPorts.isSupported();
+  if (connectionType === "ble") return BlePrinter.isSupported();
   return RawPrinter.usbSupported();
 }
 
@@ -52,6 +55,7 @@ export function resolveTarget(drawerCfg = {}, receiptCfg = {}) {
       : { reason: "Choose the printer the drawer is wired to (QZ Tray)." };
   }
   if (type === "serial") return { target: { transport: "serial", role: DRAWER_ROLE, serial: drawerCfg.serial } };
+  if (type === "ble") return { target: { transport: "ble", role: DRAWER_ROLE } };
   return { target: { transport: "usb", role: DRAWER_ROLE } };
 }
 
@@ -61,7 +65,9 @@ export async function kickDrawer(drawerCfg = {}, receiptCfg = {}) {
     const { target, reason } = resolveTarget(drawerCfg, receiptCfg);
     if (!target) return { ok: false, message: reason };
     if (!isSupported(target.transport === "usb" ? "usb" : target.transport)) {
-      return { ok: false, message: target.transport === "serial" ? "This browser doesn't support Web Serial (use Chrome or Edge)." : "This browser doesn't support WebUSB (use Chrome or Edge)." };
+      return { ok: false, message: target.transport === "serial" ? "This browser doesn't support Web Serial (use Chrome or Edge)."
+        : target.transport === "ble" ? "This browser can't use Bluetooth printers (use Chrome)."
+        : "This browser doesn't support WebUSB (use Chrome or Edge)." };
     }
     await RawPrinter.sendRaw(target, drawerKickBytes(Number(drawerCfg.pin) || 0));
     return { ok: true, message: "Drawer opened." };
@@ -97,6 +103,11 @@ export function onDeviceChange(cb) {
   return () => { offUsb(); offSerial(); };
 }
 
+/** Opens the Bluetooth picker (from a click) for the drawer's printer. */
+export function connectBleDrawer() {
+  return BlePrinter.pairPrinter(DRAWER_ROLE);
+}
+
 /** Connection check without opening the drawer — used by the device card
  * status. { ok, message }; never throws. */
 export async function checkConnection(drawerCfg = {}, receiptCfg = {}) {
@@ -116,16 +127,11 @@ async function probe(drawerCfg, receiptCfg) {
       ? { ok: true, message: `QZ Tray ready — drawer via "${target.printerName}".` }
       : { ok: false, message: `Printer "${target.printerName}" isn't installed on this computer.` };
   }
-  if (target.transport === "serial") {
-    if (!SerialPorts.isSupported()) return { ok: false, message: "This browser doesn't support Web Serial (use Chrome or Edge)." };
-    const port = await SerialPorts.findPort(target.role);
-    return port
-      ? { ok: true, message: `Serial port ready (${SerialPorts.describePort(port)}).` }
-      : { ok: false, message: "No serial port chosen for the drawer yet — use Configure." };
+  if (target.transport === "ble") return BlePrinter.checkPrinter(target.role);
+  if (target.transport === "network") {
+    await Qz.connect();
+    return { ok: true, message: `QZ Tray ready — drawer via the network printer at ${target.host}:${target.port}.` };
   }
-  if (!RawPrinter.usbSupported()) return { ok: false, message: "This browser doesn't support WebUSB (use Chrome or Edge)." };
-  const device = await RawPrinter.findUsbDevice(target.role);
-  return device
-    ? { ok: true, message: `USB printer ready: ${device.productName || "USB printer"}.` }
-    : { ok: false, message: "No drawer printer connected yet — use Configure." };
+  if (target.transport === "serial") return RawPrinter.checkSerial(target.role, target.serial);
+  return RawPrinter.checkUsb(target.role);
 }

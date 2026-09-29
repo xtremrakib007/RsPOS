@@ -13,7 +13,8 @@ import { Session } from "../lib/session.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
-import { planStockChanges, stockVariantId } from "../lib/checkout.js";
+import { planStockChanges, stockVariantId, homeBranchFor } from "../lib/checkout.js";
+import { patchFor } from "../lib/stock.js";
 
 function ViewReturnModal({ r, onClose }) {
   return (
@@ -96,12 +97,16 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
         const supplierSnap = await tx.get(supplierRef);
 
         const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
-        const plan = planStockChanges(returnLines, dataById, -1);
+        const companySnap = await tx.get(TenantDB.doc(db, "companies", session.companyId));
+        const homeId = await homeBranchFor(session.companyId, companySnap.data() || {});
+        // Goods leave from the branch the PO was received into.
+        const fromBranch = selectedPo.branchId || session.branchId || null;
+        const plan = planStockChanges(returnLines, dataById, -1, { branchId: fromBranch, homeId });
         if (plan.insufficient.length) throw new Error("Can't return more than is in stock — " + plan.insufficient.join("; "));
         returnLines.forEach((l, i) => {
           if (!dataById.has(l.productId)) return;
           tx.set(TenantDB.doc(TenantDB.companyCollection("inventoryMovements")), {
-            companyId: session.companyId, branchId: session.branchId || null, productId: l.productId, variantId: stockVariantId(l),
+            companyId: session.companyId, branchId: fromBranch, productId: l.productId, variantId: stockVariantId(l),
             productName: l.name, type: "purchase_return", qtyChange: -l.qty, resultingStock: plan.resulting[i] ?? null,
             purchaseOrderId: selectedPo.id, createdAt: TenantDB.serverTimestamp(), createdBy: session.uid,
           });
@@ -109,10 +114,7 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
         productIds.forEach((id, i) => {
           const w = plan.work.get(id);
           if (!w) return;
-          const patch = { updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid };
-          if (w.touchedTop) patch.stockQty = w.stockQty;
-          if (w.touchedVariants) patch.variants = w.variants;
-          tx.update(productRefs[i], patch);
+          tx.update(productRefs[i], { ...patchFor(w), updatedAt: TenantDB.serverTimestamp(), updatedBy: session.uid });
         });
 
         if (supplierSnap.exists()) {
