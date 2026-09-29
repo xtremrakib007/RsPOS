@@ -13,28 +13,79 @@ import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { useSession } from "../lib/session.jsx";
 import { PROMO_TYPES, activePromotions } from "../lib/promotions.js";
 
-function ProductPicker({ productIds, setProductIds, products }) {
+function ProductPicker({ productIds, setProductIds, products = [] }) {
   const [search, setSearch] = useState("");
   const [showDropdown, setShowDropdown] = useState(false);
-  const hits = search.trim()
-    ? products.filter((p) => !productIds.includes(p.id) && (p.name.toLowerCase().includes(search.trim().toLowerCase()) || (p.sku || "").toLowerCase().includes(search.trim().toLowerCase()))).slice(0, 6)
-    : [];
-  const picked = productIds.map((id) => products.find((p) => p.id === id)).filter(Boolean);
+  const [hits, setHits] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [knownProducts, setKnownProducts] = useState(products);
+
+  useEffect(() => {
+    let cancelled = false;
+    const missing = productIds.filter((id) => !knownProducts.some((p) => p.id === id));
+    if (!missing.length) return undefined;
+    Promise.all(missing.map((id) => TenantDB.getDocById("products", id).catch(() => null))).then((rows) => {
+      if (cancelled) return;
+      const found = rows.filter(Boolean);
+      if (found.length) setKnownProducts((current) => {
+        const merged = new Map(current.map((p) => [p.id, p]));
+        found.forEach((p) => merged.set(p.id, p));
+        return Array.from(merged.values());
+      });
+    });
+    return () => { cancelled = true; };
+  }, [productIds, knownProducts]);
+
+  useEffect(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) {
+      setHits([]);
+      setLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const [byName, bySku] = await Promise.all([
+          TenantDB.prefixLookup("products", "name", term, 10),
+          TenantDB.prefixLookup("products", "sku", term, 10),
+        ]);
+        if (cancelled) return;
+        const merged = new Map([...byName, ...bySku].map((p) => [p.id, p]));
+        setHits(Array.from(merged.values()).filter((p) => !productIds.includes(p.id)).slice(0, 8));
+      } catch {
+        if (!cancelled) setHits([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 180);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [search, productIds]);
+
+  const picked = productIds.map((id) => knownProducts.find((p) => p.id === id)).filter(Boolean);
 
   return (
     <div>
       <div className="field" style={{ position: "relative" }}>
         <label>Products this promotion applies to</label>
         <input className="search-input mono" placeholder="Search product to add…" autoComplete="off" value={search}
+          onFocus={() => setShowDropdown(true)}
           onChange={(e) => { setSearch(e.target.value); setShowDropdown(true); }} />
         {showDropdown && search.trim() && (
           <div className="search-dropdown">
-            {hits.length ? hits.map((p) => (
-              <div className="search-dropdown-item" key={p.id} onClick={() => { setProductIds([...productIds, p.id]); setSearch(""); setShowDropdown(false); }}>
-                <div className="sdi-main"><div className="sdi-name">{p.name}</div><div className="sdi-meta">{p.sku || ""}</div></div>
-                <div className="sdi-side money">{fmtMoney(p.price)}</div>
-              </div>
-            )) : <div className="search-dropdown-empty">No matching products.</div>}
+            {loading ? <div className="search-dropdown-empty">Searching…</div> :
+              hits.length ? hits.map((p) => (
+                <div className="search-dropdown-item" key={p.id} onClick={() => {
+                  setProductIds([...productIds, p.id]);
+                  setKnownProducts((current) => current.some((x) => x.id === p.id) ? current : [...current, p]);
+                  setSearch("");
+                  setShowDropdown(false);
+                }}>
+                  <div className="sdi-main"><div className="sdi-name">{p.name}</div><div className="sdi-meta">{p.sku || ""}</div></div>
+                  <div className="sdi-side money">{fmtMoney(p.price)}</div>
+                </div>
+              )) : <div className="search-dropdown-empty">No matching products.</div>}
           </div>
         )}
       </div>
@@ -162,7 +213,6 @@ function PromotionsInner() {
   const isOwnerOrManager = session?.role === "owner" || session?.role === "manager";
 
   useEffect(() => TenantDB.watchDocs("promotions", [TenantDB.orderBy("name")], setPromotions), []);
-  useEffect(() => { TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts).catch(() => setProducts([])); }, []);
 
   async function remove(id) {
     if (!confirm("Delete this promotion? This cannot be undone.")) return;
