@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { writeBatch, serverTimestamp, doc, getDoc, runTransaction } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
+import { Link } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
@@ -295,6 +296,12 @@ function ProductEditor({ product, products, suppliers, onClose }) {
             : <div className="field"><label>Stock (all branches)</label><input value={stockQty} disabled title="Change stock from Inventory (adjust or transfer)" /></div>)
           : <div className="field"><label>Stock</label><input value="tracked per variant below" disabled /></div>}
       </div>
+      {!isNew && (
+        <p className="hint" style={{ marginTop: -4 }}>
+          Stock is kept per branch and changed with a reason, so it isn't typed here.{" "}
+          <Link to={`/inventory?adjust=${product.id}`}>Adjust stock</Link> (or receive a purchase order / do a stock take).
+        </p>
+      )}
       <div className="checkbox-row"><input type="checkbox" id="pe-quick" checked={quickKey} onChange={(e) => setQuickKey(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-quick">Show as a quick button on the till (items without a barcode)</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-open" checked={openPrice} onChange={(e) => setOpenPrice(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-open">Open price — the cashier keys in the price each time</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-track-serials" checked={trackSerials} onChange={(e) => setTrackSerials(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-track-serials">Track by serial number (Inventory &gt; Serials)</label></div>
