@@ -10,7 +10,7 @@ import { Session } from "./session.jsx";
 import { cacheKey, cachedList, invalidatePath, shareWatch } from "./firestoreCache.js";
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
-  onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, serverTimestamp,
+  onSnapshot, query, where as fsWhere, orderBy as fsOrderBy, limit as fsLimit, startAfter as fsStartAfter, serverTimestamp,
   runTransaction, increment,
 } from "firebase/firestore";
 
@@ -30,6 +30,9 @@ function orderBy(fieldPath, directionStr) {
 }
 function limit(n) {
   return keyed(fsLimit(n), `limit:${n}`);
+}
+function startAfter(cursor) {
+  return keyed(fsStartAfter(cursor), `startAfter:${cursor?.id || "unknown"}`);
 }
 function constraintsKey(constraints = []) {
   return constraints.map((c) => constraintKeys.get(c) || String(c)).join("|");
@@ -128,6 +131,20 @@ async function listDocs(path, constraints = []) {
   });
 }
 
+/** Cursor-paginated one-shot list. Uses startAfter rather than offsets so Firestore does not read skipped pages. */
+async function listPage(path, constraints = [], pageSize = 100, cursor = null) {
+  const companyId = requireCompanyId();
+  const base = cursor ? [...constraints, startAfter(cursor)] : constraints;
+  const q = query(companyCollection(path), ...base, fsLimit(pageSize));
+  const snap = await getDocs(q);
+  return {
+    rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : null,
+    hasMore: snap.docs.length === pageSize,
+    companyId,
+  };
+}
+
 /** Realtime subscription — served from Firestore's IndexedDB cache instantly
  * when offline, per SRS 2.3. Returns an unsubscribe function. Pair with a
  * useEffect in components (see hooks in lib/useTenantDocs.js in a later
@@ -158,6 +175,6 @@ export const TenantDB = {
   createDoc, updateDocById, deleteDocById, getDocById, listDocs, watchDocs,
   // re-exported so feature modules build constraints without importing the
   // Firestore SDK directly (keeps the SDK import surface to this one file)
-  where, orderBy, limit, serverTimestamp, runTransaction, increment,
+  where, orderBy, limit, startAfter, listPage, serverTimestamp, runTransaction, increment,
   doc, collection: companyCollection,
 };
