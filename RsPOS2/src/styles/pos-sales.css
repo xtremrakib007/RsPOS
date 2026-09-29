@@ -445,3 +445,126 @@
   .pos-sales .ps-action-tile { min-height:70px; border-radius:11px; }
   .pos-sales .ps-total-box { border-radius:13px; }
 }
+
+
+/* ==========================================================================
+   MODERN POS REDESIGN — v2
+   ========================================================================== */
+.pos-sales {
+  gap:16px;
+  color:#17231f;
+}
+.pos-sales .ps-main-grid { gap:16px; }
+.pos-sales .ps-cart-panel,
+.pos-sales .ps-side-panel {
+  background:#fff;
+  border:1px solid #e3ebe7;
+  border-radius:18px;
+  box-shadow:0 8px 28px rgba(15,23,42,.055);
+}
+.pos-sales .ps-cart-panel { padding:18px; }
+.pos-sales .ps-side-panel { padding:14px; }
+.pos-sales .ps-search-row { gap:10px; }
+.pos-sales .ps-search-wrap {
+  background:#f8fbfa;
+  border:1px solid #dce7e3;
+  border-radius:13px;
+  box-shadow:inset 0 1px 2px rgba(15,23,42,.025);
+}
+.pos-sales .ps-search-wrap:focus-within {
+  border-color:#19a282;
+  box-shadow:0 0 0 4px rgba(25,162,130,.09);
+}
+.pos-sales .ps-search-wrap input {
+  background:transparent;
+  border:0;
+  box-shadow:none;
+}
+.pos-sales table.ps-cart-table thead th {
+  background:#f0f8f5;
+  color:#18725e;
+  border-bottom:1px solid #dbeae5;
+  font-size:10px;
+  text-transform:uppercase;
+  letter-spacing:.07em;
+}
+.pos-sales table.ps-cart-table tbody tr:hover { background:#f5faf8; }
+.pos-sales .ps-action-grid { gap:10px; }
+.pos-sales .ps-action-tile {
+  min-height:88px;
+  padding:12px 6px;
+  border:1px solid #dfe8e4;
+  border-radius:14px;
+  background:#fff;
+  box-shadow:0 3px 10px rgba(15,23,42,.045);
+  font-size:12px;
+}
+.pos-sales .ps-action-tile .ico {
+  width:36px;height:36px;
+  display:flex;align-items:center;justify-content:center;
+  border-radius:11px;
+  background:#eaf7f3;
+  color:#0d8067;
+}
+.pos-sales .ps-action-tile:hover {
+  background:#f5fbf9;
+  border-color:#8fd1bf;
+  box-shadow:0 10px 22px rgba(15,23,42,.08);
+  transform:translateY(-2px);
+}
+.pos-sales .ps-action-tile.active {
+  background:#e8f7f2;
+  border-color:#18a181;
+  box-shadow:inset 0 0 0 1px #18a181,0 8px 18px rgba(24,161,129,.10);
+}
+.pos-sales .ps-key {
+  min-height:52px;
+  border:1px solid #dfe8e4;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:0 2px 7px rgba(15,23,42,.045);
+}
+.pos-sales .ps-key:hover { border-color:#9bd4c5; background:#f2faf7; }
+.pos-sales .ps-totals-card {
+  background:#fff;
+  border:1px solid #e2ebe7;
+  border-radius:15px;
+  box-shadow:0 5px 18px rgba(15,23,42,.05);
+}
+.pos-sales .ps-total-box {
+  min-width:210px;
+  border:1px solid #079675;
+  border-radius:15px;
+  background:linear-gradient(135deg,#e9f9f4 0%,#d5f0e8 100%);
+  box-shadow:0 8px 24px rgba(7,150,117,.15);
+}
+.pos-sales .ps-total-box .ps-total-label { color:#197461; font-weight:700; }
+.pos-sales .ps-total-box .ps-total-value {
+  color:#075c4c;
+  font-size:30px;
+  letter-spacing:-.04em;
+}
+.pos-sales .ps-meta-strip {
+  border:1px solid #e2ebe7;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:0 3px 12px rgba(15,23,42,.035);
+}
+.quick-key {
+  border:1px solid #e0e9e5;
+  border-radius:14px;
+  background:#fff;
+  box-shadow:0 3px 10px rgba(15,23,42,.04);
+}
+.quick-key:hover {
+  border-color:#8fcfbd;
+  background:#f7fcfa;
+  box-shadow:0 9px 20px rgba(15,23,42,.08);
+  transform:translateY(-2px);
+}
+@media (max-width:600px) {
+  .pos-sales .ps-cart-panel,.pos-sales .ps-side-panel { border-radius:14px; }
+  .pos-sales .ps-action-tile { min-height:74px; padding:9px 3px; }
+  .pos-sales .ps-action-tile .ico { width:31px;height:31px; }
+  .pos-sales .ps-total-box .ps-total-value { font-size:24px; }
+}
