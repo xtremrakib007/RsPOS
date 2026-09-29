@@ -20,7 +20,7 @@ import { db, storage } from "../firebase.js";
 import { Link } from "react-router-dom";
 import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js";
 import { resolveCompanyTax } from "../lib/taxEngine.js";
-import { saveEinvoiceCredentials } from "../lib/einvoice.js";
+import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
 const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
@@ -252,6 +252,18 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
   const [idValue, setIdValue] = useState(company.einvoice?.idValue || "");
   const [msicCode, setMsicCode] = useState(company.einvoice?.msicCode || "");
   const [environment, setEnvironment] = useState(company.einvoice?.environment || "sandbox");
+  const [extra, setExtra] = useState(() => ({
+    msicDescription: company.einvoice?.msicDescription || "",
+    sstNo: company.einvoice?.sstNo || company.taxNo || "",
+    addressLine: company.einvoice?.addressLine || company.address || "",
+    city: company.einvoice?.city || "",
+    postcode: company.einvoice?.postcode || "",
+    state: company.einvoice?.state || "",
+    email: company.einvoice?.email || company.email || "",
+    phone: company.einvoice?.phone || company.phone || "",
+    qrOnReceipt: company.einvoice?.qrOnReceipt !== false,
+  }));
+  const setX = (patch) => setExtra((x) => ({ ...x, ...patch }));
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [clientId, setClientId] = useState("");
@@ -262,7 +274,8 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
   async function saveProfile() {
     setSavingProfile(true);
     try {
-      const einvoice = { ...(company.einvoice || {}), enabled, tin: tin.trim(), idType, idValue: idValue.trim(), msicCode: msicCode.trim(), environment };
+      const trimmed = Object.fromEntries(Object.entries(extra).map(([k, val]) => [k, typeof val === "string" ? val.trim() : val]));
+      const einvoice = { ...(company.einvoice || {}), ...trimmed, enabled, tin: tin.trim().toUpperCase(), idType, idValue: idValue.trim(), msicCode: msicCode.trim(), environment };
       await updateDoc(doc(db, "companies", session.companyId), { einvoice });
       setCompany((c) => ({ ...c, einvoice }));
       toast.ok("E-Invoice settings saved");
@@ -292,14 +305,19 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
     <div className="card" style={{ maxWidth: 620 }}>
       <h2>E-Invoice (LHDN / MyInvois)</h2>
       <p className="hint">
-        When enabled, every completed sale is submitted to LHDN's MyInvois system for e-Invoice validation — see Order History
-        for each sale's status and to retry a rejected one. <strong>Digital signature is not wired up yet</strong> (a real
-        production submission needs a certificate issued by IRBM) — see EINVOICE_SST_UPDATE.md before switching Environment to
-        Production. Sandbox accepts unsigned submissions and is safe to test against now.
+        With e-Invoice on, walk-in sales go into one <strong>consolidated e-Invoice per month</strong> (E-Invoice page, due within
+        7 days after the month ends), and a customer who needs their own e-Invoice requests it by scanning the QR on their
+        receipt, or at the counter from Order History. The MyInvois API is optional — without it you submit in the MyInvois
+        Portal and record it in the app. Test in Sandbox first; documents are sent as version 1.0 (unsigned) — see
+        EINVOICE_SST_UPDATE.md.
       </p>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "10px 0" }}>
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        <span>Submit sales to LHDN e-Invoice</span>
+        <span>This business issues LHDN e-Invoices</span>
+      </label>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "10px 0" }}>
+        <input type="checkbox" checked={extra.qrOnReceipt} onChange={(e) => setX({ qrOnReceipt: e.target.checked })} />
+        <span>Print a "Request e-Invoice" QR code on receipts</span>
       </label>
       <div className="field-row">
         <div className="field"><label>Environment</label>
@@ -321,7 +339,26 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
           </select>
         </div>
       </div>
-      <div className="field"><label>{idType === "BRN" ? "Business Registration No." : "ID value"}</label><input value={idValue} onChange={(e) => setIdValue(e.target.value)} /></div>
+      <div className="field-row">
+        <div className="field"><label>{idType === "BRN" ? "Business Registration No." : "ID value"}</label><input value={idValue} onChange={(e) => setIdValue(e.target.value)} /></div>
+        <div className="field"><label>SST registration no. <span className="hint">— if registered</span></label><input value={extra.sstNo} onChange={(e) => setX({ sstNo: e.target.value })} /></div>
+      </div>
+      <div className="field"><label>Business activity description <span className="hint">— for the MSIC code</span></label><input value={extra.msicDescription} placeholder="e.g. Retail sale in non-specialized stores" onChange={(e) => setX({ msicDescription: e.target.value })} /></div>
+      <div className="field"><label>Address (as registered)</label><input value={extra.addressLine} onChange={(e) => setX({ addressLine: e.target.value })} /></div>
+      <div className="field-row">
+        <div className="field"><label>City</label><input value={extra.city} onChange={(e) => setX({ city: e.target.value })} /></div>
+        <div className="field"><label>Postcode</label><input value={extra.postcode} inputMode="numeric" maxLength={5} onChange={(e) => setX({ postcode: e.target.value.replace(/\D/g, "") })} /></div>
+        <div className="field"><label>State</label>
+          <select value={extra.state} onChange={(e) => setX({ state: e.target.value })}>
+            <option value="">Choose…</option>
+            {MY_STATES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field"><label>Email</label><input type="email" value={extra.email} onChange={(e) => setX({ email: e.target.value })} /></div>
+        <div className="field"><label>Phone</label><input type="tel" value={extra.phone} onChange={(e) => setX({ phone: e.target.value })} /></div>
+      </div>
       <button className="btn btn-primary btn-block" type="button" disabled={savingProfile} onClick={saveProfile} style={{ marginTop: 8 }}>{savingProfile ? "Saving…" : "Save e-Invoice settings"}</button>
 
       <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0" }}></div>

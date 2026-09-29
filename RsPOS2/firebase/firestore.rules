@@ -370,6 +370,15 @@ service cloud.firestore {
         allow delete: if false; // sales are never hard-deleted, only refunded
       }
 
+      // One doc per month (YYYY-MM): the consolidated e-invoice sent to
+      // LHDN. Written by the consolidateEInvoices Cloud Function, or by an
+      // owner/manager recording a submission made in the MyInvois Portal.
+      match /einvoiceConsolidations/{month} {
+        allow read: if isMember(companyId);
+        allow create, update: if isOwnerOrManager(companyId);
+        allow delete: if false;
+      }
+
       // Small counter docs (currently just counters/sales) used to hand out
       // short, sequential, human-typeable receipt numbers atomically inside
       // checkout.js's transaction — not stamped like a normal doc (it's a

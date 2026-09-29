@@ -97,6 +97,72 @@ rest of this project's update docs use.
   default codebase) and a functions emulator port, so `firebase emulators:start`
   picks the new functions up alongside the existing ones.
 
+## Follow-up — monthly consolidated e-Invoice + receipt QR requests
+
+The first version submitted **every** sale to LHDN on its own. That's not
+how a retail POS is meant to work under LHDN's rules, and it would hit
+rate limits on a busy till. Sales now flow like this:
+
+| `einvoiceStatus` | Meaning |
+|---|---|
+| `not_required` | e-Invoice was off when the sale was made |
+| `pending` | walk-in sale — goes into the month's **consolidated** e-Invoice |
+| `requested` | the customer asked for their own e-Invoice; not accepted by LHDN yet |
+| `submitted` / `validated` / `rejected` | the customer's own e-Invoice at LHDN |
+| `consolidated` | included in a monthly consolidated e-Invoice |
+
+- **Receipt QR.** With e-Invoice on, each sale gets a random
+  `einvoiceToken` and the receipt (browser print and direct ESC/POS, which
+  prints a native printer QR) carries a *"Need an e-Invoice? Scan to
+  request"* QR code → `/e-invoice?c=…&s=…&t=…`. That public page
+  (`src/pages/EInvoiceRequest.jsx`, no sign-in) shows the receipt and a
+  buyer form (name, MyKad/passport/BRN, TIN, SST no., address, email,
+  phone). The `einvoiceRequest` callable checks the token, validates the
+  details, and — when the company has MyInvois API credentials — issues
+  the customer's e-Invoice straight away. Individuals without a TIN use
+  LHDN's general TIN `EI00000000010` with their MyKad/passport number.
+  Once a receipt is in a consolidated e-Invoice the page says so instead.
+  Toggle: Settings → E-Invoice → "Print a Request e-Invoice QR code".
+- **At the counter.** Order History → a sale → *Customer wants an
+  e-Invoice* takes the same details (`submitEInvoice` with `buyer`).
+- **E-Invoice page** (`/einvoice`, Accounting menu; owner, manager,
+  accountant, auditor):
+  - *Monthly consolidated*: pick a month; it shows the receipts to
+    consolidate (net of refunds; receipts refunded in full are left out),
+    amount before tax, tax, total, the due date (7 days after month end)
+    and any customer requests from that month still outstanding (those are
+    **not** consolidated). **Submit to LHDN** (`consolidateEInvoices`)
+    sends one consolidated document per 300 receipts — buyer *General
+    Public* / `EI00000000010`, classification `004`, one line per receipt,
+    invoice period = the month — and marks the receipts `consolidated`.
+    The month's record lives in `companies/{id}/einvoiceConsolidations/{YYYY-MM}`.
+    **Check status with LHDN** (`checkEInvoiceStatus`) reads validation
+    results; a document LHDN rejects puts its receipts back to `pending`
+    so the month can be resubmitted (it gets the next number,
+    `CONS-YYYYMM-02`). A month can only be submitted after it has ended.
+  - *Without the API*: **Download CSV** gives the figures; submit the
+    consolidated e-Invoice in the MyInvois Portal and use **Record MyInvois
+    Portal submission** with the UUID it gives you.
+  - *Customer requests*: everyone waiting for their own e-Invoice, with
+    their details, **Send to LHDN / Retry / Check status**, or record one
+    issued in the Portal by its UUID.
+- **Supplier details.** Settings → E-Invoice now also takes the SST no.,
+  business activity description, registered address, city, postcode,
+  state, email and phone that LHDN's supplier block needs.
+- **Rules.** `einvoiceConsolidations` is readable by members and writable
+  by owner/manager (for Portal records); the Cloud Functions write it for
+  API submissions.
+- **Tested** against the emulators with a fake MyInvois server that
+  re-checks each document's hash and arithmetic (line sums, tax subtotals,
+  inclusive/payable amounts): QR on the receipt, customer request with
+  bad and good details, wrong token refused, counter request for a
+  business buyer, month preview with a part-refunded and a fully refunded
+  receipt, consolidated submission and validation, rejection → resubmit,
+  Portal record + CSV, ESC/POS QR bytes, cashier blocked from writing a
+  consolidation record — 28/28. Invoice maths with mixed Sales Tax /
+  Service Tax / exempt lines, a promotion and a loyalty reward also
+  checked separately.
+
 ## Why a Cloud Function
 
 Every other feature in this app is client-only — the SRS's explicit
@@ -153,16 +219,15 @@ actual field requirements, not a certified-complete implementation.
   validated document within 72 hours, and a buyer to reject one — neither
   is wired up. A refund processed through `Refunds.jsx` today has no
   effect on that sale's e-Invoice status; the two aren't linked yet.
-- **Async validation polling.** The current flow treats MyInvois's
-  synchronous submission response as final (`submitted` if accepted,
-  `rejected` if not). LHDN's actual validation can complete asynchronously
-  after submission — a scheduled Cloud Function polling submission status
-  and flipping `submitted` → `validated` would close this gap; not built.
-- **Consolidated e-Invoice for B2C.** Small, frequent walk-in sales are
-  typically batched into one periodic consolidated e-Invoice rather than
-  submitted individually — this delivery submits every sale on its own,
-  which will hit LHDN's rate limits fast for a busy till. Worth revisiting
-  before enabling this for a high-volume retail company.
+- **Automatic validation polling.** Validation results are read when
+  someone presses *Check status with LHDN* (E-Invoice page) or reopens the
+  receipt QR link — there's no scheduled job doing it in the background.
+- **Refunds after a month is consolidated.** A refund made after its sale
+  went into a consolidated e-Invoice isn't turned into an LHDN refund
+  note; record it in the MyInvois Portal.
+- **Industries that may not consolidate** (e.g. cars, luxury goods and
+  jewellery, construction materials) must issue every sale individually —
+  use the counter request for every sale, or don't use consolidation.
 - **Reports.jsx tax tab** only breaks out Sales Tax vs Service Tax totals
   — it doesn't yet cross-reference e-Invoice status (e.g., "tax collected
   on sales still pending submission"). Reasonable next addition, not
@@ -170,7 +235,9 @@ actual field requirements, not a certified-complete implementation.
 
 ## Before you deploy
 
-1. `cd functions && npm install`, then `firebase deploy --only functions,firestore:rules`
+1. `cd functions && npm install`, then `firebase deploy --only functions,firestore:rules,hosting`
+   (the receipt QR page and the E-Invoice page need the new callables:
+   `einvoiceRequest`, `consolidateEInvoices`, `checkEInvoiceStatus`)
    (functions and rules together — the rules change is what makes
    `private/einvoice` actually private, and functions is what writes to
    it).

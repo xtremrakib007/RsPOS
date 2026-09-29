@@ -34,6 +34,7 @@ import { NO_BRANCH, resolveHomeBranchId, workingCopy, workingQty, applyDelta, pa
 import { getOpenTill } from "./tillGuard.jsx";
 import { getTerminalId } from "./terminal.js";
 import { planRefund, refundableLines } from "./saleMath.js";
+import { newEinvoiceToken } from "./einvoice.js";
 
 /** The product variant a cart line draws stock from, or null for the
  * product's own stock. Weight-label lines carry a synthetic "wb-…" id
@@ -203,6 +204,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
   // auto-id. Kept as its own counters/sales doc (not "count existing
   // sales") so it stays correct even after refunds or deletions.
   const counterRef = TenantDB.companyDoc("counters", "sales");
+  const einvoiceToken = companyData.einvoice?.enabled ? newEinvoiceToken() : null;
 
   const saleLines = lines.map((l, i) => ({
     productId: l.productId, variantId: l.variantId || null, name: l.name,
@@ -256,6 +258,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
     // this company — see src/lib/einvoice.js / EINVOICE_SST_UPDATE.md.
     // Submission is a separate, retryable step, never part of this write.
     einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
+    // Secret printed inside the receipt's "request e-Invoice" QR link.
+    einvoiceToken,
     status: "completed",
     createdAt: serverTimestamp(),
     createdBy: session.uid,
@@ -408,6 +412,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     splits: payment.splits ?? null, ...tillFields, offline: result.offline,
     paymentReference: payment.paymentReference ?? null, createdAt: Date.now(),
     einvoiceStatus: companyData.einvoice?.enabled ? "pending" : "not_required",
+    einvoiceToken,
   };
 
   Cart.clear();
