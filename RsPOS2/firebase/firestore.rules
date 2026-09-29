@@ -236,6 +236,21 @@ service cloud.firestore {
       // current data model, cannot yet) move a number from one branch's
       // bucket to another's, because there are no separate per-branch
       // buckets to move between.
+      // Stock takes (Inventory → Stock take): a header doc plus one small
+      // doc per counted item. Posting adjusts stock through the normal
+      // product/inventoryMovements writes.
+      match /stockTakes/{takeId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'auditor', 'viewer']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && preservesAuditFields();
+        allow delete: if false;
+        match /lines/{lineId} {
+          allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'auditor', 'viewer']);
+          allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+            get(/databases/$(database)/documents/companies/$(companyId)/stockTakes/$(takeId)).data.status == 'counting';
+        }
+      }
+
       match /stockTransfers/{transferId} {
         allow read: if isMember(companyId);
         allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);

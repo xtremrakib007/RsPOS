@@ -20,6 +20,7 @@ import { completeCheckout } from "../lib/checkout.js";
 import { printReceipt } from "../lib/print.js";
 import { HardwareManager } from "../lib/hardwareManager.js";
 import { QrInline } from "../lib/qrInline.jsx";
+import { applyCashRounding } from "../lib/rounding.js";
 
 const METHODS = [
   { id: "cash", label: "Cash" },
@@ -46,7 +47,7 @@ function FastPath({ method, total, onExactCash, submitting }) {
   return null;
 }
 
-export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards, customerId, customers, onClose }) {
+export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = false, promotions, rewards, customerId, customers, onClose }) {
   const toast = useToast();
   const { session } = useSession();
   const [couponInput, setCouponInput] = useState(Cart.getState().couponCode || "");
@@ -63,7 +64,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards
   const redeemableRewards = (rewards || []).filter((r) => r.pointsCost <= customerPoints);
   const redeemedReward = redeemedRewardId ? (rewards || []).find((r) => r.id === redeemedRewardId) : null;
   const redemptionDiscount = redeemedReward ? Math.min(Number(redeemedReward.discountAmount || 0), totalBeforeRedemption) : 0;
-  const total = +(totalBeforeRedemption - redemptionDiscount).toFixed(2);
+  const exactTotal = +(totalBeforeRedemption - redemptionDiscount).toFixed(2);
 
   function applyCoupon() {
     const code = couponInput.trim();
@@ -81,6 +82,8 @@ export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards
   }
 
   const [payMethod, setPayMethod] = useState(customerId ? "credit" : "cash");
+  // What's actually due for the chosen method: cash is rounded to 5 sen.
+  const { total, roundingAdj } = applyCashRounding(exactTotal, payMethod, cashRounding);
   const [cashGiven, setCashGiven] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [splits, setSplits] = useState([{ method: "cash", amount: 0 }, { method: "card", amount: 0 }]);
@@ -180,6 +183,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, promotions, rewards
           {salesTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Sales Tax</span><span className="money">{fmtMoney(salesTax)}</span></div>}
           {serviceTax > 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Service Tax</span><span className="money">{fmtMoney(serviceTax)}</span></div>}
           {redeemedReward && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ok, #2e7d32)", fontSize: 12 }}><span>{redeemedReward.name} ({redeemedReward.pointsCost} pts)</span><span className="money">-{fmtMoney(redemptionDiscount)}</span></div>}
+          {roundingAdj !== 0 && <div style={{ display: "flex", justifyContent: "space-between", color: "var(--ink-soft)", fontSize: 12 }}><span>Rounding Adj.</span><span className="money">{roundingAdj > 0 ? "+" : "-"}{fmtMoney(Math.abs(roundingAdj))}</span></div>}
           <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 20, marginTop: 6 }}><span>Total due</span><span className="money">{fmtMoney(total)}</span></div>
           {customer && <p className="hint" style={{ marginTop: 10 }}>Customer: <strong>{customer.name}</strong> — {customerPoints} pts</p>}
           {customer && redeemableRewards.length > 0 && (

@@ -240,6 +240,7 @@ export async function printReceipt(sale, opts = {}) {
       ${sale.taxBreakdown?.serviceTax ? `<div class="row"><span>Service Tax</span><span>${fmtMoney(sale.taxBreakdown.serviceTax)}</span></div>` : ""}
       ${!sale.taxBreakdown && sale.tax ? `<div class="row"><span>Tax</span><span>${fmtMoney(sale.tax)}</span></div>` : ""}
       ${sale.redeemedReward ? `<div class="row"><span>${escapeHtml(sale.redeemedReward.name)} (${sale.redeemedReward.pointsCost} pts)</span><span>-${fmtMoney(sale.redeemedReward.discountAmount)}</span></div>` : ""}
+      ${Number(sale.roundingAdj) ? `<div class="row"><span>Rounding Adj.</span><span>${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}</span></div>` : ""}
       <div class="row bold" style="font-size:14px"><span>Total</span><span>${fmtMoney(sale.total)}</span></div>
       ${payments}
       ${sale.paymentReference ? `<div class="row"><span>Ref</span><span>${escapeHtml(sale.paymentReference)}</span></div>` : ""}
@@ -293,6 +294,7 @@ function buildReceiptText(sale, opts = {}) {
   if (sale.taxBreakdown?.serviceTax) parts.push(`Service Tax: ${fmtMoney(sale.taxBreakdown.serviceTax)}`);
   if (!sale.taxBreakdown && sale.tax) parts.push(`Tax: ${fmtMoney(sale.tax)}`);
   if (sale.redeemedReward) parts.push(`${sale.redeemedReward.name} (${sale.redeemedReward.pointsCost} pts): -${fmtMoney(sale.redeemedReward.discountAmount)}`);
+  if (Number(sale.roundingAdj)) parts.push(`Rounding Adj.: ${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}`);
   parts.push(`*Total: ${fmtMoney(sale.total)}*`);
   parts.push(`Payment: ${(sale.paymentMethod || "").toUpperCase()}`);
   if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) {
@@ -494,6 +496,7 @@ export async function printDayClosingReport(session, meta = {}) {
         ? Object.entries(salesByMethod).map(([m, v]) => `<div class="row"><span>${m.toUpperCase()}</span><span>${fmtMoney(v)}</span></div>`).join("")
         : `<div class="row"><span style="color:#888">No sales this session</span></div>`}
       <div class="row bold"><span>Total sales</span><span>${fmtMoney(salesTotal)}</span></div>
+      ${Number(meta.roundingTotal) ? `<div class="row"><span>incl. cash rounding adj.</span><span>${fmtMoney(meta.roundingTotal)}</span></div>` : ""}
       <div class="rule"></div>
       <div class="row bold">Cash in</div>${movementRows(cashIn)}
       <div class="row bold">Cash out</div>${movementRows(cashOut)}
@@ -549,6 +552,7 @@ export async function printShiftReadingReport(session, meta = {}) {
         ? Object.entries(salesByMethod).map(([m, v]) => `<div class="row"><span>${m.toUpperCase()}</span><span>${fmtMoney(v)}</span></div>`).join("")
         : `<div class="row"><span style="color:#888">No sales yet this session</span></div>`}
       <div class="row bold"><span>Total sales</span><span>${fmtMoney(salesTotal)}</span></div>
+      ${Number(meta.roundingTotal) ? `<div class="row"><span>incl. cash rounding adj.</span><span>${fmtMoney(meta.roundingTotal)}</span></div>` : ""}
       <div class="rule"></div>
       <div class="row"><span>Opening float</span><span>${fmtMoney(session.openingFloat)}</span></div>
       <div class="row bold">Cash in</div>${movementRows(cashIn)}

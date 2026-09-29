@@ -126,6 +126,14 @@ export function planRefund(sale, selections) {
     });
   }
 
+  // A sale paid in rounded cash gets its cash back in 5-sen steps too
+  // (the closing refund already lands on a rounded amount).
+  if (!closesSale && sale.roundingAdj != null && byMethod.cash) {
+    const rounded = Math.min(net.cash, Math.round(Math.round(byMethod.cash * 100) / 5) * 5 / 100);
+    amount = r2(amount + rounded - byMethod.cash);
+    byMethod.cash = rounded;
+  }
+
   const earned = Number(sale.pointsAwarded || 0);
   const alreadyReversed = Number(sale.refundedPoints || 0);
   const pointsToReverse = closesSale

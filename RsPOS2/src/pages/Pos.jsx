@@ -33,12 +33,14 @@ import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
 import { Cart, useCart } from "../lib/cart.jsx";
 import { creditStatus, wouldExceed, RequestIncreaseModal } from "../lib/creditLimit.jsx";
 import { computeTax, resolveCompanyTax } from "../lib/taxEngine.js";
-import { resolveUnitPrice } from "../lib/pricing.js";
+import { basePriceFor, resolveUnitPrice } from "../lib/pricing.js";
+import { findByBarcode, sellUnits, isUnitLineId } from "../lib/catalog.js";
 import { computeApplicablePromotions, linesWithPromotions } from "../lib/promotions.js";
 import { useSession } from "../lib/session.jsx";
 import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
+import { cashRoundingOn } from "../lib/rounding.js";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
@@ -88,6 +90,7 @@ function matchProducts(products, term) {
     p.name.toLowerCase().includes(t) ||
     (p.sku || "").toLowerCase().includes(t) ||
     (p.barcode || "").toLowerCase().includes(t) ||
+    (p.altBarcodes || []).some((b) => b.toLowerCase().includes(t)) ||
     (p.variants || []).some((v) => (v.barcode || "").toLowerCase().includes(t))
   ).slice(0, MAX_PRODUCT_RESULTS);
 }
@@ -101,22 +104,6 @@ function matchCustomers(customers, term) {
 
 /** Same barcode, allowing for UPC-A (12 digits) vs EAN-13 (13 digits,
  * leading 0) — scanners can be set to send either for the same symbol. */
-function sameBarcode(stored, scanned) {
-  if (!stored || !scanned) return false;
-  if (stored === scanned) return true;
-  return /^\d{12,13}$/.test(stored) && /^\d{12,13}$/.test(scanned)
-    && stored.padStart(13, "0") === scanned.padStart(13, "0");
-}
-
-function findByBarcode(products, code) {
-  for (const p of products) {
-    if (sameBarcode(p.barcode, code)) return { product: p, variant: null };
-    const v = (p.variants || []).find((x) => sameBarcode(x.barcode, code));
-    if (v) return { product: p, variant: v };
-  }
-  return null;
-}
-
 /** Matches a scanned code against a customer's phone, their auto-issued
  * QR/barcode, or their sequential customer code (C-000001…) — every
  * customer gets one of these the moment they're created (see
@@ -134,6 +121,26 @@ function VariantPickerModal({ product, onPick, onClose }) {
         {product.variants.map((v) => (
           <button key={v.id} className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(v)}>
             <span>{v.label}</span><span className="money">{fmtMoney(v.priceOverride ?? product.price)}</span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Selling unit picker (piece / pack / carton) ------------------------
+
+function UnitPickerModal({ product, customer, onPick, onClose }) {
+  const units = sellUnits(product);
+  return (
+    <Modal title={`Sell ${product.name} by…`} onClose={onClose}>
+      <div className="grid grid-2">
+        <button className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(null)}>
+          <span>1 {product.unit || "pcs"}</span><span className="money">{fmtMoney(resolveUnitPrice({ product, customer }))}</span>
+        </button>
+        {units.map((u) => (
+          <button key={u.id} className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(u)}>
+            <span>{u.name} ({Number(u.factor)} {product.unit || "pcs"})</span><span className="money">{fmtMoney(resolveUnitPrice({ product, customer, unit: u }))}</span>
           </button>
         ))}
       </div>
@@ -201,7 +208,8 @@ function PriceCheckerModal({ products, onClose }) {
     const byBarcode = findByBarcode(products, term);
     const hit = byBarcode ? byBarcode.product : matchProducts(products, term)[0];
     const variant = byBarcode ? byBarcode.variant : null;
-    return hit ? { hit, variant } : { hit: null };
+    const unit = byBarcode ? byBarcode.unit : null;
+    return hit ? { hit, variant, unit } : { hit: null };
   }, [term, products]);
 
   return (
@@ -215,9 +223,16 @@ function PriceCheckerModal({ products, onClose }) {
         {term && !result?.hit && <p className="hint">No product matches "{term}".</p>}
         {result?.hit && (
           <div className="stat">
-            <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}</div>
-            <div className="stat-value money">{fmtMoney(result.variant?.priceOverride ?? result.hit.price)}</div>
-            <div className="stat-sub">{result.variant ? variantStock(result.hit, result.variant) : totalStock(result.hit)} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+            <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}{result.unit ? ` — ${result.unit.name} (${Number(result.unit.factor)})` : ""}</div>
+            <div className="stat-value money">{fmtMoney(resolveUnitPrice({ product: result.hit, variant: result.variant, unit: result.unit }))}</div>
+            <div className="stat-sub">{result.variant ? variantStock(result.hit, result.variant) : totalStock(result.hit)} {result.hit.unit || "pcs"} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+            {!result.variant && (
+              <div className="hint" style={{ marginTop: 6 }}>
+                {sellUnits(result.hit).map((u) => <div key={u.id}>{u.name} ({Number(u.factor)}): {fmtMoney(resolveUnitPrice({ product: result.hit, unit: u }))}</div>)}
+                {["memberPrice", "wholesalePrice", "dealerPrice"].filter((f) => result.hit[f] != null && result.hit[f] !== "").map((f) => <div key={f}>{f.replace("Price", "")}: {fmtMoney(result.hit[f])}</div>)}
+                {(result.hit.qtyBreaks || []).map((b, i) => <div key={i}>{b.minQty}+ : {fmtMoney(b.price)} each</div>)}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -279,6 +294,7 @@ function PosInner() {
   const [term, setTerm] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [variantPicker, setVariantPicker] = useState(null);
+  const [unitPicker, setUnitPicker] = useState(null);
   const [notFound, setNotFound] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
@@ -287,6 +303,7 @@ function PosInner() {
   const [requestingIncrease, setRequestingIncrease] = useState(false);
   const [discountLine, setDiscountLine] = useState(null);
   const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
+  const [companyInfo, setCompanyInfo] = useState({});
   const [, setStockReady] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
@@ -321,7 +338,7 @@ function PosInner() {
   // where it should. It stays out of the way whenever a modal with its own
   // input is open (variant picker, not-found, discount, calculator, price
   // checker, credit-increase request, camera scanner).
-  const anyModalOpen = !!(variantPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
+  const anyModalOpen = !!(variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
   useEffect(() => {
     if (anyModalOpen) return;
     function onGlobalKeyDown(e) {
@@ -344,6 +361,7 @@ function PosInner() {
       .then(async (snap) => {
         const data = snap.exists() ? snap.data() : {};
         setCompanyTax(resolveCompanyTax(data));
+        setCompanyInfo(data);
         stockWhere = { branchId: session?.branchId || null, homeId: await homeBranchFor(companyId, data) };
         setStockReady((n) => n + 1); // re-render stock figures with this branch
       })
@@ -447,24 +465,28 @@ function PosInner() {
     // separately below), not here — this only owns arrow/escape nav.
   }
 
-  function addToCart(product, variant) {
+  function addToCart(product, variant, unit = null) {
     // Sold by weight: ask the scale (or manual entry) instead of adding 1.
-    if (isWeighed(product)) {
+    if (isWeighed(product) && !unit) {
       setWeighingFor({ product, variant: variant || null });
       return;
     }
     const stock = variant ? variantStock(product, variant) : totalStock(product);
-    const existing = Cart.getState().lines.find((l) => Cart.lineKey(l.productId, l.variantId) === Cart.lineKey(product.id, variant?.id));
-    const nextQty = (existing?.qty || 0) + 1;
+    // Stock already in the cart for this product (pieces + packs).
+    const inCart = Cart.getState().lines
+      .filter((l) => l.productId === product.id && (variant ? l.variantId === variant.id : !l.variantId || isUnitLineId(l.variantId)))
+      .reduce((sum, l) => sum + Cart.baseQty(l), 0);
+    const nextQty = inCart + Number(unit?.factor || 1);
     if (nextQty > stock) {
-      toast.err(`Only ${stock} in stock — adding anyway, but checkout may reject it.`);
+      toast.err(`Only ${stock} ${product.unit || "pcs"} in stock — adding anyway, but checkout may reject it.`);
     }
-    Cart.addItem(product, 1, variant, customer);
-    toast.ok(`${product.name}${variant ? ` (${variant.label})` : ""} added`);
+    Cart.addItem(product, 1, variant, customer, { unit });
+    toast.ok(`${product.name}${variant ? ` (${variant.label})` : ""}${unit ? ` — ${unit.name}` : ""} added`);
   }
 
   function pickProduct(p) {
     if (p.variants && p.variants.length) setVariantPicker(p);
+    else if (sellUnits(p).length) setUnitPicker(p);
     else addToCart(p, null);
     resetSearch();
   }
@@ -498,7 +520,7 @@ function PosInner() {
     // happens to start with an in-store prefix like "20") — try the
     // catalogue before giving up.
     const hit = findByBarcode(products, code);
-    if (hit) { addToCart(hit.product, hit.variant); resetSearch(); return; }
+    if (hit) { addToCart(hit.product, hit.variant, hit.unit); resetSearch(); return; }
     const custHit = findCustomerByCode(customers, code);
     if (custHit) { selectCustomer(custHit); return; }
     const decoded = looksLikeWeightBarcode(code, wbCfg) ? decodeWeightBarcode(code, wbCfg) : null;
@@ -546,8 +568,11 @@ function PosInner() {
     return (line) => {
       const product = products.find((p) => p.id === line.productId);
       if (!product) return null;
-      const variant = line.variantId && !line.variantId.startsWith("wb-") ? (product.variants || []).find((v) => v.id === line.variantId) : null;
-      return resolveUnitPrice({ product, variant, customer: targetCustomer });
+      if (String(line.variantId || "").startsWith("wb-")) return null; // weighed label: price came from the label
+      const unit = line.unitId ? (product.unitConversions || []).find((u) => u.id === line.unitId) : null;
+      if (line.unitId && !unit) return null;
+      const variant = line.variantId && !line.unitId ? (product.variants || []).find((v) => v.id === line.variantId) : null;
+      return basePriceFor({ product, variant, customer: targetCustomer, unit });
     };
   }
   const hasLines = lines.length > 0;
@@ -804,6 +829,10 @@ function PosInner() {
         <span>Receipt No: <b>Assigned at checkout</b></span>
       </div>
 
+      {unitPicker && (
+        <UnitPickerModal product={unitPicker} customer={customer} onClose={() => setUnitPicker(null)}
+          onPick={(u) => { addToCart(unitPicker, null, u); setUnitPicker(null); }} />
+      )}
       {variantPicker && (
         <VariantPickerModal product={variantPicker} onClose={() => setVariantPicker(null)}
           onPick={(v) => { addToCart(variantPicker, v); setVariantPicker(null); }} />
@@ -837,6 +866,7 @@ function PosInner() {
           lines={lines}
           subtotal={subtotal}
           companyTax={companyTax}
+          cashRounding={cashRoundingOn(companyInfo)}
           promotions={promotions}
           rewards={rewards}
           customerId={customerId}

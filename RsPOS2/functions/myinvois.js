@@ -239,7 +239,9 @@ function buildInvoiceDocument(sale, company, buyer) {
   const lineSum = r2([...groups.values()].reduce((s, g) => s + g.taxable, 0));
   const taxSum = r2([...groups.values()].reduce((s, g) => s + g.tax, 0));
   const inclusive = r2(lineSum + taxSum);
-  const allowance = r2(Math.max(0, inclusive - Number(sale.total || 0)));
+  // Cash bills rounded to 5 sen carry the difference as PayableRoundingAmount.
+  const rounding = r2(sale.roundingAdj || 0);
+  const allowance = r2(Math.max(0, inclusive - (Number(sale.total || 0) - rounding)));
   const invoice = {
     ...header({ id: sale.receiptNo || sale.id, date: sale.createdAt, currency: cur }),
     AccountingSupplierParty: partyNode(supplierFrom(company), { supplier: true }),
@@ -251,7 +253,8 @@ function buildInvoiceDocument(sale, company, buyer) {
       TaxExclusiveAmount: money(lineSum, cur),
       TaxInclusiveAmount: money(inclusive, cur),
       ...(allowance > 0 ? { AllowanceTotalAmount: money(allowance, cur) } : {}),
-      PayableAmount: money(r2(inclusive - allowance), cur),
+      ...(rounding ? { PayableRoundingAmount: money(rounding, cur) } : {}),
+      PayableAmount: money(r2(inclusive - allowance + rounding), cur),
     }],
     InvoiceLine: lines,
   };

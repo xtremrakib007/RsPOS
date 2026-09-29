@@ -63,6 +63,12 @@ async function salesSummaryFor(session) {
   return takingsByMethod(await salesForSession(session), session);
 }
 
+/** Net 5-sen cash rounding on this session's sales, for the X/Z report. */
+async function roundingFor(session) {
+  const sales = await salesForSession(session);
+  return +sales.reduce((sum, x) => sum + Number(x.roundingAdj || 0), 0).toFixed(2);
+}
+
 async function expectedCashFor(session) {
   const cashSales = takingsByMethod(await salesForSession(session), session).cash || 0;
   return Number(session.openingFloat || 0) + cashSales + cashTotal(session.cashIn) - cashTotal(session.cashOut);
@@ -282,7 +288,8 @@ function OpenSessionView({ openSession }) {
   async function printX() {
     setXLoading(true);
     const salesByMethod = await salesSummaryFor(openSession).catch(() => ({}));
-    await printShiftReadingReport(openSession, { salesByMethod, expectedAmount: expected, companyName: session?.companyName, branchName: session?.branchName })
+    const roundingTotal = await roundingFor(openSession).catch(() => 0);
+    await printShiftReadingReport(openSession, { salesByMethod, roundingTotal, expectedAmount: expected, companyName: session?.companyName, branchName: session?.branchName })
       .catch((e) => toast.err("Print failed: " + e.message));
     setXLoading(false);
   }
@@ -298,8 +305,9 @@ function OpenSessionView({ openSession }) {
       await TenantDB.updateDocById("cashRegisterSessions", openSession.id, closePayload);
       toast.ok("Day closed");
       const salesByMethod = await salesSummaryFor(openSession).catch(() => ({}));
+      const roundingTotal = await roundingFor(openSession).catch(() => 0);
       await printDayClosingReport({ ...openSession, ...closePayload }, {
-        salesByMethod, openedByName: openSession.openedByName, closedByName: closePayload.closedByName,
+        salesByMethod, roundingTotal, openedByName: openSession.openedByName, closedByName: closePayload.closedByName,
         companyName: session?.companyName, branchName: session?.branchName,
       }).catch((e) => toast.err("Day closed, but the Z report didn't print: " + e.message));
     } catch (e) {
@@ -383,8 +391,9 @@ function HistoryTab({ allSessions }) {
   async function printSession(s) {
     setPrintingId(s.id);
     const salesByMethod = await salesSummaryFor(s).catch(() => ({}));
+    const roundingTotal = await roundingFor(s).catch(() => 0);
     await printDayClosingReport(s, {
-      salesByMethod, openedByName: s.openedByName, closedByName: s.closedByName,
+      salesByMethod, roundingTotal, openedByName: s.openedByName, closedByName: s.closedByName,
       companyName: session?.companyName, branchName: session?.branchName,
     }).catch((e) => toast.err("Print failed: " + e.message));
     setPrintingId(null);

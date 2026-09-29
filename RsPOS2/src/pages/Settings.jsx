@@ -37,6 +37,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
   const [salesTaxRate, setSalesTaxRate] = useState(() => resolveCompanyTax(company).salesTaxRate);
   const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
   const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
+  const [cashRounding, setCashRounding] = useState(company.cashRounding !== false);
   const [logoFile, setLogoFile] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -48,6 +49,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
       address: address.trim(), phone: phone.trim(), currency,
       salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
       openingFloatTarget: Number(floatTarget || 200),
+      cashRounding,
     };
     if (!payload.name) { setError("Company name is required."); return; }
     if (!(payload.openingFloatTarget > 0)) { setError("Opening float target must be greater than 0."); return; }
@@ -92,6 +94,10 @@ function CompanyTab({ company, setCompany, isOwner }) {
         <div className="field"><label>Sales tax rate (%) <span className="hint">— SST on goods, applied to products whose Tax category is "Sales tax"</span></label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>
         <div className="field"><label>Service tax rate (%) <span className="hint">— SST on services</span></label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
       </div>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "4px 0 12px" }}>
+        <input type="checkbox" checked={cashRounding} onChange={(e) => setCashRounding(e.target.checked)} disabled={!isOwner || currency !== "MYR"} />
+        <span>Round cash bills to the nearest 5 sen <span className="hint">(Bank Negara rounding — card/e-wallet stay exact)</span></span>
+      </label>
       <div className="field"><label>Opening float target (RM) <span className="hint">— the exact amount a cashier must count at Open Day</span></label><input type="number" step="0.01" min="0" value={floatTarget} onChange={(e) => setFloatTarget(e.target.value)} disabled={!isOwner} /></div>
       <div className="field">
         <label>Company logo</label>

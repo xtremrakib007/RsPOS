@@ -124,6 +124,7 @@ export function buildReceiptEscPos(sale, info = {}) {
   if (sale.taxBreakdown?.serviceTax) b.row("Service Tax", fmtMoney(sale.taxBreakdown.serviceTax));
   if (!sale.taxBreakdown && sale.tax) b.row("Tax", fmtMoney(sale.tax));
   if (sale.redeemedReward) b.row(`${sale.redeemedReward.name} (${sale.redeemedReward.pointsCost} pts)`, `-${fmtMoney(sale.redeemedReward.discountAmount)}`);
+  if (Number(sale.roundingAdj)) b.row("Rounding Adj.", `${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}`);
   b.bold(true).row("TOTAL", fmtMoney(sale.total)).bold(false);
   if (sale.paymentMethod === "split" && Array.isArray(sale.splits)) {
     for (const s of sale.splits) b.row(String(s.method || "").toUpperCase(), fmtMoney(s.amount));
