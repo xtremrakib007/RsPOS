@@ -53,14 +53,29 @@ function CustomerLedgerInner() {
   const { session } = useSession();
   const [params] = useSearchParams();
   const [customers, setCustomers] = useState([]);
+  const [customersCursor, setCustomersCursor] = useState(null);
+  const [customersHasMore, setCustomersHasMore] = useState(false);
+  const [loadingMoreCustomers, setLoadingMoreCustomers] = useState(false);
   const [search, setSearch] = useState("");
   const [customerId, setCustomerId] = useState(params.get("customer") || "");
   const [rows, setRows] = useState([]);
   const [customer, setCustomer] = useState(null);
 
   useEffect(() => {
-    TenantDB.listDocs("customers", [TenantDB.orderBy("name")]).then(setCustomers);
+    TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100).then((page) => {
+      setCustomers(page.rows); setCustomersCursor(page.cursor); setCustomersHasMore(page.hasMore);
+    });
   }, []);
+
+  async function loadMoreCustomers() {
+    if (loadingMoreCustomers || !customersHasMore || !customersCursor) return;
+    setLoadingMoreCustomers(true);
+    try {
+      const page = await TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100, customersCursor);
+      setCustomers((rows) => [...new Map([...rows, ...page.rows].map((x) => [x.id, x])).values()]);
+      setCustomersCursor(page.cursor); setCustomersHasMore(page.hasMore);
+    } finally { setLoadingMoreCustomers(false); }
+  }
 
   useEffect(() => {
     if (!customerId) { setRows([]); setCustomer(null); return; }
@@ -96,6 +111,7 @@ function CustomerLedgerInner() {
             {filtered.map((c) => <option key={c.id} value={c.id}>{displayName(c)}</option>)}
           </select>
           <div className="spacer"></div>
+          {customersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreCustomers} onClick={loadMoreCustomers}>{loadingMoreCustomers ? "Loading customers…" : "Load more customers"}</button>}
           <button className="btn" type="button" onClick={exportCsv}>Export CSV</button>
         </div>
 
