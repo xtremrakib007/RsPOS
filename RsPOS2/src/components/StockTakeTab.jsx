@@ -136,6 +136,7 @@ function CountScreen({ take, products, homeId, onBack }) {
   const inputRef = useRef(null);
   const open = take.status === "counting";
   const canWrite = ["owner", "manager", "storekeeper", "supervisor"].includes(session.role);
+  const productLoadRequested = useRef(false);
 
   useEffect(() => TenantDB.watchDocs(`stockTakes/${take.id}/lines`, [], setLines), [take.id]);
 
@@ -277,7 +278,11 @@ export function StockTakeTab({ products, branches, homeId, defaultBranch, loadin
   const canWrite = ["owner", "manager", "storekeeper", "supervisor"].includes(session.role);
 
   useEffect(() => TenantDB.watchDocs("stockTakes", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(50)], setTakes), []);
-  useEffect(() => { onLoadProducts?.(); }, [onLoadProducts]);
+  useEffect(() => {
+    if (productLoadRequested.current) return;
+    productLoadRequested.current = true;
+    onLoadProducts?.();
+  }, [onLoadProducts]);
   const categories = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
   const current = takes.find((t) => t.id === openId);
 
