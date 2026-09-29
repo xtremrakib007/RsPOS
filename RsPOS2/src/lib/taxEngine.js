@@ -1,3 +1,5 @@
+import { defaultTaxProfile, marketFor } from "./marketConfig.js";
+
 // taxEngine.js — SST-aware tax calculation, shared between the live cart
 // total (Pos.jsx), the checkout transaction (checkout.js), Quotations.jsx,
 // and print.js's receipt/quotation rendering — every place that needs a
@@ -77,7 +79,7 @@ export function computeTax(lines, companyTax, lineTotalFn) {
 }
 
 export const TAX_CATEGORIES = [
-  { value: "sales", label: "Sales tax (goods)" },
+  { value: "sales", label: "Sales tax / VAT / GST" },
   { value: "service", label: "Service tax" },
   { value: "exempt", label: "Exempt / zero-rated" },
 ];
@@ -93,5 +95,27 @@ export function resolveCompanyTax(companyData) {
   if (c.salesTaxRate != null || c.serviceTaxRate != null) {
     return { salesTaxRate: Number(c.salesTaxRate || 0), serviceTaxRate: Number(c.serviceTaxRate || 0) };
   }
-  return { salesTaxRate: Number(c.taxRate || 0), serviceTaxRate: 0 };
+  const defaults = defaultTaxProfile(c);
+  if (defaults.vatRate != null) return { salesTaxRate: Number(defaults.vatRate || 0), serviceTaxRate: 0 };
+  if (defaults.salesTaxRate != null) return { salesTaxRate: Number(defaults.salesTaxRate || 0), serviceTaxRate: 0 };
+  // India GST needs state-specific CGST/SGST/IGST logic. Keep the merchant's
+  // market mode explicit rather than silently applying Malaysian SST.
+  return { salesTaxRate: Number(c.gstRate || c.taxRate || 0), serviceTaxRate: 0 };
+}
+
+export function taxCategoriesForCountry(country) {
+  const mode = marketFor(country).taxMode;
+  if (mode === "gst") return [
+    { value: "sales", label: "GST taxable" },
+    { value: "exempt", label: "GST exempt / zero-rated" },
+  ];
+  if (mode === "vat") return [
+    { value: "sales", label: "VAT taxable" },
+    { value: "exempt", label: "VAT exempt / zero-rated" },
+  ];
+  if (mode === "sales_tax") return [
+    { value: "sales", label: "Sales tax taxable" },
+    { value: "exempt", label: "Exempt / zero-rated" },
+  ];
+  return TAX_CATEGORIES;
 }
