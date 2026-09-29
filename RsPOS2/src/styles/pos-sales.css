@@ -374,3 +374,74 @@
     overflow-wrap: anywhere;
   }
 }
+
+
+/* ---------- Modern professional POS surface v1 ---------- */
+
+/* POS gets a stronger hierarchy while retaining the existing structure. */
+.pos-sales { gap:14px; }
+.pos-sales .ps-search-wrap {
+  border:1px solid #e1e8e4;
+  border-radius:12px;
+  box-shadow:0 4px 14px rgba(16,24,40,.05);
+}
+.pos-sales .ps-search-wrap input { border-radius:12px; }
+.pos-sales .ps-search-wrap .ps-scan-ico { color:#0f8a70; }
+.pos-sales .ps-cart-panel,
+.pos-sales .ps-totals-card,
+.pos-sales .ps-meta-strip {
+  border-color:#e3e9e6;
+  box-shadow:0 4px 16px rgba(16,24,40,.045);
+}
+.pos-sales .ps-cart-panel { border-radius:16px; }
+.pos-sales table.ps-cart-table thead th {
+  background:#eef7f4;
+  color:#176b59;
+  padding-top:11px;
+  padding-bottom:11px;
+}
+.pos-sales table.ps-cart-table td { padding-top:11px; padding-bottom:11px; }
+.pos-sales .ps-action-grid { gap:10px; }
+.pos-sales .ps-action-tile {
+  min-height:82px;
+  border-color:#e0e7e3;
+  border-radius:13px;
+  background:linear-gradient(180deg,#fff 0%,#fbfcfc 100%);
+  box-shadow:0 3px 12px rgba(16,24,40,.05);
+  color:#273a33;
+}
+.pos-sales .ps-action-tile .ico { color:#118a70; }
+.pos-sales .ps-action-tile:hover {
+  background:#eef8f5;
+  border-color:#9ed8c9;
+  box-shadow:0 7px 18px rgba(16,24,40,.08);
+}
+.pos-sales .ps-action-tile.active {
+  background:#e5f5ef;
+  box-shadow:inset 0 0 0 2px #159a7d,0 5px 14px rgba(21,154,125,.08);
+}
+.pos-sales .ps-action-tile.danger { background:#fff5f3; border-color:#efcfc8; }
+.pos-sales .ps-key {
+  border-color:#dfe7e3;
+  border-radius:11px;
+  background:#fff;
+  box-shadow:0 2px 7px rgba(16,24,40,.04);
+}
+.pos-sales .ps-key:hover { background:#f4f8f6; }
+.pos-sales .ps-totals-card { border-radius:14px; }
+.pos-sales .ps-total-box {
+  background:linear-gradient(135deg,#e8f7f2,#d9f0e9);
+  border-color:#159a7d;
+  border-radius:14px;
+  box-shadow:0 6px 18px rgba(21,154,125,.12);
+}
+.pos-sales .ps-total-box .ps-total-value { color:#075d4c; }
+.pos-sales .ps-total-box:not(:disabled):hover { background:#d5eee6; }
+.pos-sales .ps-meta-strip { border-radius:12px; background:#fbfcfc; }
+.quick-key { border-color:#e1e8e4; border-radius:13px; box-shadow:0 2px 9px rgba(16,24,40,.04); }
+.quick-key:hover { border-color:#a8d8cc; box-shadow:0 7px 16px rgba(16,24,40,.07); }
+@media (max-width:600px) {
+  .pos-sales { gap:10px; }
+  .pos-sales .ps-action-tile { min-height:70px; border-radius:11px; }
+  .pos-sales .ps-total-box { border-radius:13px; }
+}
