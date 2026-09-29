@@ -22,7 +22,7 @@ await context.setOffline(true);
 await page.reload();
 await page.getByText("TOTAL AMOUNT").first().waitFor({ timeout: 15000 }).catch(() => {});
 const body = await page.locator("body").innerText();
-out("POS reloads with no connection", /TOTAL AMOUNT/.test(body), body.slice(0, 120).replace(/\s+/g, " "));
+out("POS reloads with no connection", /total amount/i.test(body), body.slice(0, 120).replace(/\s+/g, " "));
 await page.goto(BASE + "/order-history"); await page.waitForTimeout(3000);
 out("another page (never opened before) loads offline", /Order History/i.test(await page.locator("body").innerText()));
 await page.goto(BASE + "/pos"); await page.waitForTimeout(3500);
