@@ -33,13 +33,14 @@ import * as Bluetooth from "./bluetooth.js";
 import * as RawPrinter from "./rawPrinter.js";
 import * as SerialPorts from "./serialPorts.js";
 import * as Qz from "./qzTray.js";
+import * as BlePrinter from "./blePrinter.js";
 
 export const DEVICE_TYPES = ["scanner", "receiptPrinter", "cashDrawer", "labelPrinter", "scale"];
 
 export const DEVICE_META = {
   scanner: { label: "Barcode Scanner", connectionTypes: ["keyboard-wedge"] },
-  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["browser", "qz", "escpos-usb", "escpos-serial"] },
-  cashDrawer: { label: "Cash Drawer", connectionTypes: ["same-as-receipt", "qz", "usb", "serial"] },
+  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["browser", "escpos-ble", "escpos-usb", "escpos-serial", "qz", "escpos-network"] },
+  cashDrawer: { label: "Cash Drawer", connectionTypes: ["same-as-receipt", "qz", "usb", "serial", "ble"] },
   labelPrinter: { label: "Barcode Label Printer", connectionTypes: ["browser", "qz"] },
   scale: { label: "Weighing Scale", connectionTypes: ["serial", "bluetooth"] },
 };
@@ -50,7 +51,10 @@ export const CONNECTION_LABELS = {
   browser: "Browser print",
   qz: "QZ Tray",
   "escpos-usb": "Direct USB (ESC/POS)",
-  "escpos-serial": "Serial / COM / Bluetooth (ESC/POS)",
+  "escpos-serial": "Serial / COM / classic Bluetooth (ESC/POS)",
+  "escpos-ble": "Bluetooth printer (ESC/POS)",
+  "escpos-network": "Network / Wi-Fi printer (via QZ Tray)",
+  ble: "Bluetooth printer",
   "same-as-receipt": "Through receipt printer",
   usb: "Direct USB",
   serial: "Serial / COM",
@@ -83,6 +87,8 @@ function defaultConfig() {
       label: "",
       qzPrinter: "",                 // OS printer name when connectionType is "qz"
       serial: { ...DEFAULT_SERIAL }, // line settings when connectionType is "escpos-serial"
+      networkHost: "",               // printer IP when connectionType is "escpos-network"
+      networkPort: 9100,
       // Matches CheckoutModal's existing always-print-immediately behavior
       // by default, so turning this feature on doesn't change anything
       // until an admin actually opts to disable it in Settings → Hardware.
@@ -169,7 +175,15 @@ function loadStatus() {
 }
 
 let config = loadConfig();
-let status = loadStatus(); // { [type]: "connected"|"disconnected"|"config-required" }
+// { [type]: "connected"|"disconnected"|"config-required"|"manual"|"ready" }
+// "manual" = works without a connection to check (browser print dialog);
+// "ready"  = input devices (keyboard-mode scanner) that can't be probed
+// until they send something. Old saved "connected" values for those are
+// corrected on load, so nothing claims a link that was never checked.
+let status = loadStatus();
+if (config.receiptPrinter.connectionType === "browser" && status.receiptPrinter === "connected") status.receiptPrinter = "manual";
+if (config.labelPrinter.connectionType === "browser" && status.labelPrinter === "connected") status.labelPrinter = "manual";
+if (status.scanner === "connected" && !status.scannerSeenAt) status.scanner = "ready";
 const listeners = new Set();
 
 function persist() {
@@ -199,6 +213,14 @@ export const HardwareManager = {
     status[type] = value;
     persist();
     notify();
+  },
+
+  /** Called when a real scan arrives (POS or the test box), so the
+   * scanner shows Connected only once it has actually sent a code. */
+  markScannerSeen() {
+    status.scannerSeenAt = Date.now();
+    if (status.scanner !== "connected") { status.scanner = "connected"; persist(); notify(); }
+    else persist();
   },
 
   removeDevice(type) {
@@ -246,7 +268,9 @@ export const HardwareManager = {
       let result;
       switch (type) {
         case "scanner":
-          result = { ok: true, message: "Scanner input is always ready — scan any code into the POS search field or run a test scan below." };
+          result = status.scannerSeenAt
+            ? { ok: true, message: `Last scan received ${new Date(status.scannerSeenAt).toLocaleString()}. Scan a code in the test box below to check again.` }
+            : { ok: false, message: "No scan received yet on this device. Pair/plug in the scanner, then scan a code into the test box below." };
           break;
         case "receiptPrinter":
         case "labelPrinter":
@@ -275,7 +299,10 @@ export const HardwareManager = {
         default:
           result = { ok: false, message: "Unknown device type." };
       }
-      this.setStatus(type, result.ok ? "connected" : (status[type] === "config-required" ? "config-required" : "disconnected"));
+      let next = result.ok ? "connected" : (status[type] === "config-required" ? "config-required" : "disconnected");
+      if (result.manual) next = "manual";
+      if (type === "scanner" && !result.ok) next = "ready";
+      this.setStatus(type, next);
       return result;
     } catch (e) {
       this.setStatus(type, "disconnected");
@@ -294,22 +321,20 @@ async function checkPrinter(cfg) {
         ? { ok: true, message: `QZ Tray ready — printing silently to "${cfg.qzPrinter}".` }
         : { ok: false, message: `Printer "${cfg.qzPrinter}" isn't installed on this computer.` };
     }
-    case "escpos-usb": {
-      if (!RawPrinter.usbSupported()) return { ok: false, message: "This browser doesn't support WebUSB (use Chrome or Edge)." };
-      const device = await RawPrinter.findUsbDevice("receipt");
-      return device
-        ? { ok: true, message: `USB printer ready: ${device.productName || "USB printer"}.` }
-        : { ok: false, message: "No USB printer chosen yet — use Configure." };
-    }
-    case "escpos-serial": {
-      if (!SerialPorts.isSupported()) return { ok: false, message: "This browser doesn't support Web Serial (use Chrome or Edge)." };
-      const port = await SerialPorts.findPort("receipt");
-      return port
-        ? { ok: true, message: `Serial printer ready (${SerialPorts.describePort(port)}).` }
-        : { ok: false, message: "No serial port chosen yet — use Configure." };
+    case "escpos-usb":
+      return RawPrinter.checkUsb("receipt");
+    case "escpos-serial":
+      return RawPrinter.checkSerial("receipt", cfg.serial);
+    case "escpos-ble":
+      return BlePrinter.checkPrinter("receipt");
+    case "escpos-network": {
+      const host = String(cfg.networkHost || "").trim();
+      if (!host) return { ok: false, message: "Enter the printer's IP address (Configure)." };
+      await Qz.connect();
+      return { ok: true, message: `QZ Tray is running — receipts go to ${host}:${Number(cfg.networkPort) || 9100}. Use "Test print" to confirm the printer answers.` };
     }
     default:
-      return { ok: true, message: "Prints through the browser. Use \"Test print\" to check; start Chrome with --kiosk-printing to skip the print dialog (see HARDWARE_SETUP.md)." };
+      return { ok: true, manual: true, message: "Browser print: every receipt opens the print dialog, and the app can't see whether a printer is attached. For printing straight to a receipt printer choose Bluetooth / USB / Serial / QZ Tray / Network in Configure." };
   }
 }
 

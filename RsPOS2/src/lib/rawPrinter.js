@@ -11,12 +11,17 @@
 //              the OS (they appear as a serial port).
 //   "qz"     — QZ Tray helper app, through the printer's normal OS driver
 //              (see qzTray.js). Recommended on Windows.
+//   "ble"    — Bluetooth LE printers through Web Bluetooth (blePrinter.js).
+//              The way to print from an Android phone/tablet.
+//   "network"— Wi-Fi/Ethernet printers on port 9100, sent through QZ Tray
+//              (browsers can't open raw network sockets themselves).
 //
 // Every send for the same physical target is queued, so a drawer kick and
 // a receipt fired back-to-back at one USB printer don't collide opening
 // the same device.
 import * as SerialPorts from "./serialPorts.js";
 import * as Qz from "./qzTray.js";
+import * as BlePrinter from "./blePrinter.js";
 
 const USB_KEY_PREFIX = "rspos.usb.";
 
@@ -163,6 +168,13 @@ export async function sendRaw(target, bytes) {
   if (t === "qz") {
     return enqueue(`qz:${target.printerName}`, () => Qz.printRaw(target.printerName, bytes));
   }
+  if (t === "ble") {
+    return enqueue(`ble:${target.role}`, () => BlePrinter.sendToPrinter(target.role, bytes));
+  }
+  if (t === "network") {
+    if (!target.host) throw new Error("Enter the network printer's IP address in Settings → Hardware & Devices.");
+    return enqueue(`net:${target.host}:${target.port}`, () => Qz.printRawNetwork(target.host, target.port || 9100, bytes));
+  }
   if (t === "usb") {
     const device = await findUsbDevice(target.role);
     if (!device) throw new Error("No USB printer connected — use Settings → Hardware & Devices to connect one.");
@@ -199,5 +211,47 @@ export function receiptTarget(receiptCfg = {}) {
   if (t === "qz") return receiptCfg.qzPrinter ? { transport: "qz", printerName: receiptCfg.qzPrinter } : null;
   if (t === "escpos-usb") return { transport: "usb", role: "receipt" };
   if (t === "escpos-serial") return { transport: "serial", role: "receipt", serial: receiptCfg.serial };
+  if (t === "escpos-ble") return { transport: "ble", role: "receipt" };
+  if (t === "escpos-network") return { transport: "network", host: (receiptCfg.networkHost || "").trim(), port: Number(receiptCfg.networkPort) || 9100 };
   return null;
+}
+
+// ---- Real connection checks (no paper used) ---------------------------
+
+/** Opens and claims the USB printer for `role` without printing — proves
+ * the browser can actually write to it (not just that permission exists).
+ * Resolves { ok, message }. */
+export async function checkUsb(role) {
+  if (!usbSupported()) return { ok: false, message: "This browser can't use USB printers directly (use Chrome or Edge on a computer or Android)." };
+  const device = await findUsbDevice(role);
+  if (!device) {
+    return rememberedUsbDevice(role)
+      ? { ok: false, message: "The USB printer isn't plugged in (or is switched off)." }
+      : { ok: false, message: "No USB printer chosen yet — use Configure → Choose USB printer." };
+  }
+  try {
+    await enqueue(`usb:${device.vendorId}:${device.productId}:${device.serialNumber || ""}`, () => withUsbDevice(device, async () => {}));
+    return { ok: true, message: `USB printer "${device.productName || "USB printer"}" is connected and ready.` };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+}
+
+/** Opens the serial port for `role` with its line settings and closes it
+ * again — catches "port busy" (another program has it) and unplugged
+ * Bluetooth/USB-serial adapters. Resolves { ok, message }. */
+export async function checkSerial(role, serialCfg) {
+  if (!SerialPorts.isSupported()) return { ok: false, message: "This browser can't use serial/COM ports (use Chrome or Edge on a computer)." };
+  const port = await SerialPorts.findPort(role);
+  if (!port) return { ok: false, message: "No serial/COM port chosen yet — use Configure → Choose port." };
+  if (port.writable) return { ok: true, message: `Serial port ready (${SerialPorts.describePort(port)}).` };
+  try {
+    await enqueue(`serial:${role}`, async () => {
+      await port.open(SerialPorts.openOptions(serialCfg));
+      try { await port.close(); } catch { /* ignore */ }
+    });
+    return { ok: true, message: `Serial port ready (${SerialPorts.describePort(port)}).` };
+  } catch (e) {
+    return { ok: false, message: `Couldn't open the serial port — is the device on, and not in use by another program? (${e.message})` };
+  }
 }

@@ -96,3 +96,10 @@
   .hw-test-row > div:last-child { flex-wrap: wrap; }
   .hw-found-row { flex-wrap: wrap; gap: 6px; }
 }
+
+.hw-advice {
+  background: var(--surface-2, rgba(15, 110, 92, 0.06));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}

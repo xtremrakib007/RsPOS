@@ -116,13 +116,12 @@ export async function getPairedDevices() {
  * toast, since cancelling the picker is a normal outcome). */
 export async function scanForDevice(services = []) {
   if (!isSupported()) throw new Error("This browser doesn't support Web Bluetooth (use Chrome or Edge, over HTTPS).");
-  const optionalServices = services.length ? services : undefined;
-  const device = await navigator.bluetooth.requestDevice(
-    services.length
-      ? { filters: [{ services }], optionalServices }
-      : { acceptAllDevices: true }
+  // List every nearby device rather than filtering by service: many scales
+  // don't advertise their weight service, so a filtered picker shows an
+  // empty list. The services are still granted so the reading works.
+  return navigator.bluetooth.requestDevice(
+    services.length ? { acceptAllDevices: true, optionalServices: services } : { acceptAllDevices: true }
   );
-  return device;
 }
 
 /** Connects (or reconnects) to a BluetoothDevice's GATT server. Safe to

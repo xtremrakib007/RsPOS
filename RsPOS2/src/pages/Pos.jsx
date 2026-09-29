@@ -372,6 +372,7 @@ function PosInner() {
   // even if the dropdown happens to be open — so a slow Bluetooth scanner
   // can't add whatever row was highlighted instead of the scanned item.
   useEffect(() => attachWedge(searchRef.current, (code, meta) => {
+    if (meta?.fromScanner) HardwareManager.markScannerSeen();
     const exact = looksLikeWeightBarcode(code, hwConfig.scanner.weightBarcode) || !!findByBarcode(products, code);
     if (!meta?.fromScanner && !exact && dropdownOpen && (productHits.length || customerHits.length)) {
       pickHighlighted();
@@ -389,7 +390,7 @@ function PosInner() {
   handleScanRef.current = (code) => { handleScan(code); };
   useEffect(() => {
     if (!openTill || anyModalOpen) return undefined;
-    return attachGlobalScanner((code) => handleScanRef.current(code), { ...scannerCfg, skipEl: () => searchRef.current });
+    return attachGlobalScanner((code) => { HardwareManager.markScannerSeen(); handleScanRef.current(code); }, { ...scannerCfg, skipEl: () => searchRef.current });
   }, [openTill, anyModalOpen, scannerCfg.prefix, scannerCfg.suffix, scannerCfg.dedupeMs]);
 
   useEffect(() => {

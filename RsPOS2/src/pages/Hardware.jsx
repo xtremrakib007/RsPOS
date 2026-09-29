@@ -16,6 +16,7 @@ import * as Bluetooth from "../lib/bluetooth.js";
 import * as RawPrinter from "../lib/rawPrinter.js";
 import * as SerialPorts from "../lib/serialPorts.js";
 import * as Qz from "../lib/qzTray.js";
+import * as BlePrinter from "../lib/blePrinter.js";
 import { printTestReceipt, printTestLabel } from "../lib/print.js";
 import { WEIGHT_BARCODE_PRESETS, looksLikeWeightBarcode, decodeWeightBarcode } from "../lib/weightBarcode.js";
 import "../styles/hardware.css";
@@ -25,6 +26,8 @@ function StatusBadge({ status }) {
     connected: { cls: "badge-ok", text: "✓ Connected" },
     disconnected: { cls: "badge-bad", text: "✕ Disconnected" },
     "config-required": { cls: "badge-warn", text: "⚠ Configuration required" },
+    manual: { cls: "badge-muted", text: "Print dialog (not linked)" },
+    ready: { cls: "badge-muted", text: "Waiting for first scan" },
     unknown: { cls: "badge-muted", text: "Not set up" },
   };
   const m = map[status] || map.unknown;
@@ -51,7 +54,7 @@ function ScannerConfigModal({ cfg, onClose }) {
 
   function save() {
     HardwareManager.setConfig("scanner", form);
-    HardwareManager.setStatus("scanner", "connected");
+    if (HardwareManager.getStatus("scanner") !== "connected") HardwareManager.setStatus("scanner", "ready");
     toast.ok("Scanner settings saved");
     onClose();
   }
@@ -84,6 +87,7 @@ function ScannerConfigModal({ cfg, onClose }) {
           if (form.prefix && code.startsWith(form.prefix)) code = code.slice(form.prefix.length);
           if (form.suffix && code.endsWith(form.suffix)) code = code.slice(0, code.length - form.suffix.length);
           setTestValue(code.trim());
+          if (code.trim()) HardwareManager.markScannerSeen();
         }}
         onChange={(e) => setTestValue(e.target.value)} />
       {testValue && <p className="hint">Last scan: <span className="mono">{testValue}</span></p>}
@@ -311,12 +315,117 @@ function SerialPortPicker({ role }) {
   );
 }
 
+/** What this browser/device can reach directly. */
+function deviceCapabilities() {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  const caps = {
+    android: /Android/i.test(ua),
+    ios: /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && typeof navigator !== "undefined" && navigator.maxTouchPoints > 1),
+    windows: /Windows/i.test(ua),
+    bluetooth: BlePrinter.isSupported(),
+    usb: RawPrinter.usbSupported(),
+    serial: SerialPorts.isSupported(),
+    secure: typeof window === "undefined" || window.isSecureContext !== false,
+  };
+  // QZ Tray is a desktop app — nothing to connect to on a phone/tablet.
+  caps.mobile = caps.android || caps.ios;
+  return caps;
+}
+
+/** One line of advice for the device the page is open on. */
+function ConnectionAdvice({ device }) {
+  const c = deviceCapabilities();
+  let text;
+  if (!c.secure) text = "Direct hardware only works when the app is opened over https:// (or localhost).";
+  else if (c.ios) text = "iPhone/iPad browsers can't talk to USB, serial or Bluetooth devices — use Browser print (AirPrint), or run the till on Android or a PC.";
+  else if (c.android) text = device === "receipt"
+    ? "Android: use \"Bluetooth printer\" for a Bluetooth thermal printer, or \"USB cable\" with an OTG adapter. Keep Bluetooth and Location switched on, and use Chrome. Wi-Fi printers need a computer running QZ Tray — or print them through Browser print with the printer's Android print plugin."
+    : "Android: use Bluetooth or USB (OTG). Keep Bluetooth and Location switched on, and use Chrome.";
+  else if (c.windows) text = device === "receipt"
+    ? "Windows: for a USB printer with its Windows driver installed use QZ Tray; for a Bluetooth printer paired in Windows settings use Serial / COM (or \"Bluetooth printer\" for BLE models); for a Wi-Fi/LAN printer use Network."
+    : "Windows: use QZ Tray, or Serial / COM for a printer that has a COM port.";
+  else if (!c.bluetooth && !c.usb && !c.serial) text = "This browser has no hardware access — open the app in Chrome or Edge.";
+  if (!text) return null;
+  return <p className="hint hw-advice">{text}</p>;
+}
+
+/** Connect / reconnect a Bluetooth LE printer for `role`. */
+function BlePrinterPicker({ role }) {
+  const toast = useToast();
+  const [paired, setPaired] = useState(() => BlePrinter.rememberedDevice(role));
+  const [state, setState] = useState(null); // { ok, message }
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    if (paired) BlePrinter.checkPrinter(role).then((r) => { if (live) setState(r); });
+    return () => { live = false; };
+  }, [role, paired]);
+
+  async function connect() {
+    setBusy(true);
+    try {
+      const d = await BlePrinter.pairPrinter(role);
+      setPaired(BlePrinter.rememberedDevice(role));
+      setState({ ok: true, message: `Bluetooth printer "${d.name}" is connected.` });
+      toast.ok(`Connected to ${d.name}`);
+    } catch (e) {
+      if (e.name === "NotFoundError") toast.err("No printer chosen. Switch the printer on (not paired to another phone) and try again — it may show without a name.");
+      else toast.err(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function forget() {
+    BlePrinter.forget(role);
+    setPaired(null);
+    setState(null);
+  }
+
+  return (
+    <div>
+      <p className="hint">Switch the printer on, then press Connect and pick it in the list (it's often named after the model, e.g. "MTP-II", "Printer001", "XP-P323B"). No need to pair it in the phone's Bluetooth settings first. Printers that only support classic Bluetooth won't appear here — on Windows use Serial / COM for those.</p>
+      {paired && (
+        <div className="hw-found-list"><div className="hw-found-row">
+          <span>{paired.name || "Bluetooth printer"}</span>
+          <span className={`badge ${state?.ok ? "badge-ok" : "badge-warn"}`}>{state ? (state.ok ? "Connected" : "Not connected") : "Checking…"}</span>
+          <button className="btn btn-sm" type="button" onClick={forget}>Forget</button>
+        </div></div>
+      )}
+      {state && !state.ok && <p className="hint" style={{ color: "var(--bad, #b42318)" }}>{state.message}</p>}
+      <button className="btn btn-block" type="button" disabled={busy} onClick={connect} style={{ marginTop: 8 }}>
+        {busy ? "Connecting…" : paired ? (state?.ok ? "Connect a different printer" : "Reconnect printer") : "Connect Bluetooth printer"}
+      </button>
+    </div>
+  );
+}
+
 function ReceiptPrinterConfigModal({ cfg, onClose }) {
   const toast = useToast();
   const [form, setForm] = useState(cfg);
   const [paperWidth, setPaperWidth] = useState("80mm");
   const [loaded, setLoaded] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const type = form.connectionType;
+  const caps = deviceCapabilities();
+
+  // Prints the test slip with the settings on screen (saved first, since
+  // the printing code reads the saved config).
+  async function testPrint() {
+    setPrinting(true);
+    try {
+      HardwareManager.setConfig("receiptPrinter", form);
+      await printTestReceipt({ paperWidth });
+      const res = await HardwareManager.testDevice("receiptPrinter");
+      if (type === "browser") toast.ok("Print dialog opened — choose the receipt printer there.");
+      else if (res.ok || type === "escpos-network") toast.ok("Test receipt sent — check the printer.");
+    } catch (e) {
+      toast.err("Test print failed: " + e.message);
+    } finally {
+      setPrinting(false);
+    }
+  }
 
   useEffect(() => {
     TenantDB.getDocById("settings", "company").then((s) => setPaperWidth(s?.paperWidth || "80mm")).catch(() => {}).finally(() => setLoaded(true));
@@ -324,6 +433,8 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
 
   async function save() {
     if (type === "qz" && !form.qzPrinter) { toast.err("Choose a printer for QZ Tray first."); return; }
+    if (type === "escpos-network" && !String(form.networkHost || "").trim()) { toast.err("Enter the printer's IP address."); return; }
+    if (type === "escpos-ble" && !BlePrinter.rememberedDevice("receipt")) { toast.err("Connect the Bluetooth printer first."); return; }
     HardwareManager.setConfig("receiptPrinter", form);
     try {
       const exists = await TenantDB.getDocById("settings", "company");
@@ -339,23 +450,36 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
     <Modal title="Configure — Receipt Printer" onClose={onClose}>
       <div className="field"><label>How this till prints receipts</label>
         <select value={type} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
-          <option value="browser">Browser print (any installed printer)</option>
-          <option value="qz">QZ Tray — silent, through the printer driver (recommended on Windows)</option>
-          <option value="escpos-usb">Direct USB, ESC/POS (macOS / Linux / ChromeOS / Android)</option>
-          <option value="escpos-serial">Serial / COM / Bluetooth, ESC/POS</option>
+          <option value="browser">Browser print dialog (any installed printer)</option>
+          <option value="escpos-ble" disabled={!caps.bluetooth}>Bluetooth printer — direct (Android / Chrome){caps.bluetooth ? "" : " — not available in this browser"}</option>
+          <option value="escpos-usb" disabled={!caps.usb}>USB cable — direct (Android / macOS / Linux){caps.usb ? "" : " — not available in this browser"}</option>
+          <option value="escpos-serial" disabled={!caps.serial}>Serial / COM / classic Bluetooth (Windows){caps.serial ? "" : " — not available in this browser"}</option>
+          <option value="qz" disabled={caps.mobile}>QZ Tray — silent, through the Windows printer driver{caps.mobile ? " — computers only" : ""}</option>
+          <option value="escpos-network" disabled={caps.mobile}>Network / Wi-Fi printer — IP address (needs QZ Tray){caps.mobile ? " — computers only" : ""}</option>
         </select>
       </div>
+      <ConnectionAdvice device="receipt" />
       {type === "browser" && (
-        <p className="hint">Prints through the browser to any printer installed on this device (USB, Bluetooth or network). The print dialog appears for each receipt unless Chrome/Edge is started with <span className="mono">--kiosk-printing</span>, which prints straight to the default printer — see HARDWARE_SETUP.md. Set the thermal printer as the default printer and its paper to the roll width.</p>
+        <p className="hint">Opens the print dialog for every receipt and prints to any printer installed on this device. The app can't check or control the printer this way — pick a direct connection above for one-tap receipts. On Windows, starting Chrome/Edge with <span className="mono">--kiosk-printing</span> skips the dialog (HARDWARE_SETUP.md).</p>
       )}
       {type === "qz" && <QzPrinterPicker value={form.qzPrinter} onChange={(qzPrinter) => setForm((f) => ({ ...f, qzPrinter }))} />}
+      {type === "escpos-ble" && <BlePrinterPicker role="receipt" />}
       {type === "escpos-usb" && (
-        <UsbDevicePicker role="receipt" note="Sends receipts straight to the printer with no dialog. Not for Windows: there the printer driver holds the USB port — use QZ Tray instead." />
+        <UsbDevicePicker role="receipt" note="Sends receipts straight to the printer with no dialog. On Windows the printer driver holds the USB port — use QZ Tray, or the printer's COM port (Serial), there instead." />
       )}
       {type === "escpos-serial" && (
         <>
           <SerialPortPicker role="receipt" />
           <SerialSettings value={form.serial} onChange={(serial) => setForm({ ...form, serial })} />
+        </>
+      )}
+      {type === "escpos-network" && (
+        <>
+          <p className="hint">For printers on your Wi-Fi/LAN (Epson TM-T82 LAN, Xprinter LAN, etc.). Browsers can't open a network printer port on their own, so this goes through QZ Tray running on this computer. Print the printer's self-test page (hold FEED while switching on) to find its IP address, and give it a fixed IP in your router.</p>
+          <div className="field-row">
+            <div className="field"><label>Printer IP address</label><input className="mono" inputMode="decimal" placeholder="192.168.1.100" value={form.networkHost || ""} onChange={(e) => setForm({ ...form, networkHost: e.target.value.trim() })} /></div>
+            <div className="field"><label>Port</label><input className="mono" type="number" min="1" max="65535" value={form.networkPort || 9100} onChange={(e) => setForm({ ...form, networkPort: Number(e.target.value) || 9100 })} /></div>
+          </div>
         </>
       )}
       <div className="field" style={{ marginTop: 10 }}><label>Printer label <span className="hint">(for your reference)</span></label><input value={form.label} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
@@ -371,7 +495,8 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
         <input type="checkbox" checked={form.autoPrintAfterSale} onChange={(e) => setForm({ ...form, autoPrintAfterSale: e.target.checked })} />
         <span>Auto-print receipt after a successful sale</span>
       </label>
-      <button className="btn btn-primary btn-block" type="button" style={{ marginTop: 10 }} onClick={save}>Save printer settings</button>
+      <button className="btn btn-block" type="button" disabled={printing} style={{ marginTop: 10 }} onClick={testPrint}>{printing ? "Printing…" : "Print a test receipt"}</button>
+      <button className="btn btn-primary btn-block" type="button" style={{ marginTop: 8 }} onClick={save}>Save printer settings</button>
     </Modal>
   );
 }
@@ -382,6 +507,7 @@ function CashDrawerConfigModal({ cfg, onClose }) {
   const [busy, setBusy] = useState(false);
   const type = form.connectionType;
   const receiptCfg = HardwareManager.getConfig("receiptPrinter");
+  const caps = deviceCapabilities();
   const ALL_METHODS = ["cash", "card", "ewallet", "duitnow", "credit", "split"];
   const ROLE_OPTIONS = ["owner", "manager", "supervisor", "cashier", "sales_rep", "storekeeper", "accountant", "auditor", "viewer"];
 
@@ -420,9 +546,10 @@ function CashDrawerConfigModal({ cfg, onClose }) {
       <div className="field"><label>How to reach the printer the drawer is wired to</label>
         <select value={type} onChange={(e) => setForm({ ...form, connectionType: e.target.value })}>
           <option value="same-as-receipt">Same connection as the receipt printer</option>
-          <option value="qz">QZ Tray (recommended on Windows)</option>
-          <option value="usb">Direct USB (WebUSB — macOS / Linux / ChromeOS / Android)</option>
-          <option value="serial">Serial / COM port</option>
+          <option value="qz" disabled={caps.mobile}>QZ Tray (recommended on Windows){caps.mobile ? " — computers only" : ""}</option>
+          <option value="usb" disabled={!caps.usb}>Direct USB (Android / macOS / Linux){caps.usb ? "" : " — not available in this browser"}</option>
+          <option value="serial" disabled={!caps.serial}>Serial / COM port (Windows){caps.serial ? "" : " — not available in this browser"}</option>
+          <option value="ble" disabled={!caps.bluetooth}>Bluetooth printer (Android){caps.bluetooth ? "" : " — not available in this browser"}</option>
         </select>
       </div>
       {type === "same-as-receipt" && !receiptIsDirect && (
@@ -432,6 +559,7 @@ function CashDrawerConfigModal({ cfg, onClose }) {
       {type === "usb" && (
         <UsbDevicePicker role={CashDrawer.DRAWER_ROLE} note="On Windows, direct USB only works if the printer uses the WinUSB driver, which stops normal Windows printing to it. Use QZ Tray on Windows." />
       )}
+      {type === "ble" && <BlePrinterPicker role={CashDrawer.DRAWER_ROLE} />}
       {type === "serial" && (
         <>
           <SerialPortPicker role={CashDrawer.DRAWER_ROLE} />
@@ -752,7 +880,9 @@ function HardwareInner() {
     HardwareManager.testDevice("scale");
     HardwareManager.testDevice("receiptPrinter");
     HardwareManager.testDevice("labelPrinter");
-    HardwareManager.setStatus("scanner", "connected"); // keyboard-wedge input needs no pairing step
+    // Keyboard-mode scanners can't be detected until they send a code; the
+    // scanner card turns Connected after the first real scan.
+    if (HardwareManager.getStatus("scanner") !== "connected") HardwareManager.setStatus("scanner", "ready");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

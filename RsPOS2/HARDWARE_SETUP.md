@@ -12,8 +12,22 @@ working with any device missing, and weight can always be typed in by hand.
 | **Windows** (most common) | **QZ Tray** | **Same as receipt printer** | QZ Tray or Browser |
 | Windows, no helper app allowed | Browser + kiosk printing | Serial (only if the printer has a COM port) | Browser |
 | macOS / Linux / ChromeOS | Direct USB (ESC/POS), or QZ Tray | Same as receipt printer | Browser or QZ Tray |
-| Android tablet | Direct USB or Serial/Bluetooth (ESC/POS) | Same as receipt printer | Browser |
-| Printer with RS-232, a virtual COM port, or Bluetooth pairing | Serial / COM (ESC/POS) | Same as receipt printer | — |
+| **Android phone / tablet** | **Bluetooth printer** (BLE), or **USB cable** with an OTG adapter | Same as receipt printer | Browser |
+| Windows + Bluetooth printer | Serial / COM (pair in Windows first), or Bluetooth printer for BLE models | Same as receipt printer | — |
+| Wi-Fi / LAN printer (Windows / macOS) | **Network** (IP address, via QZ Tray) | Same as receipt printer | QZ Tray |
+| Printer with RS-232 or a virtual COM port | Serial / COM (ESC/POS) | Same as receipt printer | — |
+| iPhone / iPad | Browser (AirPrint) — iOS browsers can't reach USB/Bluetooth devices | — | Browser |
+
+The Hardware page only offers the options this device's browser can
+actually use, and shows a tip for Android or Windows at the top of each
+Configure window.
+
+**What the status badges mean.** *Connected* only appears after the app
+has really reached the device (opened the USB printer, opened the COM
+port, connected to the Bluetooth printer, or received a scan). *Print
+dialog (not linked)* means Browser print — the app can't see the printer,
+it just opens the print dialog. *Waiting for first scan* means no scan has
+reached this till yet.
 
 ## Receipt printer
 
@@ -54,6 +68,26 @@ dialog or helper app. Works on macOS, Linux, ChromeOS and Android. It
 WinUSB (e.g. using Zadig), which then stops normal Windows printing to that
 printer. Use QZ Tray on Windows instead.
 
+**Bluetooth printer (ESC/POS) — Android.** For the Bluetooth thermal
+printers sold for mobile POS (58 / 80 mm: Xprinter, MTP-II, Goojprt,
+Rongta, Munbyn, HPRT…). Use Chrome. Switch the printer on, open Configure,
+choose **Bluetooth printer**, press **Connect Bluetooth printer** and pick it
+from the list (it may show as the model name or "Printer001"). You don't
+need to pair it in Android settings first — if it's connected to another
+phone or app, disconnect it there. Keep Bluetooth *and* Location switched
+on (older Android versions need Location to find Bluetooth devices). Then
+**Print a test receipt**. Receipts and the drawer kick go straight to the
+printer, no dialog. After Chrome restarts you may be asked to press
+**Reconnect** once. Printers that only support *classic* Bluetooth (not
+BLE) don't appear in this list — on Windows pair them in Settings and use
+Serial / COM.
+
+**Network / Wi-Fi printer.** For printers on your LAN (port 9100). Browsers
+can't open a network printer port themselves, so this needs **QZ Tray**
+running on the till computer (not available on phones/tablets). Print the
+printer's self-test page (hold FEED while switching it on) to find its IP
+address, give it a fixed IP in the router, and enter it in Configure.
+
 **Serial / COM / Bluetooth (ESC/POS).** For printers with an RS-232 port,
 USB printers that install a virtual COM port, and Bluetooth printers
 paired in the OS settings (they appear as a COM port). Set the baud rate to
@@ -71,7 +105,7 @@ that can send raw bytes to that printer. The browser print dialog can't
 send the pulse.
 
 - **Same as receipt printer.** Use this when receipts go through QZ Tray,
-  direct USB or serial.
+  direct USB, serial, Bluetooth or network.
 - **QZ Tray / Direct USB / Serial.** Use one of these when receipts use
   browser printing but you still want the drawer to open.
 - **Pin.** Almost all drawers use pin 2. Try pin 5 if the drawer doesn't
@@ -86,7 +120,10 @@ a message saying the drawer didn't open.
 ## Barcode scanner
 
 USB and Bluetooth scanners work in keyboard mode. Plug them in, or pair
-them in the OS Bluetooth settings. Configure the scanner to send
+them in the OS Bluetooth settings (on Android the scanner pairs as a
+keyboard). Browsers can't list keyboard-mode scanners, so the card says
+*Waiting for first scan* until a code arrives — scan into the test box in
+Configure to check it. Configure the scanner to send
 **Enter (CR)** after each code; that's the factory default on almost every
 model.
 
@@ -126,7 +163,8 @@ Use **Test reading**. It shows the weight and the raw data the scale sent,
 which helps when choosing the format. Units kg, g, lb and oz are
 understood. Products priced per gram are charged per gram.
 
-**Bluetooth Low Energy.** For BLE scales. The standard Bluetooth "Weight
+**Bluetooth Low Energy.** For BLE scales (the picker lists every nearby
+device, since many scales don't advertise their service). The standard Bluetooth "Weight
 Scale" profile (mostly personal scales) reports in 5 g steps. For a retail
 scale with its own BLE service, choose **Custom** and enter the service
 UUID, characteristic UUID and data format from the scale's manual. Scales
