@@ -25,6 +25,9 @@ function LoyaltyInner() {
   const { session } = useSession();
   const [rate, setRate] = useState(0);
   const [customers, setCustomers] = useState([]);
+  const [customerCursor, setCustomerCursor] = useState(null);
+  const [customerHasMore, setCustomerHasMore] = useState(false);
+  const [customerLoadingMore, setCustomerLoadingMore] = useState(false);
   const [custId, setCustId] = useState("");
   const [points, setPoints] = useState("");
   const [rewards, setRewards] = useState([]);
@@ -42,11 +45,30 @@ function LoyaltyInner() {
   }, [session?.companyId]);
 
   useEffect(() => {
-    TenantDB.listDocs("customers", [TenantDB.orderBy("name")]).then((list) => {
-      setCustomers(list);
-      if (list.length) setCustId(list[0].id);
-    });
+    TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100).then((page) => {
+      setCustomers(page.rows);
+      setCustomerCursor(page.cursor);
+      setCustomerHasMore(page.hasMore);
+      if (page.rows.length) setCustId(page.rows[0].id);
+    }).catch(() => {});
   }, []);
+
+  async function loadMoreCustomers() {
+    if (!customerCursor || !customerHasMore || customerLoadingMore) return;
+    setCustomerLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("customers", [TenantDB.orderBy("name")], 100, customerCursor);
+      setCustomers((current) => {
+        const merged = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => merged.set(row.id, row));
+        return Array.from(merged.values());
+      });
+      setCustomerCursor(page.cursor);
+      setCustomerHasMore(page.hasMore);
+    } finally {
+      setCustomerLoadingMore(false);
+    }
+  }
 
   useEffect(() => TenantDB.watchDocs("loyaltyRewards", [TenantDB.orderBy("pointsCost")], setRewards), []);
 
@@ -133,6 +155,9 @@ function LoyaltyInner() {
               <select value={custId} onChange={(e) => setCustId(e.target.value)}>
                 {customers.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.loyaltyPoints ?? 0} pts)</option>)}
               </select>
+          {customerHasMore && <button type="button" className="btn btn-sm" disabled={customerLoadingMore} onClick={() => loadMoreCustomers().catch((e) => toast.err("Couldn't load more customers: " + e.message))}>
+            {customerLoadingMore ? "Loading customers…" : "Load more customers"}
+          </button>}
             </div>
             <div className="field"><label>Points (+/-)</label><input type="number" value={points} onChange={(e) => setPoints(e.target.value)} /></div>
           </div>
