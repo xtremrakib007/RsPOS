@@ -606,6 +606,8 @@ function InventoryInner() {
   const [params] = useSearchParams();
   const [tab, setTab] = useState(() => params.get("tab") || "levels");
   const [products, setProducts] = useState([]);
+  const [firstProductsPage, setFirstProductsPage] = useState([]);
+  const [extraProducts, setExtraProducts] = useState([]);
   const [productsCursor, setProductsCursor] = useState(null);
   const [productsHasMore, setProductsHasMore] = useState(false);
   const [productsLoadingMore, setProductsLoadingMore] = useState(false);
@@ -616,9 +618,13 @@ function InventoryInner() {
   // Inventory uses bounded realtime windows. Full historical data is loaded only
   // when a tab explicitly asks for another page, preventing unbounded listeners.
   useEffect(() => TenantDB.watchDocs("products", [TenantDB.orderBy("name"), TenantDB.limit(100)], (rows) => {
-    setProducts(rows);
+    setFirstProductsPage(rows);
     setProductsCursor(rows.length ? rows[rows.length - 1] : null);
     setProductsHasMore(rows.length === 100);
+    setProducts((current) => {
+      const firstIds = new Set(rows.map((p) => p.id));
+      return [...rows, ...current.filter((p) => !firstIds.has(p.id) && !rows.some((r) => r.id === p.id))];
+    });
   }), []);
 
   async function loadMoreProducts() {
@@ -626,6 +632,10 @@ function InventoryInner() {
     setProductsLoadingMore(true);
     try {
       const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, productsCursor);
+      setExtraProducts((current) => {
+        const seen = new Set([...firstProductsPage, ...current].map((p) => p.id));
+        return [...current, ...page.rows.filter((p) => !seen.has(p.id))];
+      });
       setProducts((current) => {
         const seen = new Set(current.map((p) => p.id));
         return [...current, ...page.rows.filter((p) => !seen.has(p.id))];
