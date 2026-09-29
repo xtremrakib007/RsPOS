@@ -105,7 +105,7 @@ function FilterPills({ state, setState }) {
   );
 }
 
-function GroupsModal({ groups, setGroups, customers, isOwnerMgr, onClose }) {
+function GroupsModal({ groups, setGroups, customers, isOwnerMgr, onLoadMoreGroups, groupsHasMore, loadingMoreGroups, onClose }) {
   const toast = useToast();
   const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
@@ -167,6 +167,7 @@ function GroupsModal({ groups, setGroups, customers, isOwnerMgr, onClose }) {
           </div>
         )) : <p className="hint">No groups yet.</p>}
       </div>
+      {groupsHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreGroups} onClick={onLoadMoreGroups}>{loadingMoreGroups ? "Loading…" : "Load more groups"}</button>}
       {isOwnerMgr ? (
         <>
           <div className="field-row" style={{ alignItems: "flex-end" }}>
@@ -416,7 +417,7 @@ function PriceOverridesEditor({ overrides, setOverrides, products }) {
   );
 }
 
-function CustomerEditor({ cust, customers, groups, branches, products, onClose }) {
+function CustomerEditor({ cust, customers, groups, branches, products, groupsHasMore, branchesHasMore, onLoadMoreGroups, onLoadMoreBranches, onClose }) {
   const toast = useToast();
   const { session } = useSession();
   const isNew = !cust;
@@ -635,12 +636,14 @@ function CustomerEditor({ cust, customers, groups, branches, products, onClose }
             <option value="">— No group —</option>
             {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
+          {groupsHasMore && <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={onLoadMoreGroups}>Load more groups</button>}
         </div>
         <div className="field"><label>Preferred branch</label>
           <select value={preferredBranchId} onChange={(e) => setPreferredBranchId(e.target.value)}>
             <option value="">—</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
+          {branchesHasMore && <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={onLoadMoreBranches}>Load more branches</button>}
         </div>
         <div className="field"><label>Preferred payment</label>
           <select value={preferredPayment} onChange={(e) => setPreferredPayment(e.target.value)}>{PAYMENT_PREFS.map((p) => <option key={p} value={p}>{p || "—"}</option>)}</select>
@@ -894,7 +897,13 @@ function CustomersInner() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingPage, setLoadingPage] = useState(true);
   const [groups, setGroups] = useState([]);
+  const [groupsCursor, setGroupsCursor] = useState(null);
+  const [groupsHasMore, setGroupsHasMore] = useState(false);
+  const [loadingMoreGroups, setLoadingMoreGroups] = useState(false);
   const [branches, setBranches] = useState([]);
+  const [branchesCursor, setBranchesCursor] = useState(null);
+  const [branchesHasMore, setBranchesHasMore] = useState(false);
+  const [loadingMoreBranches, setLoadingMoreBranches] = useState(false);
   const [products, setProducts] = useState([]);
   const [filters, setFilters] = useState({ type: "all", groupId: "all", creditOnly: false, activeState: "active" });
   const [search, setSearch] = useState("");
@@ -949,8 +958,37 @@ function CustomersInner() {
     history.pop();
     await loadCustomerPage(history.length ? history[history.length - 1] : null, history);
   }
-  useEffect(() => { TenantDB.listDocs("customerGroups", [TenantDB.orderBy("name")]).then(setGroups).catch(() => setGroups([])); }, []);
-  useEffect(() => { TenantDB.listDocs("branches", [TenantDB.orderBy("name")]).then(setBranches).catch(() => setBranches([])); }, []);
+  useEffect(() => {
+    TenantDB.listPage("customerGroups", [TenantDB.orderBy("name")], 100).then((p) => {
+      setGroups(p.rows); setGroupsCursor(p.cursor); setGroupsHasMore(p.hasMore);
+    }).catch(() => setGroups([]));
+  }, []);
+  useEffect(() => {
+    TenantDB.listPage("branches", [TenantDB.orderBy("name")], 100).then((p) => {
+      setBranches(p.rows); setBranchesCursor(p.cursor); setBranchesHasMore(p.hasMore);
+    }).catch(() => setBranches([]));
+  }, []);
+
+  async function loadMoreGroups() {
+    if (loadingMoreGroups || !groupsHasMore || !groupsCursor) return;
+    setLoadingMoreGroups(true);
+    try {
+      const p = await TenantDB.listPage("customerGroups", [TenantDB.orderBy("name")], 100, groupsCursor);
+      setGroups((rows) => [...new Map([...rows, ...p.rows].map((x) => [x.id, x])).values()]);
+      setGroupsCursor(p.cursor); setGroupsHasMore(p.hasMore);
+    } catch (err) { toast.err("Couldn't load more groups: " + err.message); }
+    finally { setLoadingMoreGroups(false); }
+  }
+  async function loadMoreBranches() {
+    if (loadingMoreBranches || !branchesHasMore || !branchesCursor) return;
+    setLoadingMoreBranches(true);
+    try {
+      const p = await TenantDB.listPage("branches", [TenantDB.orderBy("name")], 100, branchesCursor);
+      setBranches((rows) => [...new Map([...rows, ...p.rows].map((x) => [x.id, x])).values()]);
+      setBranchesCursor(p.cursor); setBranchesHasMore(p.hasMore);
+    } catch (err) { toast.err("Couldn't load more branches: " + err.message); }
+    finally { setLoadingMoreBranches(false); }
+  }
   useEffect(() => { TenantDB.listDocs("products", [TenantDB.orderBy("name")]).then(setProducts).catch(() => setProducts([])); }, []);
 
   const debouncedSetSearch = useMemo(() => debounce((v) => setSearch(v), 150), []);
@@ -1093,7 +1131,7 @@ function CustomersInner() {
         </div>
       </div>
 
-      {editing !== undefined && <CustomerEditor cust={editing} customers={customers} groups={groups} branches={branches} products={products} onClose={() => setEditing(undefined)} />}
+      {editing !== undefined && <CustomerEditor cust={editing} customers={customers} groups={groups} branches={branches} products={products} groupsHasMore={groupsHasMore} branchesHasMore={branchesHasMore} onLoadMoreGroups={loadMoreGroups} onLoadMoreBranches={loadMoreBranches} onClose={() => setEditing(undefined)} />}
       {showGroups && <GroupsModal groups={groups} setGroups={setGroups} customers={customers} isOwnerMgr={["owner", "manager"].includes(session?.role)} onClose={() => setShowGroups(false)} />}
       {showImport && <ImportModal groups={groups} customers={customers} onClose={() => setShowImport(false)} />}
       {showChangeGroup && <ChangeGroupModal rows={selectedCustomers} groups={groups} onClose={() => { setShowChangeGroup(false); setSelected(new Set()); }} />}
