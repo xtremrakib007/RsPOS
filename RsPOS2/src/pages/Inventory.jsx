@@ -607,7 +607,6 @@ function InventoryInner() {
   const [tab, setTab] = useState(() => params.get("tab") || "levels");
   const [products, setProducts] = useState([]);
   const [firstProductsPage, setFirstProductsPage] = useState([]);
-  const [extraProducts, setExtraProducts] = useState([]);
   const [productsCursor, setProductsCursor] = useState(null);
   const [productsHasMore, setProductsHasMore] = useState(false);
   const [productsLoadingMore, setProductsLoadingMore] = useState(false);
@@ -632,10 +631,6 @@ function InventoryInner() {
     setProductsLoadingMore(true);
     try {
       const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, productsCursor);
-      setExtraProducts((current) => {
-        const seen = new Set([...firstProductsPage, ...current].map((p) => p.id));
-        return [...current, ...page.rows.filter((p) => !seen.has(p.id))];
-      });
       setProducts((current) => {
         const seen = new Set(current.map((p) => p.id));
         return [...current, ...page.rows.filter((p) => !seen.has(p.id))];
