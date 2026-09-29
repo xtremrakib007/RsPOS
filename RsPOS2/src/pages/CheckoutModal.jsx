@@ -91,6 +91,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
   const [splits, setSplits] = useState([{ method: "cash", amount: 0 }, { method: "card", amount: 0 }]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [checkoutKey] = useState(() => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "checkout-" + Date.now() + "-" + Math.random().toString(36).slice(2)));
 
   const change = payMethod === "cash" ? Math.max(0, (parseFloat(cashGiven) || 0) - total) : 0;
   const splitSum = splits.reduce((s, x) => s + (Number(x.amount) || 0), 0);
@@ -105,7 +106,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
     setError("");
     setSubmitting(true);
     try {
-      const res = await completeCheckout(payment, redeemedReward || null);
+      const res = await completeCheckout({ ...payment, idempotencyKey: checkoutKey }, redeemedReward || null);
       publishDisplay({ ...(lastDisplayMessage() || {}), type: "done", total: res.total ?? res.sale.total, change: res.change || 0 });
       // Fire-and-forget so a slow/missing drawer never holds up the next
       // customer — but a failure is surfaced, since the cashier then needs
