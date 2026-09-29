@@ -482,8 +482,10 @@ button:where(:not(.icon-btn):not(.pill):not(.tab):not(.nav-link)) {
 }
 .btn:hover, .btn-primary:hover { box-shadow: 0 2px 7px rgba(27,36,48,.09); }
 .btn:active, .btn-primary:active { transform: translateY(1px); }
-input, select, textarea { border-radius: 8px; min-height: 38px; }
-input:focus-visible, select:focus-visible, textarea:focus-visible {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+select, textarea { border-radius: 8px; min-height: 38px; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus-visible,
+select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--teal);
   outline-offset: 1px;
 }
