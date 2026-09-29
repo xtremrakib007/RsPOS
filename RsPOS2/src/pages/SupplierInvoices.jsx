@@ -15,7 +15,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney } from "../lib/ui.jsx";
 
-function NewInvoiceModal({ suppliers, grns, prefillSupplierId, prefillGrnId, onClose }) {
+function NewInvoiceModal({ suppliers, grns, prefillSupplierId, prefillGrnId, onLoadMoreGrns, grnsHasMore, grnsLoadingMore, onClose }) {
   const toast = useToast();
   const [supplierId, setSupplierId] = useState(prefillSupplierId || suppliers[0]?.id || "");
   const prefillGrn = prefillGrnId ? grns.find((g) => g.id === prefillGrnId) : null;
@@ -81,6 +81,11 @@ function NewInvoiceModal({ suppliers, grns, prefillSupplierId, prefillGrnId, onC
           <option value="">— No GRN match —</option>
           {unInvoicedGrns.map((g) => <option key={g.id} value={g.id}>{g.id.slice(0, 8)} &middot; {fmtMoney(g.total)}</option>)}
         </select>
+        {grnsHasMore && (
+          <button className="btn btn-sm" type="button" onClick={onLoadMoreGrns} disabled={grnsLoadingMore} style={{ marginTop: 6 }}>
+            {grnsLoadingMore ? "Loading…" : "Load more GRNs"}
+          </button>
+        )}
       </div>
       <div className="field-row">
         <div className="field"><label>Invoice #</label><input placeholder="Supplier's invoice number" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} /></div>
@@ -100,15 +105,79 @@ function SupplierInvoicesInner() {
   const toast = useToast();
   const [params] = useSearchParams();
   const [invoices, setInvoices] = useState([]);
+  const [invoicesCursor, setInvoicesCursor] = useState(null);
+  const [invoicesHasMore, setInvoicesHasMore] = useState(false);
+  const [invoicesLoadingMore, setInvoicesLoadingMore] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [grns, setGrns] = useState([]);
+  const [grnsCursor, setGrnsCursor] = useState(null);
+  const [grnsHasMore, setGrnsHasMore] = useState(false);
+  const [grnsLoadingMore, setGrnsLoadingMore] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers);
-    TenantDB.listDocs("goodsReceivedNotes", [TenantDB.orderBy("createdAt", "desc")]).then(setGrns);
+    TenantDB.listDocs("suppliers", [TenantDB.orderBy("name"), TenantDB.limit(100)]).then(setSuppliers);
   }, []);
-  useEffect(() => TenantDB.watchDocs("supplierInvoices", [TenantDB.orderBy("createdAt", "desc")], setInvoices), []);
+  useEffect(() => TenantDB.listPage("goodsReceivedNotes", [TenantDB.orderBy("createdAt", "desc")], 100).then((page) => {
+    setGrns(page.rows);
+    setGrnsCursor(page.cursor || null);
+    setGrnsHasMore(page.hasMore);
+  }), []);
+  useEffect(() => TenantDB.watchDocs(
+    "supplierInvoices",
+    [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)],
+    (rows) => {
+      setInvoices((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setInvoicesCursor(rows.length ? rows[rows.length - 1] : null);
+      setInvoicesHasMore(rows.length === 100);
+    }
+  ), []);
+
+  const loadMoreInvoices = async () => {
+    if (!invoicesCursor || !invoicesHasMore || invoicesLoadingMore) return;
+    setInvoicesLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("supplierInvoices", [TenantDB.orderBy("createdAt", "desc")], 100, invoicesCursor);
+      setInvoices((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setInvoicesCursor(page.cursor || null);
+      setInvoicesHasMore(page.hasMore);
+    } finally { setInvoicesLoadingMore(false); }
+  };
+
+  const loadMoreGrns = async () => {
+    if (!grnsCursor || !grnsHasMore || grnsLoadingMore) return;
+    setGrnsLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("goodsReceivedNotes", [TenantDB.orderBy("createdAt", "desc")], 100, grnsCursor);
+      setGrns((current) => {
+        const byId = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => byId.set(row.id, row));
+        return Array.from(byId.values()).sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : Date.parse(a.createdAt || "") || 0);
+          const bt = b.createdAt?.toMillis?.() ?? (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : Date.parse(b.createdAt || "") || 0);
+          return bt - at;
+        });
+      });
+      setGrnsCursor(page.cursor || null);
+      setGrnsHasMore(page.hasMore);
+    } finally { setGrnsLoadingMore(false); }
+  };
   useEffect(() => {
     if (params.get("grn") || params.get("supplier")) setCreating(true);
   }, [params]);
@@ -136,6 +205,7 @@ function SupplierInvoicesInner() {
         {!invoices.length ? (
           <div className="empty-state"><h3>No supplier invoices yet</h3></div>
         ) : (
+          <>
           <div className="table-wrap"><table>
             <thead><tr><th>Invoice #</th><th>Supplier</th><th>Invoice date</th><th>Due date</th><th className="num">Amount</th><th>Status</th><th></th></tr></thead>
             <tbody>
@@ -154,9 +224,18 @@ function SupplierInvoicesInner() {
               ))}
             </tbody>
           </table></div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 12 }}>
+            <span className="hint">{invoices.length} invoices loaded</span>
+            {invoicesHasMore && (
+              <button className="btn btn-sm" type="button" onClick={loadMoreInvoices} disabled={invoicesLoadingMore}>
+                {invoicesLoadingMore ? "Loading…" : "Load more invoices"}
+              </button>
+            )}
+          </div>
+          </>
         )}
       </div>
-      {creating && <NewInvoiceModal suppliers={suppliers} grns={grns} prefillSupplierId={prefillSupplier} prefillGrnId={prefillGrn} onClose={() => setCreating(false)} />}
+      {creating && <NewInvoiceModal suppliers={suppliers} grns={grns} prefillSupplierId={prefillSupplier} prefillGrnId={prefillGrn} onLoadMoreGrns={loadMoreGrns} grnsHasMore={grnsHasMore} grnsLoadingMore={grnsLoadingMore} onClose={() => setCreating(false)} />}
     </Shell>
   );
 }
