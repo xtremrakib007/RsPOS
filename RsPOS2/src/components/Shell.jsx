@@ -27,6 +27,10 @@ export const ROLE_LABELS = {
 export const ALL_ROLES = Object.keys(ROLE_LABELS);
 
 const HEADER_COLOR_CACHE_KEY = "rspos.headerColor";
+// The old default header colour (dark green) — treated as "not chosen",
+// so every screen starts light unless an owner picks a colour on purpose.
+const OLD_DEFAULT_HEADER = "#14201d";
+const pickHeader = (c) => (c && c.toLowerCase() !== OLD_DEFAULT_HEADER && c.toLowerCase() !== "#ffffff" ? c : "");
 
 /** Picks black or white text so the topbar title/text stays readable
  * against whatever colour the owner picks in Settings. */
@@ -129,11 +133,11 @@ export function Shell({ title, children }) {
   const { session } = useSession();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [headerColor, setHeaderColor] = useState(() => localStorage.getItem(HEADER_COLOR_CACHE_KEY) || "");
+  const [headerColor, setHeaderColor] = useState(() => pickHeader(localStorage.getItem(HEADER_COLOR_CACHE_KEY)));
 
   useEffect(() => {
     TenantDB.getDocById("settings", "company").then((cfg) => {
-      const color = cfg?.headerColor || "";
+      const color = pickHeader(cfg?.headerColor);
       setHeaderColor(color);
       try { localStorage.setItem(HEADER_COLOR_CACHE_KEY, color); } catch (e) { /* ignore */ }
     }).catch(() => {});
