@@ -22,6 +22,8 @@ import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js"
 import { resolveCompanyTax } from "../lib/taxEngine.js";
 import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
 import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals.jsx";
+import { useCompany } from "../lib/useCompany.jsx";
+import { subscriptionState, BILLING } from "../lib/subscription.js";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
 const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
@@ -107,6 +109,48 @@ function CompanyTab({ company, setCompany, isOwner }) {
       </div>
       {error && <div className="error-banner">{error}</div>}
       {isOwner && <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save changes"}</button>}
+    </div>
+  );
+}
+
+/** Owner: subscription status, how to pay, data export, closing the account. */
+function AccountTab() {
+  const toast = useToast();
+  const { session } = useSession();
+  const company = useCompany(session.companyId);
+  if (!company) return <p className="hint">Loading…</p>;
+  const st = subscriptionState(company);
+  const label = { active: "Active", trial: "Free trial", grace: "Payment overdue", expired: "Expired", suspended: "Suspended" }[st.state];
+  const ref = doc(db, "companies", session.companyId);
+  async function requestClosure(on) {
+    if (on && !confirm("Ask RsPOS to close this account and delete its data? Export a backup first — this can't be undone once processed. You can cancel the request until then.")) return;
+    try {
+      await updateDoc(ref, { closureRequestedAt: on ? new Date().toISOString() : null });
+      toast.ok(on ? "Closure requested — we'll contact you to confirm." : "Closure request cancelled");
+    } catch (e) { toast.err("Failed: " + e.message); }
+  }
+  return (
+    <div className="card" style={{ maxWidth: 640 }}>
+      <h2>Your plan</h2>
+      <p><span className={`badge ${st.canSell ? "badge-ok" : "badge-bad"}`}>{label}</span>{company.subscription?.plan && company.subscription.plan !== "trial" ? ` · ${company.subscription.plan}` : ""}{st.endsAt ? ` · until ${new Date(st.endsAt).toLocaleDateString("en-MY", { dateStyle: "medium" })}` : ""}</p>
+      {st.message && <p className="hint">{st.message}</p>}
+      <h3>Plans</h3>
+      <div className="table-wrap"><table><tbody>
+        {BILLING.plans.map((p) => <tr key={p.id}><td className="bold">{p.name}</td><td>{p.note}</td><td className="num">{p.price}</td></tr>)}
+      </tbody></table></div>
+      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
+
+      <h2 style={{ marginTop: 20 }}>Your data</h2>
+      <p className="hint">Your shop's data belongs to you. Download everything any time as a backup file.</p>
+      <Link className="btn" to="/backup-restore">Export all data (Backup)</Link>
+
+      <h2 style={{ marginTop: 20 }}>Close account</h2>
+      {company.closureRequestedAt
+        ? <><p>Closure requested on {new Date(company.closureRequestedAt).toLocaleDateString("en-MY", { dateStyle: "medium" })}. We'll contact you before deleting anything.</p>
+            <button className="btn" type="button" onClick={() => requestClosure(false)}>Cancel closure request</button></>
+        : <><p className="hint">Stops the service and deletes your company's data within 60 days (tax records we must keep by law excepted). See the <Link to="/privacy">Privacy Notice</Link>.</p>
+            <button className="btn btn-ghost text-danger" type="button" onClick={() => requestClosure(true)}>Request account closure</button></>}
+      <p className="hint" style={{ marginTop: 16 }}><Link to="/terms">Terms of Service</Link> · <Link to="/privacy">Privacy Notice</Link>{company.legal?.acceptedAt ? " · accepted at sign-up" : ""}</p>
     </div>
   );
 }
@@ -460,7 +504,7 @@ function SettingsInner() {
   // ?tab=einvoice (etc.) opens a tab directly — links from other pages use
   // it, since on a phone the later tabs sit off-screen in the tab row.
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (["company", "printer", "roles", "approvals", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
+  const [tab, setTab] = useState(() => (["company", "printer", "roles", "approvals", "einvoice", "account"].includes(params.get("tab")) ? params.get("tab") : "company"));
   useEffect(() => {
     document.querySelector(".tabs .tab.active")?.scrollIntoView?.({ block: "nearest", inline: "center" });
   }, [tab]);
@@ -488,12 +532,14 @@ function SettingsInner() {
           <button className={`tab ${tab === "roles" ? "active" : ""}`} type="button" onClick={() => setTab("roles")}>Role permissions</button>
           <button className={`tab ${tab === "approvals" ? "active" : ""}`} type="button" onClick={() => setTab("approvals")}>Till approvals</button>
           <button className={`tab ${tab === "einvoice" ? "active" : ""}`} type="button" onClick={() => setTab("einvoice")}>E-Invoice (LHDN)</button>
+          {isOwner && <button className={`tab ${tab === "account" ? "active" : ""}`} type="button" onClick={() => setTab("account")}>Account &amp; plan</button>}
         </div>
         {loaded && (
           tab === "company" ? <CompanyTab company={company} setCompany={setCompany} isOwner={isOwner} />
           : tab === "printer" ? <PrinterTab printerCfg={printerCfg} setPrinterCfg={setPrinterCfg} />
           : tab === "roles" ? <RolesTab isOwner={isOwner} />
           : tab === "approvals" ? <ApprovalsTab company={company} setCompany={setCompany} isOwner={isOwner} />
+          : tab === "account" && isOwner ? <AccountTab />
           : <EInvoiceTab company={company} setCompany={setCompany} isOwner={isOwner} />
         )}
       </div>

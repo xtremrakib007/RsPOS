@@ -46,6 +46,8 @@ import { t } from "../lib/i18n.jsx";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
+import { useCompany } from "../lib/useCompany.jsx";
+import { subscriptionState } from "../lib/subscription.js";
 import { publishDisplay, lastDisplayMessage, openCustomerDisplay } from "../lib/customerDisplay.js";
 
 const MAX_PRODUCT_RESULTS = 6;
@@ -414,6 +416,7 @@ function PosInner() {
   const { lines, subtotal, customerId, delivery } = useCart();
   const [deliveryOpen, setDeliveryOpen] = useState(false);
   const { session } = useSession();
+  const liveCompany = useCompany(session?.companyId);
 
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -1015,7 +1018,11 @@ function PosInner() {
           <div><div className="stat-label">{t("Service Tax")}</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
           <div><div className="stat-label">{t("Total Items")}</div><div className="stat-value">{totalItems}</div></div>
         </div>
-        <button className="ps-total-box" type="button" disabled={!hasLines} onClick={() => setCheckoutOpen(true)}>
+        <button className="ps-total-box" type="button" disabled={!hasLines} onClick={() => {
+          const sub = subscriptionState(liveCompany);
+          if (liveCompany && !sub.canSell) { toast.err(sub.message); return; }
+          setCheckoutOpen(true);
+        }}>
           <span className="ps-total-label">{t("Total Amount")}</span>
           <span className="ps-total-value">{fmtMoney(grandTotal)}</span>
         </button>

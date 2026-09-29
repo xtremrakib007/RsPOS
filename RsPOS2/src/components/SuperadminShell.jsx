@@ -11,6 +11,7 @@ import { auth } from "../firebase.js";
 
 const TABS = [
   { path: "/superadmin", label: "Create company" },
+  { path: "/superadmin/companies", label: "Companies & plans" },
   { path: "/superadmin/crash-logs", label: "Crash Logs" },
 ];
 

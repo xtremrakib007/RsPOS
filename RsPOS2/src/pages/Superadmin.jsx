@@ -1,7 +1,8 @@
 // Superadmin.jsx — ported from src/pages/superadmin.html + src/js/auth/superadmin.js.
-// The only place new companies get created (a superadmin registers a
-// company and its admin; that admin then creates everyone else — see
-// Employees.jsx). No public registration path exists anywhere.
+// Creates a company and its admin by hand (e.g. a shop you onboard in
+// person). Shops can also sign themselves up with a free trial
+// (SignUp.jsx → functions/signup.js); plans are managed on
+// /superadmin/companies.
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { doc, writeBatch, serverTimestamp } from "firebase/firestore";

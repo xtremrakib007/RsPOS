@@ -21,6 +21,10 @@ import { ToastProvider } from "./lib/ui.jsx";
 const Login = lazy(() => import("./pages/Login.jsx"));
 const EInvoiceRequest = lazy(() => import("./pages/EInvoiceRequest.jsx"));
 const CustomerDisplay = lazy(() => import("./pages/CustomerDisplay.jsx"));
+const SignUp = lazy(() => import("./pages/SignUp.jsx"));
+const Setup = lazy(() => import("./pages/Setup.jsx"));
+const Terms = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Terms })));
+const Privacy = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Privacy })));
 const EInvoice = lazy(() => import("./pages/EInvoice.jsx"));
 const PasswordReset = lazy(() => import("./pages/PasswordReset.jsx"));
 const AccessDenied = lazy(() => import("./pages/AccessDenied.jsx"));
@@ -60,6 +64,7 @@ const BackupRestore = lazy(() => import("./pages/BackupRestore.jsx"));
 const Products = lazy(() => import("./pages/Products.jsx"));
 const Superadmin = lazy(() => import("./pages/Superadmin.jsx"));
 const CrashLogs = lazy(() => import("./pages/CrashLogs.jsx"));
+const SuperadminCompanies = lazy(() => import("./pages/SuperadminCompanies.jsx"));
 
 function RouteFallback() {
   return (
@@ -79,6 +84,10 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/e-invoice" element={<EInvoiceRequest />} />
             <Route path="/customer-display" element={<CustomerDisplay />} />
+            <Route path="/signup" element={<SignUp />} />
+            <Route path="/setup" element={<Setup />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/privacy" element={<Privacy />} />
             <Route path="/password-reset" element={<PasswordReset />} />
             <Route path="/access-denied" element={<AccessDenied />} />
             <Route path="/company-switch" element={<CompanySwitch />} />
@@ -135,6 +144,7 @@ export default function App() {
             {/* Superadmin console — separate guard, not a company member */}
             <Route path="/superadmin" element={<Superadmin />} />
             <Route path="/superadmin/crash-logs" element={<CrashLogs />} />
+            <Route path="/superadmin/companies" element={<SuperadminCompanies />} />
 
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
