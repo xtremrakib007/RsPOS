@@ -19,8 +19,37 @@ function HeldSalesInner() {
   const toast = useToast();
   const navigate = useNavigate();
   const [held, setHeld] = useState([]);
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  useEffect(() => TenantDB.watchDocs("heldSales", [TenantDB.orderBy("createdAt", "desc")], setHeld), []);
+  useEffect(() => {
+    const unsubscribe = TenantDB.watchDocs(
+      "heldSales",
+      [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)],
+      (rows) => {
+        setHeld(rows);
+        setCursor(rows.length ? rows[rows.length - 1] : null);
+        setHasMore(rows.length === 100);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  async function loadMore() {
+    if (loadingMore || !hasMore || !cursor) return;
+    setLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("heldSales", [TenantDB.orderBy("createdAt", "desc")], 100, cursor);
+      setHeld((current) => [...new Map([...current, ...page.rows].map((x) => [x.id, x])).values()]);
+      setCursor(page.cursor);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      toast.err("Couldn't load more held sales: " + err.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function resume(h) {
     if (Cart.getState().lines.length && !confirm("This will replace the current cart. Continue?")) return;
