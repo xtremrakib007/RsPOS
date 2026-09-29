@@ -208,7 +208,6 @@ function PromotionsInner() {
   const { session } = useSession();
   const toast = useToast();
   const [promotions, setPromotions] = useState([]);
-  const [products, setProducts] = useState([]);
   const [editing, setEditing] = useState(undefined);
   const isOwnerOrManager = session?.role === "owner" || session?.role === "manager";
 
@@ -255,7 +254,7 @@ function PromotionsInner() {
           </table></div>
         )}
       </div>
-      {editing !== undefined && <PromotionEditor promo={editing} products={products} onClose={() => setEditing(undefined)} />}
+      {editing !== undefined && <PromotionEditor promo={editing} onClose={() => setEditing(undefined)} />}
     </Shell>
   );
 }
