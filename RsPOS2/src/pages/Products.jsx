@@ -16,7 +16,7 @@ import { Session, useSession } from "../lib/session.jsx";
 import { db, storage } from "../firebase.js";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
 import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
-import { TAX_CATEGORIES } from "../lib/taxEngine.js";
+import { taxCategoriesForCountry } from "../lib/taxEngine.js";
 import { bucketFor } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
 import { barcodeOwner } from "../lib/catalog.js";
@@ -115,6 +115,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const barcodeInputRef = useRef(null);
+  const taxCategories = taxCategoriesForCountry(session?.country);
 
   useEffect(() => attachWedge(barcodeInputRef.current, setBarcode), []);
 
@@ -273,9 +274,9 @@ function ProductEditor({ product, products, suppliers, onClose }) {
         <textarea className="mono" rows={2} value={altBarcodes} onChange={(e) => setAltBarcodes(e.target.value)} />
       </div>
       <div className="field-row">
-        <div className="field"><label>Tax category <span className="hint">(which SST rate this product is taxed under — set in Settings &gt; Company profile)</span></label>
+        <div className="field"><label>Tax category <span className="hint">(which local tax category this product uses — rates are configured in Settings)</span></label>
           <select value={taxCategory} onChange={(e) => setTaxCategory(e.target.value)}>
-            {TAX_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            {taxCategories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
         </div>
         <div className="field"><label>Tax % override <span className="hint">(blank = use the category's rate)</span></label><input type="number" step="0.01" value={taxOverride} onChange={(e) => setTaxOverride(e.target.value)} /></div>
