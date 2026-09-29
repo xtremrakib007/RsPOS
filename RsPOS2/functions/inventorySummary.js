@@ -49,8 +49,8 @@ function contribution(product, branchId, homeId) {
 async function activeBranchIds(companyId) {
   const snap = await db.doc(`companies/${companyId}`).get();
   const company = snap.exists ? snap.data() : {};
-  const branches = await db.collection(`companies/${companyId}/branches`).where("isActive", "!=", false).get();
-  const ids = new Set(branches.docs.map((d) => d.id));
+  const branches = await db.collection(`companies/${companyId}/branches`).get();
+  const ids = new Set(branches.docs.filter((d) => d.data().isActive !== false).map((d) => d.id));
   if (!ids.size) ids.add(NO_BRANCH);
   return { ids, company };
 }
@@ -192,8 +192,8 @@ exports.rebuildInventorySummary = onCall(async (request) => {
     throw new HttpsError("permission-denied", "Only the company owner can initialize the inventory summary.");
   }
 
-  const branchesSnap = await db.collection(`companies/${companyId}/branches`).where("isActive", "!=", false).get();
-  const branchIds = branchesSnap.docs.map((d) => d.id);
+  const branchesSnap = await db.collection(`companies/${companyId}/branches`).get();
+  const branchIds = branchesSnap.docs.filter((d) => d.data().isActive !== false).map((d) => d.id);
   if (!branchIds.length) branchIds.push(NO_BRANCH);
 
   const metaRef = db.doc(`companies/${companyId}/inventorySummaryMeta/state`);
