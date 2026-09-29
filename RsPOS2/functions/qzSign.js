@@ -7,9 +7,11 @@
 "use strict";
 
 const crypto = require("crypto");
+const { enforceRateLimit } = require("./rateLimit");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const { getFirestore } = require("firebase-admin/firestore");
+const { enforceRateLimit } = require("./rateLimit");
 
 const QZ_PRIVATE_KEY = defineSecret("QZ_PRIVATE_KEY");
 
@@ -28,6 +30,7 @@ async function isActiveMember(uid) {
 
 exports.qzSign = onCall({ secrets: [QZ_PRIVATE_KEY] }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  try { enforceRateLimit(request.auth.uid, "qzSign", 20); } catch (e) { if (e.code === "resource-exhausted") throw new HttpsError("resource-exhausted", e.message); throw e; }
   if (!(await isActiveMember(request.auth.uid))) {
     throw new HttpsError("permission-denied", "Active company membership required.");
   }
