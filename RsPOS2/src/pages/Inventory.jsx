@@ -529,7 +529,7 @@ function TransfersTab({ products, branches }) {
         }}>Previous</button>
         <button className="btn" type="button" disabled={loading || !hasMore} onClick={() => loadPage(cursor, [...history, cursor])}>Next</button>
       </div>
-      {open && <NewTransferModal products={products} branches={branches} onClose={() => { setOpen(false); loadPage(cursor, history); }} />}
+      {open && <NewTransferModal products={products} branches={branches} onClose={() => { setOpen(false); loadPage(history.length ? history[history.length - 1] : null, history); }} />}
     </>
   );
 }
