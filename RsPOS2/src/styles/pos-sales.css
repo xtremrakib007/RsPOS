@@ -329,6 +329,11 @@
 
 @media (max-width: 600px) {
   .pos-sales { padding-bottom: 12px; gap: 10px; }
+  /* Keep the POS numeric keypad available on phones. */
+  .pos-sales .ps-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .pos-sales .ps-search-row { flex-wrap: wrap; }
   .pos-sales .ps-search-wrap { flex: 1 1 100%; min-width: 0; }
   .pos-sales .ps-search-row > .btn { flex: 1 1 auto; justify-content: center; min-width: 0; }
