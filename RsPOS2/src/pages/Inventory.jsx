@@ -612,6 +612,8 @@ function InventoryInner() {
   const [batches, setBatches] = useState([]);
   const [serials, setSerials] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [stockTakeProducts, setStockTakeProducts] = useState([]);
+  const [stockTakeLoading, setStockTakeLoading] = useState(false);
 
   // Inventory uses bounded realtime windows. Full historical data is loaded only
   // when a tab explicitly asks for another page, preventing unbounded listeners.
@@ -623,6 +625,26 @@ function InventoryInner() {
       return [...rows, ...current.filter((p) => !firstIds.has(p.id) && !rows.some((r) => r.id === p.id))];
     });
   }), []);
+
+  async function loadAllStockTakeProducts() {
+    if (stockTakeLoading || stockTakeProducts.length) return;
+    setStockTakeLoading(true);
+    try {
+      const all = [];
+      let cursor = null;
+      do {
+        const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, cursor);
+        all.push(...page.rows);
+        cursor = page.cursor;
+        if (!page.hasMore) break;
+      } while (cursor);
+      setStockTakeProducts(all);
+    } catch (err) {
+      console.error("Could not load stock-take product catalog:", err);
+    } finally {
+      setStockTakeLoading(false);
+    }
+  }
 
   async function loadMoreProducts() {
     if (productsLoadingMore || !productsHasMore || !productsCursor) return;
@@ -707,7 +729,16 @@ function InventoryInner() {
               onLoadMoreProducts={loadMoreProducts}
             />
           )}
-          {tab === "stocktake" && <StockTakeTab products={products} branches={activeBranches} homeId={homeId || NO_BRANCH} defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH} />}
+          {tab === "stocktake" && (
+            <StockTakeTab
+              products={stockTakeProducts}
+              branches={activeBranches}
+              homeId={homeId || NO_BRANCH}
+              defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH}
+              loadingProducts={stockTakeLoading || !stockTakeProducts.length}
+              onLoadProducts={loadAllStockTakeProducts}
+            />
+          )}
           {tab === "history" && <HistoryTab />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
           {tab === "serials" && <SerialsTab products={products} serials={serials} />}
