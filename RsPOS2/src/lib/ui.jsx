@@ -18,6 +18,7 @@
 //    component, not a 1:1 port — flagged here so it isn't mistaken for an
 //    oversight.
 import React, { createContext, useCallback, useContext, useRef, useState } from "react";
+import { marketFor } from "./marketConfig.js";
 import { Session } from "./session.jsx";
 
 // --- Toast ---------------------------------------------------------------
@@ -81,17 +82,24 @@ export function Modal({ title, wide = false, onClose, children }) {
 // --- Formatting helpers (unchanged logic) ---------------------------------
 
 export function fmtMoney(n, currency) {
-  const c = currency || Session.get()?.currency || "MYR";
-  const prefix = { MYR: "RM ", USD: "$", SGD: "S$", IDR: "Rp " }[c] || (c + " ");
-  return prefix + (Number(n) || 0).toFixed(2);
+  const session = Session.get();
+  const c = currency || session?.currency || "MYR";
+  const locale = session?.locale || marketFor(session?.country).locale;
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: c, currencyDisplay: "symbol", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0);
+  } catch {
+    return `${c} ${(Number(n) || 0).toFixed(2)}`;
+  }
 }
 export function fmtDate(ts) {
   const d = ts && ts.toDate ? ts.toDate() : new Date(ts);
-  return d.toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" });
+  const locale = Session.get()?.locale || "en-MY";
+  return d.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 }
 export function fmtDateOnly(ts) {
   const d = ts && ts.toDate ? ts.toDate() : new Date(ts);
-  return d.toLocaleDateString("en-MY", { dateStyle: "medium" });
+  const locale = Session.get()?.locale || "en-MY";
+  return d.toLocaleDateString(locale, { dateStyle: "medium" });
 }
 
 /** Builds a CSV file from a header row + data rows and triggers a browser
