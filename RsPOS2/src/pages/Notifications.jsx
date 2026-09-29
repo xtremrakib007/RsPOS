@@ -21,7 +21,6 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { useSession } from "../lib/session.jsx";
 import { approveCreditRequest, declineCreditRequest } from "../lib/creditLimit.jsx";
-import { lowStockByBranch } from "../lib/stock.js";
 import { loadStockContext } from "../lib/stockOps.js";
 import { estimateBatches, expiryAlerts } from "../lib/expiry.js";
 
@@ -95,16 +94,48 @@ function CreditRequestsSection() {
 
 function NotificationsInner() {
   const { session } = useSession();
-  const [products, setProducts] = useState([]);
-
-  useEffect(() => TenantDB.watchDocs("products", [], setProducts), []);
   const [ctx, setCtx] = useState({ branches: [], homeId: null });
+  const [low, setLow] = useState([]);
+  const [inventoryReady, setInventoryReady] = useState(false);
   useEffect(() => { loadStockContext().then(setCtx).catch(() => {}); }, []);
 
-  // Per branch: a product can run out in one shop while another has plenty.
-  // A user tied to one branch sees that branch first.
-  const low = ctx.homeId ? lowStockByBranch(products, ctx.branches, ctx.homeId)
-    .sort((a, b) => (b.branchId === session?.branchId) - (a.branchId === session?.branchId) || String(a.product.name).localeCompare(String(b.product.name))) : [];
+  // Low-stock notifications use the maintained inventory read model instead
+  // of downloading the entire product catalog. The source product records
+  // remain canonical; Cloud Functions maintain these small lowStock rows.
+  useEffect(() => {
+    let cancelled = false;
+    async function loadLowStock() {
+      try {
+        const meta = await TenantDB.getDocById("inventorySummaryMeta", "state");
+        if (!meta?.initialized) {
+          if (!cancelled) { setInventoryReady(false); setLow([]); }
+          return;
+        }
+        const branchIds = ctx.branches.length ? ctx.branches.map((b) => b.id) : ["main"];
+        const branchNames = new Map(ctx.branches.map((b) => [b.id, b.name]));
+        const rows = (await Promise.all(branchIds.map(async (branchId) => {
+          const summary = await TenantDB.getDocById("inventorySummaries", branchId).catch(() => null);
+          if (!summary) return [];
+          return TenantDB.listDocs(`inventorySummaries/${branchId}/lowStock`).catch(() => []);
+        }))).flat().map((row) => ({
+          product: { id: row.productId, name: row.productName },
+          branchId: row.branchId === "main" ? null : row.branchId,
+          branchName: row.branchId === "main" ? null : branchNames.get(row.branchId) || row.branchId,
+          qty: Number(row.qty || 0),
+          reorderLevel: Number(row.reorderLevel || 0),
+        }));
+        rows.sort((a, b) =>
+          (b.branchId === session?.branchId ? 1 : 0) - (a.branchId === session?.branchId ? 1 : 0) ||
+          String(a.product.name).localeCompare(String(b.product.name))
+        );
+        if (!cancelled) { setLow(rows); setInventoryReady(true); }
+      } catch {
+        if (!cancelled) { setInventoryReady(false); setLow([]); }
+      }
+    }
+    loadLowStock();
+    return () => { cancelled = true; };
+  }, [ctx.branches, session?.branchId]);
   const multi = ctx.branches.length > 1;
   const [batches, setBatches] = useState([]);
   useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(500)], setBatches), []);
@@ -133,8 +164,10 @@ function NotificationsInner() {
         )}
         <div className="card">
           <h2>Low-stock alerts</h2>
-          <p className="hint">Live — reflects current stock vs. each product's minimum stock level.</p>
-          {!low.length ? (
+          <p className="hint">Live — reads the maintained inventory alert index instead of scanning the full product catalog.</p>
+          {!inventoryReady ? (
+            <div className="empty-state"><h3>Inventory alerts are initializing</h3><p>The inventory summary has not been initialized yet. Run the owner-only inventory summary rebuild from the management tools.</p></div>
+          ) : !low.length ? (
             <div className="empty-state"><h3>All stocked up</h3><p>Nothing is below its minimum stock level right now.</p></div>
           ) : (
             <div className="table-wrap"><table>
