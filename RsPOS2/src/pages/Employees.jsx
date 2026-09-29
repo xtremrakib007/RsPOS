@@ -170,7 +170,7 @@ function StaffTab() {
   );
 }
 
-function CreateUserPanel({ branches, onBack }) {
+function CreateUserPanel({ branches, branchesHasMore, onLoadMoreBranches, onBack }) {
   const toast = useToast();
   const { session } = useSession();
   const [name, setName] = useState("");
@@ -246,6 +246,7 @@ function CreateUserPanel({ branches, onBack }) {
             <option value="">No branch assigned</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
+          {branchesHasMore && <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={onLoadMoreBranches}>Load more branches</button>}
         </div>
         <div className="field"><label>Recovery email (optional)</label><input type="email" placeholder="Leave blank if none" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         <div className="field"><label>Temporary password (min. 8 characters)</label><input type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></div>
@@ -258,7 +259,7 @@ function CreateUserPanel({ branches, onBack }) {
   );
 }
 
-function EditAccessPanel({ member, branches, onBack }) {
+function EditAccessPanel({ member, branches, branchesHasMore, onLoadMoreBranches, onBack }) {
   const toast = useToast();
   const [roleDefault, setRoleDefault] = useState(null);
   const [checks, setChecks] = useState({});
@@ -306,6 +307,7 @@ function EditAccessPanel({ member, branches, onBack }) {
               <option value="">No branch assigned</option>
               {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
+            {branchesHasMore && <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={onLoadMoreBranches}>Load more branches</button>}
           </div>
         )}
         {!loaded ? <p className="hint">Loading…</p>
@@ -452,11 +454,11 @@ function EmployeesInner() {
             onEditAccess={(id) => { setEditingMemberId(id); setAccessView("edit"); }} />
         )}
         {tab === "access" && accessView === "create" && (
-          <CreateUserPanel branches={branches} onBack={() => setAccessView("list")} />
+          <CreateUserPanel branches={branches} branchesHasMore={branchesHasMore} onLoadMoreBranches={loadMoreBranches} onBack={() => setAccessView("list")} />
         )}
         {tab === "access" && accessView === "edit" && (() => {
           const member = members.find((m) => m.id === editingMemberId);
-          return member ? <EditAccessPanel member={member} branches={branches} onBack={() => setAccessView("list")} /> : null;
+          return member ? <EditAccessPanel member={member} branches={branches} branchesHasMore={branchesHasMore} onLoadMoreBranches={loadMoreBranches} onBack={() => setAccessView("list")} /> : null;
         })()}
       </div>
     </Shell>
