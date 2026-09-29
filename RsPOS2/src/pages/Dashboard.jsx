@@ -31,40 +31,62 @@ function stockQtyOf(p) {
 
 async function loadKpis(branchId) {
   const todayStart = startOfToday();
-  const [salesToday, salesWeek, products, customers, stockCtx] = await Promise.all([
-    TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", todayStart), TenantDB.where("status", "==", "completed")]),
-    TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", daysAgo(7)), TenantDB.where("status", "==", "completed")]),
-    TenantDB.listDocs("products"),
-    TenantDB.listDocs("customers"),
+  const weekStart = daysAgo(7);
+  const [salesToday, salesWeek, productCount, customerCount, stockCtx] = await Promise.all([
+    TenantDB.listDocs("sales", [
+      TenantDB.where("createdAt", ">=", todayStart),
+      TenantDB.where("status", "==", "completed"),
+      ...(branchId ? [TenantDB.where("branchId", "==", branchId)] : []),
+      TenantDB.orderBy("createdAt", "desc"),
+      TenantDB.limit(200),
+    ]),
+    TenantDB.listDocs("sales", [
+      TenantDB.where("createdAt", ">=", weekStart),
+      TenantDB.where("status", "==", "completed"),
+      ...(branchId ? [TenantDB.where("branchId", "==", branchId)] : []),
+      TenantDB.orderBy("createdAt", "desc"),
+      TenantDB.limit(500),
+    ]),
+    TenantDB.countDocs("products"),
+    TenantDB.countDocs("customers"),
     loadStockContext().catch(() => ({ branches: [], homeId: null })),
   ]);
 
-  const costByProduct = {};
-  products.forEach((p) => { costByProduct[p.id] = Number(p.costPrice || 0); });
-
+  // Dashboard intentionally uses bounded sales windows. It must not download the
+  // entire company history just to render today's/7-day KPIs.
   const totalToday = salesToday.reduce((sum, s) => sum + saleNet(s), 0);
+  const costByProduct = {};
+  salesWeek.forEach((s) => (s.lines || []).forEach((l) => {
+    if (l.productId && l.costPrice != null) costByProduct[l.productId] = Number(l.costPrice || 0);
+  }));
   const profitToday = salesToday.reduce((sum, s) => sum + (netSubtotal(s) - netCost(s, costByProduct)), 0);
-  const stockValue = products.reduce((sum, p) => sum + stockQtyOf(p) * Number(p.costPrice || 0), 0);
-  // Low stock at the user's own branch when they have one, else anywhere.
-  const lowAll = lowStockByBranch(products, stockCtx.branches, stockCtx.homeId);
+
+  // Stock value is already represented on product stock fields. Keep the
+  // dashboard bounded for now; the next summary/read-model phase can replace
+  // this with a single maintained aggregate without changing the UI contract.
+  const productsPage = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100);
+  const stockValue = productsPage.rows.reduce((sum, p) => sum + stockQtyOf(p) * Number(p.costPrice || 0), 0);
+  const lowAll = lowStockByBranch(productsPage.rows, stockCtx.branches, stockCtx.homeId);
   const mine = branchId ? lowAll.filter((x) => x.branchId === branchId) : [];
-  const lowStock = (mine.length || branchId ? mine : lowAll);
+  const lowStock = mine.length || branchId ? mine : lowAll;
 
   const qtyByProduct = {};
-  salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => { qtyByProduct[l.name] = (qtyByProduct[l.name] || 0) + netQty(s, i); }));
+  salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => {
+    qtyByProduct[l.name] = (qtyByProduct[l.name] || 0) + netQty(s, i);
+  }));
   const topSellers = Object.entries(qtyByProduct).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
   const spendByCustomer = {};
   salesWeek.forEach((s) => { if (s.customerId) spendByCustomer[s.customerId] = (spendByCustomer[s.customerId] || 0) + saleNet(s); });
-  const custById = Object.fromEntries(customers.map((c) => [c.id, c]));
   const topCustomers = Object.entries(spendByCustomer).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
   return {
     totalToday, txToday: salesToday.length, profitToday, stockValue,
-    lowStock, topSellers, topCustomers, custById, stockBranches: stockCtx.branches.length,
+    lowStock, topSellers, topCustomers, custById: {},
+    customerCount: customerCount.count, productCount: productCount.count,
+    stockBranches: stockCtx.branches.length,
   };
 }
-
 function DashboardInner() {
   const { session } = useSession();
   const liveCompany = useCompany(session?.companyId);
