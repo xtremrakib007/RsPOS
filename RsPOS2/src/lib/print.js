@@ -177,6 +177,20 @@ function labelPageCss(wMm, hMm) {
   return `@page { size: ${wMm}mm ${hMm}mm; margin: 0; } .price-tag { width: ${wMm}mm; height: ${hMm}mm; }`;
 }
 
+export const DEFAULT_RECEIPT_FOOTER = "Thank you, come again!";
+export const DEFAULT_RECEIPT_POLICY = "Goods sold are not returnable or refundable.";
+
+/** Bottom-of-receipt wording from Settings → Printer & appearance. The
+ * defaults follow the receipt language; a shop's own wording prints as
+ * typed. An empty policy means "don't print one". */
+export function receiptFooter(cfg = {}, L = (x) => x) {
+  const f = cfg.footerMessage;
+  const footerMessage = !f || f === "Thank you!" || f === DEFAULT_RECEIPT_FOOTER ? L(DEFAULT_RECEIPT_FOOTER) : f;
+  const p = cfg.receiptPolicy;
+  const policyMessage = p === undefined || p === null || p === DEFAULT_RECEIPT_POLICY ? L(DEFAULT_RECEIPT_POLICY) : p;
+  return { footerMessage, policyMessage };
+}
+
 async function loadReceiptContext(opts) {
   const companyId = opts.companyId || Session.get()?.companyId;
   const [settings, companyProfile] = await Promise.all([
@@ -197,7 +211,7 @@ export async function printReceipt(sale, opts = {}) {
   const branchName = opts.branchName || "";
   const lang = ["ms", "en-ms"].includes(cfg.receiptLanguage) ? cfg.receiptLanguage : "en";
   const L = (x) => rt(x, lang);
-  const footerMessage = !cfg.footerMessage || cfg.footerMessage === "Thank you!" ? L("Thank you!") : cfg.footerMessage;
+  const { footerMessage, policyMessage } = receiptFooter(cfg, L);
   const showLogo = cfg.showLogoOnReceipt !== false && !!profile.logoUrl;
   const showTaxInfo = cfg.showTaxInfoOnReceipt !== false;
   // Every receipt gets a QR to its own page: the digital receipt, plus the
@@ -208,7 +222,7 @@ export async function printReceipt(sale, opts = {}) {
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
   if (isRawReceiptPrinter(printerCfg)) {
     const bytes = buildReceiptEscPos(sale, {
-      paperWidth, companyName, branchName, footerMessage, showTaxInfo, einvoiceRequestUrl: requestUrl, einvoiceRequestable: requestable, lang,
+      paperWidth, companyName, branchName, footerMessage, policyMessage, showTaxInfo, einvoiceRequestUrl: requestUrl, einvoiceRequestable: requestable, lang,
       address: profile.address, taxNo: profile.taxNo, registrationNo: profile.registrationNo,
     });
     await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), bytes);
@@ -267,12 +281,12 @@ export async function printReceipt(sale, opts = {}) {
         <div style="width:30mm;margin:4px auto">${await qrSvg(requestUrl)}</div>
       </div>
       <div class="rule"></div>` : ""}
-      <div class="center" style="margin-top:8px">${escapeHtml(footerMessage)}</div>
+      ${policyMessage ? `<div class="center" style="margin-top:6px;font-size:10px">${escapeHtml(policyMessage)}</div>` : ""}
+      ${footerMessage ? `<div class="center bold" style="margin-top:6px">${escapeHtml(footerMessage)}</div>` : ""}
       ${barcodeValue ? `
-      <div class="center" style="margin-top:10px">
-        ${barcodeSvg(barcodeValue, { height: 40, width: 1.4 })}
-        <div style="font-size:10px">${escapeHtml(barcodeValue)}</div>
-        <div style="font-size:9px">Scan at Refunds to look up this sale</div>
+      <div class="center" style="margin-top:8px">
+        <div style="width:38mm;margin:0 auto">${barcodeSvg(barcodeValue, { height: 24, width: 1.1 })}</div>
+        <div style="font-size:9px">${escapeHtml(barcodeValue)}</div>
       </div>` : ""}
     </div>`;
 

@@ -148,6 +148,8 @@ const RECEIPT_MS = {
   "Service Tax": "Cukai Perkhidmatan", "Tax": "Cukai", "Rounding Adj.": "Pelarasan Bundar", "TOTAL": "JUMLAH", "Total": "Jumlah",
   "Change": "Baki", "Ref": "Ruj", "CASH": "TUNAI", "CARD": "KAD", "EWALLET": "E-DOMPET", "DUITNOW": "DUITNOW", "CREDIT": "KREDIT",
   "Tax No": "No. Cukai", "Reg No": "No. Daftar", "Thank you!": "Terima kasih!",
+  "Thank you, come again!": "Terima kasih, sila datang lagi!",
+  "Goods sold are not returnable or refundable.": "Barang yang telah dijual tidak boleh dipulangkan atau dikembalikan wang.",
   "Need an e-Invoice? Scan to request": "Perlu e-Invois? Imbas untuk mohon",
   "(before the end of this month)": "(sebelum hujung bulan ini)",
   "Scan to request one (before the end of this month)": "Imbas untuk mohon (sebelum hujung bulan ini)",

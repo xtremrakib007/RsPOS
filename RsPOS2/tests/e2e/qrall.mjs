@@ -6,7 +6,7 @@ await P.addInitScript(() => { window.__printed = []; window.print = () => { cons
 await login(P, "cashier1", "Passw0rd!");
 await openDayIfNeeded(P);
 const lastReceipt = () => P.evaluate(() => window.__printed.at(-1) || "");
-const hasQr = (html) => /<svg[\s\S]*<path/.test(html.split("Scan at Refunds")[0].split(/Scan for your digital receipt|Need an e-Invoice/)[1] || "");
+const hasQr = (html) => /<svg[\s\S]*<path/.test(html.split(/Goods sold are not|Thank you, come again/)[0].split(/Scan for your digital receipt|Need an e-Invoice/)[1] || "");
 
 // 1. e-Invoice OFF (fresh company) — every receipt still gets a QR
 await gotoPos(P); await scan(P, "9556001234567"); await scan(P, "9556001234567");
@@ -22,9 +22,12 @@ ok("no e-Invoice form or 'doesn't issue' message when e-Invoice is off", !/Reque
 const esc = await P.evaluate(async (sale) => {
   const { buildReceiptEscPos } = await import("/src/lib/escpos.js");
   const { einvoiceRequestUrl } = await import("/src/lib/einvoice.js");
-  const b = Array.from(buildReceiptEscPos(sale, { paperWidth: "80mm", einvoiceRequestUrl: einvoiceRequestUrl(sale), einvoiceRequestable: false }));
+  const { receiptFooter } = await import("/src/lib/print.js");
+  const b = Array.from(buildReceiptEscPos(sale, { paperWidth: "80mm", einvoiceRequestUrl: einvoiceRequestUrl(sale), einvoiceRequestable: false, ...receiptFooter({}) }));
   return { qr: b.join(",").includes("29,40,107"), text: String.fromCharCode(...b.filter((x) => x >= 32 && x < 127)) };
 }, { ...s, createdAt: Date.now() });
+ok("receipt ends with refund policy and 'Thank you, come again!', no refund-scan note", /Goods sold are not returnable or refundable\./.test(html) && /Thank you, come again!/.test(html) && !/Scan at Refunds/.test(html) && html.includes(s.receiptNo));
+ok("thermal receipt has the same ending", /Goods sold are not returnable or refundable\./.test(esc.text) && /Thank you, come again!/.test(esc.text) && !/Scan at Refunds/.test(esc.text));
 ok("thermal receipt prints the QR too", esc.qr && /Scan for your digital receipt/.test(esc.text) && esc.text.includes("/e-invoice?"));
 
 // 2. e-Invoice ON — QR asks for e-Invoice requests
@@ -48,6 +51,19 @@ await o.page.locator("tr", { hasText: s.receiptNo }).first().getByRole("button",
 await o.page.locator(".modal").getByRole("button", { name: "Print receipt" }).click(); await o.page.waitForTimeout(2500);
 html = await o.page.evaluate(() => window.__printed.at(-1) || "");
 ok("reprint after consolidation: status line + QR to the digital receipt", /Included in consolidated e-Invoice/.test(html) && /Scan for your digital receipt/.test(html) && hasQr(html));
+
+// Own wording: no policy line, custom thank-you
+q('(async () => { await db.doc(`companies/${cid}/settings/company`).set({ receiptPolicy: "", footerMessage: "Jumpa lagi!" }, { merge: true }); return 1; })()');
+await gotoPos(P); await scan(P, "9556001234567");
+await pay(P, "Card");
+html = await lastReceipt();
+ok("shop's own footer prints as typed; empty policy prints nothing", /Jumpa lagi!/.test(html) && !/Goods sold/.test(html) && !/come again/.test(html));
+q('(async () => { await db.doc(`companies/${cid}/settings/company`).set({ receiptPolicy: null, footerMessage: "", receiptLanguage: "ms" }, { merge: true }); return 1; })()');
+await gotoPos(P); await scan(P, "9556001234567");
+await pay(P, "Card");
+html = await lastReceipt();
+ok("default wording follows the receipt language (BM)", /Terima kasih, sila datang lagi!/.test(html) && /tidak boleh dipulangkan/.test(html));
+q('(async () => { await db.doc(`companies/${cid}/settings/company`).set({ receiptLanguage: "en" }, { merge: true }); return 1; })()');
 
 // 4. Owner can turn the QR off
 q('(async () => { await db.doc(`companies/${cid}`).set({ einvoice: { qrOnReceipt: false } }, { merge: true }); return 1; })()');

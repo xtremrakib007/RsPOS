@@ -62,13 +62,13 @@ export class EscPosBuilder {
   }
   feed(n = 1) { return this.raw([ESC, 0x64, Math.max(0, Math.min(255, n))]); }
   /** GS k — CODE128 barcode, printed centered with no human-readable text. */
-  barcode128(value) {
+  barcode128(value, { height = 60, width = 2 } = {}) {
     const data = asciiBytes(value).filter((c) => c !== 0x0a);
     if (!data.length || data.length > 250) return this;
     const payload = [0x7b, 0x42, ...data]; // "{B" selects CODE128 code set B
     return this.align("center")
-      .raw([GS, 0x68, 60])          // height in dots
-      .raw([GS, 0x77, 2])           // module width
+      .raw([GS, 0x68, height])      // height in dots
+      .raw([GS, 0x77, width])       // module width
       .raw([GS, 0x48, 0])           // no HRI text
       .raw([GS, 0x6b, 73, payload.length, ...payload])
       .raw([0x0a])
@@ -153,9 +153,12 @@ export function buildReceiptEscPos(sale, info = {}) {
   } else if (sale.einvoiceStatus && sale.einvoiceStatus !== "not_required" && sale.einvoiceStatus !== "pending") {
     b.rule();
   }
-  b.align("center").line(info.footerMessage || "Thank you!");
+  b.align("center");
+  if (info.policyMessage) b.line(info.policyMessage);
+  b.bold(true).line(info.footerMessage || "Thank you, come again!").bold(false);
+  // Small barcode of the receipt number: the cashier scans it at Refunds.
   const code = sale.receiptNo || sale.id;
-  if (code) b.feed(1).barcode128(code).align("center").line(code);
+  if (code) b.feed(1).barcode128(code, { height: 40 }).align("center").line(code);
   if (info.kickDrawer) b.kick(info.drawerPin);
   return b.cut().build();
 }
