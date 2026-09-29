@@ -25,7 +25,7 @@ function SetupInner() {
   const [biz, setBiz] = useState({ name: "", registrationNo: "", address: "", phone: "" });
   const [tax, setTax] = useState({ sst: false, taxNo: "", salesTaxRate: 0, serviceTaxRate: 0, cashRounding: true });
   const [rows, setRows] = useState([emptyRow(), emptyRow(), emptyRow()]);
-  const [receipt, setReceipt] = useState({ footerMessage: "Terima kasih! Thank you!", receiptLanguage: "en-ms" });
+  const [receipt, setReceipt] = useState({ footerMessage: "Thank you, come again!", receiptPolicy: "Goods sold are not returnable or refundable.", receiptLanguage: "en-ms" });
   const [busy, setBusy] = useState(false);
   const companyRef = doc(db, "companies", session.companyId);
 
@@ -66,7 +66,7 @@ function SetupInner() {
         if (good.length) toast.ok(`${good.length} product(s) added`);
       } else if (step === 3) {
         const exists = await TenantDB.getDocById("settings", "company");
-        const payload = { footerMessage: receipt.footerMessage.trim(), receiptLanguage: receipt.receiptLanguage };
+        const payload = { footerMessage: receipt.footerMessage.trim(), receiptPolicy: receipt.receiptPolicy.trim(), receiptLanguage: receipt.receiptLanguage };
         if (exists) await TenantDB.updateDocById("settings", "company", payload);
         else await TenantDB.createDoc("settings", { paperWidth: "80mm", ...payload }, "company");
       }
@@ -147,6 +147,7 @@ function SetupInner() {
           {step === 3 && (
             <>
               <h2>Receipt</h2>
+              <div className="field"><label htmlFor="st-policy">Returns / refund policy <span className="hint">(empty = none)</span></label><input id="st-policy" value={receipt.receiptPolicy} onChange={(e) => setReceipt((x) => ({ ...x, receiptPolicy: e.target.value }))} /></div>
               <div className="field"><label htmlFor="st-footer">Message at the bottom of receipts</label><input id="st-footer" value={receipt.footerMessage} onChange={(e) => setReceipt((x) => ({ ...x, footerMessage: e.target.value }))} /></div>
               <div className="field"><label htmlFor="st-lang">Receipt language</label>
                 <select id="st-lang" value={receipt.receiptLanguage} onChange={(e) => setReceipt((x) => ({ ...x, receiptLanguage: e.target.value }))}>

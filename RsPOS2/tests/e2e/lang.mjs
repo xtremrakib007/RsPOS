@@ -22,7 +22,7 @@ const m = await P.locator(".modal").innerText();
 ok("checkout in BM", /Bayaran/.test(m) && /Tunai diterima/.test(m) && /Selesai jualan/.test(m));
 await P.locator(".modal").getByRole("button", { name: /Tunai tepat/ }).click(); await P.waitForTimeout(3000);
 const html = await P.evaluate(() => window.__printed.at(-1) || "");
-ok("receipt prints English + BM", /Subtotal \/ Jumlah kecil/.test(html) && /Total \/ Jumlah/.test(html) && /CASH \/ TUNAI/.test(html) && /Thank you! \/ Terima kasih!/.test(html), html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300));
+ok("receipt prints English + BM", /Subtotal \/ Jumlah kecil/.test(html) && /Total \/ Jumlah/.test(html) && /CASH \/ TUNAI/.test(html) && /Thank you, come again! \/ Terima kasih, sila datang lagi!/.test(html) && /Goods sold are not returnable or refundable\. \/ Barang yang telah dijual/.test(html), html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300));
 const esc = await P.evaluate(async () => {
   const { buildReceiptEscPos } = await import("/src/lib/escpos.js");
   const b = Array.from(buildReceiptEscPos({ lines: [], subtotal: 1, total: 1, paymentMethod: "cash", amountTendered: 2 }, { lang: "ms", paperWidth: "58mm", footerMessage: "Terima kasih!" }));

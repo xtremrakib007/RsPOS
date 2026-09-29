@@ -23,6 +23,7 @@ import { resolveCompanyTax } from "../lib/taxEngine.js";
 import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
 import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals.jsx";
 import { useCompany } from "../lib/useCompany.jsx";
+import { DEFAULT_RECEIPT_FOOTER, DEFAULT_RECEIPT_POLICY } from "../lib/print.js";
 import { subscriptionState, BILLING } from "../lib/subscription.js";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
@@ -159,7 +160,8 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   const toast = useToast();
   const [paperWidth, setPaperWidth] = useState(printerCfg.paperWidth || "80mm");
   const [printerName, setPrinterName] = useState(printerCfg.printerName || "");
-  const [footerMessage, setFooterMessage] = useState(printerCfg.footerMessage || "Thank you!");
+  const [footerMessage, setFooterMessage] = useState(!printerCfg.footerMessage || printerCfg.footerMessage === "Thank you!" ? DEFAULT_RECEIPT_FOOTER : printerCfg.footerMessage);
+  const [receiptPolicy, setReceiptPolicy] = useState(printerCfg.receiptPolicy ?? DEFAULT_RECEIPT_POLICY);
   const [receiptLanguage, setReceiptLanguage] = useState(printerCfg.receiptLanguage || "en");
   const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
   const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
@@ -170,7 +172,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
 
   async function save() {
     const payload = {
-      paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo,
+      paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptPolicy: receiptPolicy.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo,
       invoice: { invoiceTitle: invoiceTitle.trim() || "TAX INVOICE", bankDetails: bankDetails.trim(), footer: invoiceFooter.trim() },
     };
     try {
@@ -206,7 +208,9 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
         </select>
       </div>
       <div className="field"><label>Printer label <span className="hint">(for your reference only)</span></label><input value={printerName} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setPrinterName(e.target.value)} /></div>
-      <div className="field"><label>Receipt footer message</label><input value={footerMessage} onChange={(e) => setFooterMessage(e.target.value)} /></div>
+      <div className="field"><label htmlFor="pr-policy">Returns / refund policy <span className="hint">(printed above the footer; leave empty for none)</span></label><input id="pr-policy" value={receiptPolicy} placeholder="e.g. Goods sold are not returnable or refundable." onChange={(e) => setReceiptPolicy(e.target.value)} /></div>
+      <div className="field"><label htmlFor="pr-footer">Receipt footer message</label><input id="pr-footer" value={footerMessage} onChange={(e) => setFooterMessage(e.target.value)} /></div>
+      <p className="hint">The default wording prints in the receipt language (Bahasa Melayu too); your own wording prints as typed.</p>
       <div className="field"><label>Receipt language</label>
         <select value={receiptLanguage} onChange={(e) => setReceiptLanguage(e.target.value)}>
           <option value="en">English</option>
