@@ -513,3 +513,66 @@ select:focus-visible, textarea:focus-visible {
   .product-tile:hover { transform: none; }
   .card:hover { box-shadow: 0 1px 2px rgba(27,36,48,.025); }
 }
+
+
+/* ==========================================================================
+   Responsive design-system pass — consistent layout across every app page.
+   Keep these shared rules at the end so they override legacy page defaults.
+   No application logic or data behaviour is changed.
+   ========================================================================== */
+html { overflow-x: clip; }
+body { min-width: 320px; overflow-x: hidden; }
+#shell-content { flex: 1 0 auto; min-width: 0; }
+.shell, .main, #shell-content, .content { min-width: 0; }
+.content > * { min-width: 0; }
+.content > h1, .content > h2 { margin-bottom: 14px; }
+.content > .card { margin-bottom: 14px; }
+.card { overflow-wrap: anywhere; }
+.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.table-wrap table { min-width: 560px; }
+.toolbar > *, .field-row > *, .form-row > * { min-width: 0; }
+.toolbar .search-input { flex: 1 1 220px; min-width: 0; }
+button, .btn { max-width: 100%; }
+.btn { white-space: normal; line-height: 1.35; }
+.topbar { gap: 12px; min-width: 0; }
+.topbar-right { min-width: 0; flex: 0 1 auto; }
+.topbar-user { min-width: 0; max-width: 36vw; }
+.topbar-title { min-width: 0; }
+
+@media (max-width: 900px) {
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .content { padding: 18px 16px; }
+  .topbar { padding: 10px 14px; }
+  .topbar-user { max-width: 30vw; }
+}
+
+@media (max-width: 600px) {
+  .content { padding: 14px 12px; }
+  .content > .card { margin-bottom: 12px; }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .grid-3:has(> .stat), .grid-4:has(> .stat) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .topbar { padding: 9px 10px; gap: 7px; }
+  .menu-toggle { flex: 0 0 auto; margin-right: 0; padding: 5px 6px; }
+  .topbar-title { font-size: clamp(14px, 4vw, 16px); }
+  .topbar-right { gap: 6px; flex: 0 0 auto; }
+  .sync-strip { gap: 6px; padding: 6px 8px; font-size: 10px; }
+  .topbar-user { max-width: 112px; font-size: 11px; }
+  .topbar-user .badge { max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
+  .table-wrap table { min-width: 560px; }
+  .toolbar { align-items: stretch; }
+  .toolbar > .btn, .toolbar > button { justify-content: center; }
+  .field-row, .form-row { gap: 8px; }
+  .field-row > .field, .form-row > div { flex: 1 1 100%; min-width: 0; }
+  .einv-actions .btn { flex: 1 1 100%; }
+}
+
+@media (max-width: 380px) {
+  .topbar { gap: 4px; }
+  .topbar-title { font-size: 14px; }
+  .sync-strip { padding: 5px 6px; }
+  .topbar-user { max-width: 92px; }
+}
