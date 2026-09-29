@@ -16,4 +16,6 @@ exports.submitEInvoice = einvoice.submitEInvoice;
 exports.einvoiceRequest = einvoice.einvoiceRequest;
 exports.consolidateEInvoices = einvoice.consolidateEInvoices;
 exports.checkEInvoiceStatus = einvoice.checkEInvoiceStatus;
+exports.submitRefundNote = einvoice.submitRefundNote;
+exports.checkRefundNote = einvoice.checkRefundNote;
 exports.qzSign = qz.qzSign;

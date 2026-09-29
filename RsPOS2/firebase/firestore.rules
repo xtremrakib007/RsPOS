@@ -236,6 +236,21 @@ service cloud.firestore {
       // current data model, cannot yet) move a number from one branch's
       // bucket to another's, because there are no separate per-branch
       // buckets to move between.
+      // Stock takes (Inventory → Stock take): a header doc plus one small
+      // doc per counted item. Posting adjusts stock through the normal
+      // product/inventoryMovements writes.
+      match /stockTakes/{takeId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'auditor', 'viewer']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && preservesAuditFields();
+        allow delete: if false;
+        match /lines/{lineId} {
+          allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor', 'auditor', 'viewer']);
+          allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+            get(/databases/$(database)/documents/companies/$(companyId)/stockTakes/$(takeId)).data.status == 'counting';
+        }
+      }
+
       match /stockTransfers/{transferId} {
         allow read: if isMember(companyId);
         allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
@@ -430,6 +445,23 @@ service cloud.firestore {
       // "No Sale" quick action (open the drawer with no sale attached) —
       // append-only so the event can't be edited/hidden after the fact;
       // owner/manager/supervisor can review who opened the drawer and when.
+      // Manager approval PINs (approvals.jsx): salted hashes, readable by
+      // members so a till can check a PIN offline; each approver sets only
+      // their own, and the owner can remove anyone's.
+      match /approvalPins/{uid} {
+        allow read: if isMember(companyId);
+        allow create, update: if request.auth.uid == uid && hasRole(companyId, ['owner', 'manager', 'supervisor']) &&
+          request.resource.data.uid == uid && request.resource.data.role == role(companyId);
+        allow delete: if request.auth.uid == uid || isOwner(companyId);
+      }
+
+      // Items removed / sales voided at the till, with who approved it.
+      match /voidEvents/{eventId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+
       match /noSaleEvents/{eventId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);

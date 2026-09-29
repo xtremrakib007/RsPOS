@@ -19,20 +19,13 @@ import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
 import { TAX_CATEGORIES } from "../lib/taxEngine.js";
 import { bucketFor } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
+import { barcodeOwner } from "../lib/catalog.js";
 
-const IMPORT_COLUMNS = ["name", "sku", "barcode", "plu", "category", "brand", "unit", "costPrice", "price", "wholesalePrice", "taxCategory", "taxRateOverride", "supplierName", "reorderLevel", "stockQty"];
+const IMPORT_COLUMNS = ["name", "sku", "barcode", "altBarcodes", "plu", "category", "brand", "unit", "costPrice", "price", "memberPrice", "wholesalePrice", "dealerPrice", "taxCategory", "taxRateOverride", "supplierName", "reorderLevel", "stockQty"];
 
 function uid(prefix) { return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; }
 function totalStock(p) {
   return (p.variants && p.variants.length) ? p.variants.reduce((s, v) => s + Number(v.stockQty || 0), 0) : Number(p.stockQty || 0);
-}
-function barcodeInUse(products, code, excludeId) {
-  if (!code) return false;
-  return products.some((p) => {
-    if (p.id === excludeId) return false;
-    if (p.barcode === code) return true;
-    return (p.variants || []).some((v) => v.barcode === code);
-  });
 }
 function pluInUse(products, code, excludeId) {
   if (!code) return false;
@@ -55,9 +48,32 @@ function VariantRow({ v, existing, onChange, onRemove }) {
 
 function UnitRow({ u, unitLabel, onChange, onRemove }) {
   return (
+    <div className="unit-row">
+      <div className="field-row" style={{ alignItems: "flex-end" }}>
+        <div className="field"><label>Pack name</label><input value={u.name || ""} placeholder="e.g. Carton, Pack of 6" onChange={(e) => onChange({ ...u, name: e.target.value })} /></div>
+        <div className="field"><label>= how many {unitLabel}</label><input type="number" min="2" step="1" value={u.factor ?? ""} onChange={(e) => onChange({ ...u, factor: e.target.value })} /></div>
+        <button className="btn btn-sm btn-ghost" type="button" onClick={onRemove}>&#x2715;</button>
+      </div>
+      <label className="checkbox-row" style={{ margin: "0 0 6px" }}>
+        <input type="checkbox" checked={!!u.sell} onChange={(e) => onChange({ ...u, sell: e.target.checked })} />
+        <span>Sell this pack at the till</span>
+      </label>
+      {u.sell && (
+        <div className="field-row">
+          <div className="field"><label>Pack barcode</label><input className="mono" value={u.barcode || ""} placeholder="optional" onChange={(e) => onChange({ ...u, barcode: e.target.value })} /></div>
+          <div className="field"><label>Pack price <span className="hint">(blank = unit price × {u.factor || "n"})</span></label><input type="number" step="0.01" value={u.price ?? ""} onChange={(e) => onChange({ ...u, price: e.target.value })} /></div>
+          <div className="field"><label>Wholesale pack price</label><input type="number" step="0.01" value={u.wholesalePrice ?? ""} placeholder="optional" onChange={(e) => onChange({ ...u, wholesalePrice: e.target.value })} /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BreakRow({ b, unitLabel, onChange, onRemove }) {
+  return (
     <div className="field-row" style={{ alignItems: "flex-end" }}>
-      <div className="field"><label>Unit name</label><input value={u.name || ""} placeholder="e.g. Carton" onChange={(e) => onChange({ ...u, name: e.target.value })} /></div>
-      <div className="field"><label>= how many {unitLabel}</label><input type="number" min="1" step="1" value={u.factor ?? ""} onChange={(e) => onChange({ ...u, factor: e.target.value })} /></div>
+      <div className="field"><label>Buy at least ({unitLabel})</label><input type="number" min="2" step="any" value={b.minQty ?? ""} onChange={(e) => onChange({ ...b, minQty: e.target.value })} /></div>
+      <div className="field"><label>Price each</label><input type="number" step="0.01" value={b.price ?? ""} onChange={(e) => onChange({ ...b, price: e.target.value })} /></div>
       <button className="btn btn-sm btn-ghost" type="button" onClick={onRemove}>&#x2715;</button>
     </div>
   );
@@ -77,12 +93,18 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   const [costPrice, setCostPrice] = useState(product?.costPrice ?? "");
   const [price, setPrice] = useState(product?.price ?? "");
   const [wholesalePrice, setWholesalePrice] = useState(product?.wholesalePrice ?? "");
+  const [memberPrice, setMemberPrice] = useState(product?.memberPrice ?? "");
+  const [dealerPrice, setDealerPrice] = useState(product?.dealerPrice ?? "");
+  const [altBarcodes, setAltBarcodes] = useState((product?.altBarcodes || []).join("\n"));
+  const [qtyBreaks, setQtyBreaks] = useState(() => (product?.qtyBreaks || []).map((b) => ({ ...b })));
   const [taxOverride, setTaxOverride] = useState(product?.taxRateOverride ?? "");
   const [taxCategory, setTaxCategory] = useState(product?.taxCategory || "sales");
   const [supplierId, setSupplierId] = useState(product?.supplierId || "");
   const [reorderLevel, setReorderLevel] = useState(product?.reorderLevel ?? 0);
   const [stockQty, setStockQty] = useState(product?.stockQty ?? 0);
   const [trackSerials, setTrackSerials] = useState(!!product?.trackSerials);
+  const [openPrice, setOpenPrice] = useState(!!product?.openPrice);
+  const [quickKey, setQuickKey] = useState(!!product?.quickKey);
   const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ ...v })));
   const [unitConversions, setUnitConversions] = useState(() => (product?.unitConversions || []).map((u) => ({ ...u })));
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || null);
@@ -99,7 +121,7 @@ function ProductEditor({ product, products, suppliers, onClose }) {
   function addVariant() { setVariants((vs) => [...vs, { id: uid("var"), label: "New option", skuSuffix: "", priceOverride: null, stockQty: 0, barcode: "" }]); }
   function updateUnit(i, next) { setUnitConversions((us) => us.map((u, idx) => (idx === i ? next : u))); }
   function removeUnit(i) { setUnitConversions((us) => us.filter((_, idx) => idx !== i)); }
-  function addUnit() { setUnitConversions((us) => [...us, { name: "", factor: "" }]); }
+  function addUnit() { setUnitConversions((us) => [...us, { id: uid("unit"), name: "", factor: "", sell: true }]); }
 
   async function save() {
     setError("");
@@ -110,10 +132,18 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       stockQty: Number(v.stockQty) || 0,
       barcode: (v.barcode || "").trim(),
     }));
+    const num = (v) => (v === "" || v == null ? null : Number(v));
     const cleanUnitConversions = unitConversions
-      .map((u) => ({ name: (u.name || "").trim(), factor: parseInt(u.factor, 10) || 0 }))
+      .map((u) => ({
+        id: u.id || uid("unit"), name: (u.name || "").trim(), factor: parseInt(u.factor, 10) || 0,
+        sell: !!u.sell, barcode: (u.barcode || "").trim(), price: num(u.price), wholesalePrice: num(u.wholesalePrice),
+      }))
       .filter((u) => u.name && u.factor > 1);
-
+    const cleanBreaks = qtyBreaks
+      .map((b) => ({ minQty: Number(b.minQty), price: Number(b.price) }))
+      .filter((b) => b.minQty > 1 && b.price >= 0 && String(b.price) !== "")
+      .sort((a, b) => a.minQty - b.minQty);
+    const cleanAlt = [...new Set(altBarcodes.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
     const trimmedBarcode = barcode.trim();
     const trimmedPlu = plu.trim();
     const payload = {
@@ -121,15 +151,24 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       category: category.trim(), brand: brand.trim(), unit: unit.trim() || "pcs",
       costPrice: Number(costPrice || 0), price: Number(price),
       wholesalePrice: wholesalePrice === "" ? null : Number(wholesalePrice),
+      memberPrice: memberPrice === "" ? null : Number(memberPrice),
+      dealerPrice: dealerPrice === "" ? null : Number(dealerPrice),
+      altBarcodes: cleanAlt, qtyBreaks: cleanBreaks,
       taxRateOverride: taxOverride === "" ? null : Number(taxOverride),
       taxCategory,
       supplierId: supplierId || null, reorderLevel: Number(reorderLevel || 0),
       stockQty: cleanVariants.length ? 0 : (Number(stockQty) || 0),
       variants: cleanVariants, trackSerials, unitConversions: cleanUnitConversions,
+      openPrice, quickKey,
     };
+    if (openPrice && price === "") payload.price = 0;
     if (!payload.name || !(payload.price >= 0)) { setError("Name and a valid selling price are required."); return; }
-    const dupe = barcodeInUse(products, trimmedBarcode, product?.id) || cleanVariants.some((v) => v.barcode && barcodeInUse(products, v.barcode, product?.id));
-    if (dupe) { setError("That barcode is already used by another product or variant."); return; }
+    // Every code this product answers to must be unique across products
+    // (and within itself).
+    const codes = [trimmedBarcode, ...cleanAlt, ...cleanVariants.map((v) => v.barcode), ...cleanUnitConversions.map((u) => u.barcode)].filter(Boolean);
+    if (new Set(codes).size !== codes.length) { setError("The same barcode is entered twice on this product."); return; }
+    const clash = codes.map((c) => [c, barcodeOwner(products, c, product?.id)]).find(([, owner]) => owner);
+    if (clash) { setError(`Barcode ${clash[0]} is already used by "${clash[1].name}".`); return; }
     if (pluInUse(products, trimmedPlu, product?.id)) { setError("That PLU code is already used by another product."); return; }
 
     setSaving(true);
@@ -202,7 +241,15 @@ function ProductEditor({ product, products, suppliers, onClose }) {
       <div className="field-row">
         <div className="field"><label>Cost price</label><input type="number" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} /></div>
         <div className="field"><label>Selling price</label><input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required /></div>
-        <div className="field"><label>Wholesale price <span className="hint">(blank = no wholesale tier for this product)</span></label><input type="number" step="0.01" value={wholesalePrice} onChange={(e) => setWholesalePrice(e.target.value)} /></div>
+      </div>
+      <div className="field-row">
+        <div className="field"><label>Member price <span className="hint">(blank = normal price)</span></label><input type="number" step="0.01" value={memberPrice} onChange={(e) => setMemberPrice(e.target.value)} /></div>
+        <div className="field"><label>Wholesale price</label><input type="number" step="0.01" value={wholesalePrice} onChange={(e) => setWholesalePrice(e.target.value)} /></div>
+        <div className="field"><label>Dealer price</label><input type="number" step="0.01" value={dealerPrice} onChange={(e) => setDealerPrice(e.target.value)} /></div>
+      </div>
+      <p className="hint" style={{ marginTop: -6 }}>A customer's price level (Customers → Pricing) picks which of these they pay.</p>
+      <div className="field"><label>Extra barcodes <span className="hint">(same item from another supplier or old packaging — one per line)</span></label>
+        <textarea className="mono" rows={2} value={altBarcodes} onChange={(e) => setAltBarcodes(e.target.value)} />
       </div>
       <div className="field-row">
         <div className="field"><label>Tax category <span className="hint">(which SST rate this product is taxed under — set in Settings &gt; Company profile)</span></label>
@@ -226,11 +273,17 @@ function ProductEditor({ product, products, suppliers, onClose }) {
             : <div className="field"><label>Stock (all branches)</label><input value={stockQty} disabled title="Change stock from Inventory (adjust or transfer)" /></div>)
           : <div className="field"><label>Stock</label><input value="tracked per variant below" disabled /></div>}
       </div>
+      <div className="checkbox-row"><input type="checkbox" id="pe-quick" checked={quickKey} onChange={(e) => setQuickKey(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-quick">Show as a quick button on the till (items without a barcode)</label></div>
+      <div className="checkbox-row"><input type="checkbox" id="pe-open" checked={openPrice} onChange={(e) => setOpenPrice(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-open">Open price — the cashier keys in the price each time</label></div>
       <div className="checkbox-row"><input type="checkbox" id="pe-track-serials" checked={trackSerials} onChange={(e) => setTrackSerials(e.target.checked)} /><label style={{ margin: 0 }} htmlFor="pe-track-serials">Track by serial number (Inventory &gt; Serials)</label></div>
 
-      <h3 style={{ marginTop: 16 }}>Bulk receiving units <span className="hint">(optional — e.g. "Carton = 24 pcs" so Inventory &gt; Batches can convert a bulk delivery into base-unit stock automatically)</span></h3>
-      {unitConversions.map((u, i) => <UnitRow key={i} u={u} unitLabel={unit || "base units"} onChange={(next) => updateUnit(i, next)} onRemove={() => removeUnit(i)} />)}
-      <button className="btn btn-sm" type="button" onClick={addUnit}>+ Add bulk unit</button>
+      <h3 style={{ marginTop: 16 }}>Packs &amp; cartons <span className="hint">(e.g. "Carton = 24 pcs" — sell it at the till with its own barcode and price, and receive deliveries by the carton; stock is always counted in {unit || "base units"})</span></h3>
+      {unitConversions.map((u, i) => <UnitRow key={u.id || i} u={u} unitLabel={unit || "base units"} onChange={(next) => updateUnit(i, next)} onRemove={() => removeUnit(i)} />)}
+      <button className="btn btn-sm" type="button" onClick={addUnit}>+ Add pack / carton</button>
+
+      <h3 style={{ marginTop: 16 }}>Quantity prices <span className="hint">(e.g. buy 12 or more at RM 2.30 each — applied automatically at the till)</span></h3>
+      {qtyBreaks.map((b, i) => <BreakRow key={i} b={b} unitLabel={unit || "pcs"} onChange={(next) => setQtyBreaks((bs) => bs.map((x, idx) => (idx === i ? next : x)))} onRemove={() => setQtyBreaks((bs) => bs.filter((_, idx) => idx !== i))} />)}
+      <button className="btn btn-sm" type="button" onClick={() => setQtyBreaks((bs) => [...bs, { minQty: "", price: "" }])}>+ Add quantity price</button>
 
       <div className="field">
         <label>Product image</label>
@@ -275,6 +328,9 @@ function mapRow(raw, rowNum, suppliers) {
       costPrice: Number(get("costPrice") || 0),
       price: Number.isNaN(price) ? 0 : price,
       wholesalePrice: get("wholesalePrice") ? Number(get("wholesalePrice")) : null,
+      memberPrice: get("memberPrice") ? Number(get("memberPrice")) : null,
+      dealerPrice: get("dealerPrice") ? Number(get("dealerPrice")) : null,
+      altBarcodes: get("altBarcodes") ? get("altBarcodes").split(/[|,;\s]+/).map((x) => x.trim()).filter(Boolean) : [],
       taxRateOverride: get("taxRateOverride") ? Number(get("taxRateOverride")) : null,
       taxCategory: ["sales", "service", "exempt"].includes(get("taxCategory").toLowerCase()) ? get("taxCategory").toLowerCase() : "sales",
       supplierId: supplier?.id || null,

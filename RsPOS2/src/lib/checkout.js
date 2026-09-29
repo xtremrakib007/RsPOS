@@ -35,6 +35,7 @@ import { getOpenTill } from "./tillGuard.jsx";
 import { getTerminalId } from "./terminal.js";
 import { planRefund, refundableLines } from "./saleMath.js";
 import { newEinvoiceToken } from "./einvoice.js";
+import { applyCashRounding, cashRoundingOn } from "./rounding.js";
 
 /** The product variant a cart line draws stock from, or null for the
  * product's own stock. Weight-label lines carry a synthetic "wb-…" id
@@ -42,7 +43,12 @@ import { newEinvoiceToken } from "./einvoice.js";
  * they sell from the base product's stock. */
 export function stockVariantId(line) {
   const v = line?.variantId;
-  return v && !String(v).startsWith("wb-") ? v : null;
+  return v && !/^(wb|u|op)-/.test(String(v)) ? v : null;
+}
+
+/** Stock units a line moves: qty × units per pack (carton/pack lines). */
+export function stockQtyOf(line) {
+  return +(Number(line?.qty || 0) * Number(line?.unitFactor || 1)).toFixed(3);
 }
 
 const round3 = (n) => +Number(n).toFixed(3);
@@ -69,11 +75,13 @@ export function planStockChanges(lines, dataById, sign, where = {}) {
     }
     if (!work.has(l.productId)) work.set(l.productId, workingCopy(data, homeId));
     const w = work.get(l.productId);
-    const qty = Number(l.qty) || 0;
+    const qty = stockQtyOf(l);
     const vid = stockVariantId(l);
     const have = workingQty(w, branchId, vid);
     if (vid && have === null) { resulting.push(null); continue; }
-    if (sign < 0 && have < qty - 1e-9) {
+    // Open-price items (loose vegetables, bread…) are rarely stock-counted,
+    // so they never block a sale — their stock just goes below zero.
+    if (sign < 0 && have < qty - 1e-9 && !data.openPrice) {
       insufficient.push(`${l.name}${vid ? ` (${l.variantLabel || vid})` : ""}: only ${have} left at this branch, ${qty} requested`);
     }
     resulting.push(applyDelta(w, branchId, round3(sign * qty), vid));
@@ -135,7 +143,7 @@ function nextOfflineReceiptNo(terminalId) {
 export async function completeCheckout(payment, redeemedReward = null) {
   const session = Session.get();
   if (!session) throw new Error("No active session");
-  const { lines, customerId, couponCode, subtotal } = Cart.getState();
+  const { lines, customerId, couponCode, subtotal, approvals } = Cart.getState();
   if (!lines.length) throw new Error("Cart is empty");
 
   const companyId = session.companyId;
@@ -189,7 +197,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
   // Capped at totalBeforeRedemption so a reward can never make a sale's
   // total negative.
   const redemptionDiscount = redeemedReward ? Math.min(Number(redeemedReward.discountAmount || 0), totalBeforeRedemption) : 0;
-  const total = +(totalBeforeRedemption - redemptionDiscount).toFixed(2);
+  // Cash bills are rounded to the nearest 5 sen (rounding.js).
+  const { total, roundingAdj } = applyCashRounding(totalBeforeRedemption - redemptionDiscount, payment.paymentMethod, cashRoundingOn(companyData));
   const pointsPerCurrency = Number(companyData.loyalty?.pointsPerCurrency || 0);
 
   const productIds = [...new Set(lines.map((l) => l.productId))];
@@ -209,6 +218,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
   const saleLines = lines.map((l, i) => ({
     productId: l.productId, variantId: l.variantId || null, name: l.name,
     variantLabel: l.variantLabel || null, price: l.price, qty: l.qty,
+    ...(l.unitId ? { unitId: l.unitId, unitName: l.unitName, unitFactor: l.unitFactor } : {}),
+    ...(l.manualPrice ? { manualPrice: true, originalPrice: l.originalPrice ?? null, priceApprovedBy: l.priceApprovedBy || null } : {}),
     discountPct: l.discountPct || 0, lineTotal: Cart.lineTotal(l),
     taxCategory: l.taxCategory || "sales", taxRateOverride: l.taxRateOverride ?? null,
     taxRate: byLine[i].rate, taxAmount: byLine[i].amount,
@@ -231,7 +242,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     productId: l.productId, variantId: stockVariantId(l),
     productName: l.name,
     type: "sale",
-    qtyChange: -l.qty,
+    qtyChange: -stockQtyOf(l),
     resultingStock: resultingStock ?? null,
     saleId: saleRef.id,
     createdAt: serverTimestamp(),
@@ -248,7 +259,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
     subtotal, tax, taxBreakdown: { salesTax, serviceTax },
     promotions: promoResult.applied, promoDiscount: promoResult.totalDiscount, couponCode: couponCode || null,
     redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
-    total,
+    total, roundingAdj,
+    ...(approvals?.length ? { approvals } : {}),
     paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? total,
     splits: payment.splits ?? null,
@@ -271,7 +283,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
   const snapshotUnitCosts = (dataById) => {
     saleLines.forEach((sl) => {
       const d = dataById.get(sl.productId);
-      if (d) sl.unitCost = Number(d.costPrice || 0);
+      if (d) sl.unitCost = +(Number(d.costPrice || 0) * Number(sl.unitFactor || 1)).toFixed(4);
     });
   };
 
@@ -362,7 +374,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
       const w = plan.work.get(id);
       if (!w) return;
       const cached = dataById.get(id);
-      const qtyTop = lines.filter((l) => l.productId === id && !stockVariantId(l)).reduce((sum, l) => sum + Number(l.qty || 0), 0);
+      const qtyTop = lines.filter((l) => l.productId === id && !stockVariantId(l)).reduce((sum, l) => sum + stockQtyOf(l), 0);
       const meta = { updatedAt: serverTimestamp(), updatedBy: session.uid };
       if (w.touchedTop && cached.branchStock && !w.touchedVariants) {
         // Merge-safe while offline: other tills' sales of this product
@@ -407,7 +419,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
     cashierName: session.name, lines: saleLines, subtotal, tax, taxBreakdown: { salesTax, serviceTax },
     promotions: promoResult.applied, promoDiscount: promoResult.totalDiscount, couponCode: couponCode || null,
     redeemedReward: redeemedReward ? { id: redeemedReward.id, name: redeemedReward.name, pointsCost: redeemedReward.pointsCost, discountAmount: redemptionDiscount } : null,
-    total: result.total, paymentMethod: payment.paymentMethod,
+    total: result.total, roundingAdj, paymentMethod: payment.paymentMethod,
     amountTendered: payment.amountTendered ?? result.total,
     splits: payment.splits ?? null, ...tillFields, offline: result.offline,
     paymentReference: payment.paymentReference ?? null, createdAt: Date.now(),
@@ -474,7 +486,7 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
       if (!dataById.has(l.productId)) return;
       tx.set(doc(TenantDB.companyCollection("inventoryMovements")), {
         companyId, branchId: refundBranch, productId: l.productId, variantId: stockVariantId(l),
-        productName: l.name, type: "refund", qtyChange: l.qty, resultingStock: stockPlan.resulting[i] ?? null, saleId,
+        productName: l.name, type: "refund", qtyChange: stockQtyOf(l), resultingStock: stockPlan.resulting[i] ?? null, saleId,
         createdAt: serverTimestamp(), createdBy: session.uid,
       });
     });
@@ -503,7 +515,9 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
       cashOutRecorded = true;
     }
 
-    const refundedQty = [...(sale.refundedQty || [])];
+    // One number per sale line — never a gap (Firestore rejects undefined
+    // array entries, e.g. when line 2 is refunded before line 1).
+    const refundedQty = (sale.lines || []).map((_, i) => Number((sale.refundedQty || [])[i] || 0));
     plan.lines.forEach((pl) => { refundedQty[pl.index] = +((refundedQty[pl.index] || 0) + pl.qty).toFixed(3); });
     const refundedByMethod = { ...(sale.refundedByMethod || {}) };
     for (const [m, v] of Object.entries(plan.byMethod)) refundedByMethod[m] = +((refundedByMethod[m] || 0) + v).toFixed(2);

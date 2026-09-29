@@ -239,7 +239,9 @@ function buildInvoiceDocument(sale, company, buyer) {
   const lineSum = r2([...groups.values()].reduce((s, g) => s + g.taxable, 0));
   const taxSum = r2([...groups.values()].reduce((s, g) => s + g.tax, 0));
   const inclusive = r2(lineSum + taxSum);
-  const allowance = r2(Math.max(0, inclusive - Number(sale.total || 0)));
+  // Cash bills rounded to 5 sen carry the difference as PayableRoundingAmount.
+  const rounding = r2(sale.roundingAdj || 0);
+  const allowance = r2(Math.max(0, inclusive - (Number(sale.total || 0) - rounding)));
   const invoice = {
     ...header({ id: sale.receiptNo || sale.id, date: sale.createdAt, currency: cur }),
     AccountingSupplierParty: partyNode(supplierFrom(company), { supplier: true }),
@@ -251,7 +253,8 @@ function buildInvoiceDocument(sale, company, buyer) {
       TaxExclusiveAmount: money(lineSum, cur),
       TaxInclusiveAmount: money(inclusive, cur),
       ...(allowance > 0 ? { AllowanceTotalAmount: money(allowance, cur) } : {}),
-      PayableAmount: money(r2(inclusive - allowance), cur),
+      ...(rounding ? { PayableRoundingAmount: money(rounding, cur) } : {}),
+      PayableAmount: money(r2(inclusive - allowance + rounding), cur),
     }],
     InvoiceLine: lines,
   };
@@ -294,6 +297,51 @@ function buildConsolidatedDocument({ id, lines, company, periodStart, periodEnd 
     InvoicePeriod: [{ StartDate: v(periodStart), EndDate: v(periodEnd), Description: v("Monthly") }],
     AccountingSupplierParty: partyNode(supplierFrom(company), { supplier: true }),
     AccountingCustomerParty: partyNode(GENERAL_PUBLIC),
+    TaxTotal: taxTotalNode(groups, cur),
+    LegalMonetaryTotal: [{
+      LineExtensionAmount: money(lineSum, cur),
+      TaxExclusiveAmount: money(lineSum, cur),
+      TaxInclusiveAmount: money(r2(lineSum + taxSum), cur),
+      PayableAmount: money(r2(lineSum + taxSum), cur),
+    }],
+    InvoiceLine: nodes,
+  };
+  return wrap(invoice);
+}
+
+/** Refund note (type 04) for money given back on a sale that already has
+ * an e-invoice — its own individual e-invoice, or the month's consolidated
+ * one. `refund` is one entry of sale.refunds ({ lines:[{index, qty, amount}],
+ * amount }); `original` = { codeNumber, uuid } of the e-invoice it corrects. */
+function buildRefundNoteDocument({ id, sale, refund, company, buyer, original, date }) {
+  const cur = company.currency || "MYR";
+  const classification = buyer ? (company.einvoice?.classificationCode || "022") : "004";
+  const total = Number(sale.total) || 0;
+  const taxRatio = total > 0 ? Number(sale.tax || 0) / total : 0;
+  const groups = new Map();
+  const items = (refund.lines || []).map((rl) => ({ rl, line: (sale.lines || [])[rl.index] || {} }));
+  let taxLeft = r2(Number(refund.amount || 0) * taxRatio);
+  const nodes = items.map(({ rl, line }, i) => {
+    const amount = r2(rl.amount);
+    const tax = i === items.length - 1 ? taxLeft : r2(amount * taxRatio);
+    taxLeft = r2(taxLeft - tax);
+    const extension = r2(amount - tax);
+    const type = taxTypeFor({ category: line.taxCategory, tax });
+    addToGroup(groups, type, extension, tax);
+    const qty = Number(rl.qty) || 1;
+    return lineNode({
+      n: i + 1, qty, unitCode: line.unitFactor ? "C62" : (/kg|g$/i.test(line.unit || "") ? "KGM" : "C62"),
+      description: `Refund: ${line.name || "item"}${line.variantLabel ? ` (${line.variantLabel})` : ""}`,
+      classification, unitPrice: r2(extension / qty), extension, tax, type, percent: extension > 0 ? r2(tax / extension * 100) : 0,
+    }, cur);
+  });
+  const lineSum = r2([...groups.values()].reduce((s, g) => s + g.taxable, 0));
+  const taxSum = r2([...groups.values()].reduce((s, g) => s + g.tax, 0));
+  const invoice = {
+    ...header({ id, date: date || new Date(), typeCode: "04", currency: cur }),
+    BillingReference: [{ InvoiceDocumentReference: [{ ID: v(original.codeNumber || ""), UUID: v(original.uuid || "") }] }],
+    AccountingSupplierParty: partyNode(supplierFrom(company), { supplier: true }),
+    AccountingCustomerParty: partyNode(buyer ? buyerFrom(buyer) : GENERAL_PUBLIC),
     TaxTotal: taxTotalNode(groups, cur),
     LegalMonetaryTotal: [{
       LineExtensionAmount: money(lineSum, cur),
@@ -380,6 +428,6 @@ async function getDocumentStatus({ clientId, clientSecret, environment, uuid }) 
 
 module.exports = {
   BASE_URL, GENERAL_PUBLIC_TIN,
-  getAccessToken, buildInvoiceDocument, buildConsolidatedDocument, consolidatedLine,
+  getAccessToken, buildInvoiceDocument, buildConsolidatedDocument, buildRefundNoteDocument, consolidatedLine,
   submitDocuments, submitDocument, getDocumentStatus, shareLink,
 };

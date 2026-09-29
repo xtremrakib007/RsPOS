@@ -33,12 +33,16 @@ import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
 import { Cart, useCart } from "../lib/cart.jsx";
 import { creditStatus, wouldExceed, RequestIncreaseModal } from "../lib/creditLimit.jsx";
 import { computeTax, resolveCompanyTax } from "../lib/taxEngine.js";
-import { resolveUnitPrice } from "../lib/pricing.js";
+import { basePriceFor, resolveUnitPrice } from "../lib/pricing.js";
+import { findByBarcode, sellUnits, isUnitLineId } from "../lib/catalog.js";
 import { computeApplicablePromotions, linesWithPromotions } from "../lib/promotions.js";
 import { useSession } from "../lib/session.jsx";
 import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
+import { cashRoundingOn } from "../lib/rounding.js";
+import { policyFor, useApproval } from "../lib/approvals.jsx";
+import { t } from "../lib/i18n.jsx";
 import "../styles/pos-sales.css";
 import { branchQty, branchTotal, NO_BRANCH } from "../lib/stock.js";
 import { homeBranchFor } from "../lib/checkout.js";
@@ -88,6 +92,7 @@ function matchProducts(products, term) {
     p.name.toLowerCase().includes(t) ||
     (p.sku || "").toLowerCase().includes(t) ||
     (p.barcode || "").toLowerCase().includes(t) ||
+    (p.altBarcodes || []).some((b) => b.toLowerCase().includes(t)) ||
     (p.variants || []).some((v) => (v.barcode || "").toLowerCase().includes(t))
   ).slice(0, MAX_PRODUCT_RESULTS);
 }
@@ -101,22 +106,6 @@ function matchCustomers(customers, term) {
 
 /** Same barcode, allowing for UPC-A (12 digits) vs EAN-13 (13 digits,
  * leading 0) — scanners can be set to send either for the same symbol. */
-function sameBarcode(stored, scanned) {
-  if (!stored || !scanned) return false;
-  if (stored === scanned) return true;
-  return /^\d{12,13}$/.test(stored) && /^\d{12,13}$/.test(scanned)
-    && stored.padStart(13, "0") === scanned.padStart(13, "0");
-}
-
-function findByBarcode(products, code) {
-  for (const p of products) {
-    if (sameBarcode(p.barcode, code)) return { product: p, variant: null };
-    const v = (p.variants || []).find((x) => sameBarcode(x.barcode, code));
-    if (v) return { product: p, variant: v };
-  }
-  return null;
-}
-
 /** Matches a scanned code against a customer's phone, their auto-issued
  * QR/barcode, or their sequential customer code (C-000001…) — every
  * customer gets one of these the moment they're created (see
@@ -137,6 +126,82 @@ function VariantPickerModal({ product, onPick, onClose }) {
           </button>
         ))}
       </div>
+    </Modal>
+  );
+}
+
+// ---- Selling unit picker (piece / pack / carton) ------------------------
+
+function UnitPickerModal({ product, customer, onPick, onClose }) {
+  const units = sellUnits(product);
+  return (
+    <Modal title={`Sell ${product.name} by…`} onClose={onClose}>
+      <div className="grid grid-2">
+        <button className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(null)}>
+          <span>1 {product.unit || "pcs"}</span><span className="money">{fmtMoney(resolveUnitPrice({ product, customer }))}</span>
+        </button>
+        {units.map((u) => (
+          <button key={u.id} className="btn" type="button" style={{ justifyContent: "space-between" }} onClick={() => onPick(u)}>
+            <span>{u.name} ({Number(u.factor)} {product.unit || "pcs"})</span><span className="money">{fmtMoney(resolveUnitPrice({ product, customer, unit: u }))}</span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+// ---- Open price (cashier keys in the price) ----------------------------
+
+function OpenPriceModal({ product, onAdd, onClose }) {
+  const [price, setPrice] = useState("");
+  const [note, setNote] = useState("");
+  const ref = useRef(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const n = Number(price);
+  return (
+    <Modal title={product.name} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (n > 0) onAdd(n, note.trim()); }}>
+        <div className="field"><label>{t("Price (RM)")}</label>
+          <input ref={ref} type="number" inputMode="decimal" min="0" step="0.01" className="mono" style={{ fontSize: 22 }} value={price} onChange={(e) => setPrice(e.target.value)} />
+        </div>
+        <div className="field"><label>Description <span className="hint">(optional, shows on the receipt)</span></label>
+          <input value={note} placeholder="e.g. Sawi 500g" onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <button className="btn btn-primary btn-block" type="submit" disabled={!(n > 0)}>Add {n > 0 ? fmtMoney(n) : ""}</button>
+      </form>
+    </Modal>
+  );
+}
+
+// ---- Quick buttons (items without a barcode) ---------------------------
+
+function QuickItemsModal({ products, onPick, onClose }) {
+  const quick = products.filter((p) => p.quickKey);
+  const cats = [...new Set(quick.map((p) => p.category || "Other"))].sort();
+  const [cat, setCat] = useState(cats[0] || "");
+  const shown = quick.filter((p) => (p.category || "Other") === cat).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Modal title={t("Quick items")} wide onClose={onClose}>
+      {!quick.length ? (
+        <p className="hint">No quick items yet. Tick "Show as a quick button" on a product (Products → Edit) — handy for vegetables, bread and other items without a barcode.</p>
+      ) : (
+        <>
+          {cats.length > 1 && (
+            <div className="pill-row" style={{ flexWrap: "wrap", marginBottom: 10 }}>
+              {cats.map((c) => <button key={c} type="button" className={`pill ${c === cat ? "active" : ""}`} onClick={() => setCat(c)}>{c}</button>)}
+            </div>
+          )}
+          <div className="quick-grid">
+            {shown.map((p) => (
+              <button key={p.id} type="button" className="quick-key" onClick={() => onPick(p)}>
+                {p.imageUrl ? <img src={p.imageUrl} alt="" /> : null}
+                <span className="qk-name">{p.name}</span>
+                <span className="qk-price">{p.openPrice ? "Key in price" : `${fmtMoney(p.price)}${["kg", "g"].includes(String(p.unit || "").toLowerCase()) ? ` / ${p.unit}` : ""}`}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </Modal>
   );
 }
@@ -201,7 +266,8 @@ function PriceCheckerModal({ products, onClose }) {
     const byBarcode = findByBarcode(products, term);
     const hit = byBarcode ? byBarcode.product : matchProducts(products, term)[0];
     const variant = byBarcode ? byBarcode.variant : null;
-    return hit ? { hit, variant } : { hit: null };
+    const unit = byBarcode ? byBarcode.unit : null;
+    return hit ? { hit, variant, unit } : { hit: null };
   }, [term, products]);
 
   return (
@@ -215,9 +281,16 @@ function PriceCheckerModal({ products, onClose }) {
         {term && !result?.hit && <p className="hint">No product matches "{term}".</p>}
         {result?.hit && (
           <div className="stat">
-            <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}</div>
-            <div className="stat-value money">{fmtMoney(result.variant?.priceOverride ?? result.hit.price)}</div>
-            <div className="stat-sub">{result.variant ? variantStock(result.hit, result.variant) : totalStock(result.hit)} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+            <div className="stat-label">{result.hit.name}{result.variant ? ` (${result.variant.label})` : ""}{result.unit ? ` — ${result.unit.name} (${Number(result.unit.factor)})` : ""}</div>
+            <div className="stat-value money">{fmtMoney(resolveUnitPrice({ product: result.hit, variant: result.variant, unit: result.unit }))}</div>
+            <div className="stat-sub">{result.variant ? variantStock(result.hit, result.variant) : totalStock(result.hit)} {result.hit.unit || "pcs"} in stock{result.hit.sku ? ` · SKU ${result.hit.sku}` : ""}</div>
+            {!result.variant && (
+              <div className="hint" style={{ marginTop: 6 }}>
+                {sellUnits(result.hit).map((u) => <div key={u.id}>{u.name} ({Number(u.factor)}): {fmtMoney(resolveUnitPrice({ product: result.hit, unit: u }))}</div>)}
+                {["memberPrice", "wholesalePrice", "dealerPrice"].filter((f) => result.hit[f] != null && result.hit[f] !== "").map((f) => <div key={f}>{f.replace("Price", "")}: {fmtMoney(result.hit[f])}</div>)}
+                {(result.hit.qtyBreaks || []).map((b, i) => <div key={i}>{b.minQty}+ : {fmtMoney(b.price)} each</div>)}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -228,15 +301,35 @@ function PriceCheckerModal({ products, onClose }) {
 
 // ---- Line discount modal --------------------------------------------------
 
-function LineDiscountModal({ line, onClose }) {
+function LineDiscountModal({ line, product, policy, approve, onClose }) {
   const gross = line.price * line.qty;
   const [mode, setMode] = useState("percent"); // "percent" | "amount"
   const [value, setValue] = useState(line.discountPct ? String(line.discountPct) : "");
+  const [price, setPrice] = useState(String(line.price));
+  const openPrice = !!product?.openPrice;
 
-  function apply() {
+  async function apply() {
+    const newPrice = Number(price);
+    if (!(newPrice >= 0)) return;
+    const priceChanged = Math.abs(newPrice - line.price) > 1e-9;
+    const base = priceChanged ? newPrice * line.qty : gross;
     const n = Math.max(0, Number(value) || 0);
-    const pct = mode === "percent" ? n : (gross > 0 ? (n / gross) * 100 : 0);
-    Cart.setLineDiscount(line.productId, line.variantId, pct);
+    const pct = mode === "percent" ? n : (base > 0 ? (n / base) * 100 : 0);
+    const what = `${line.name}${line.variantLabel ? ` (${line.variantLabel})` : ""}`;
+    if (priceChanged) {
+      const ok = openPrice ? { self: true } : await approve("priceChange", `${what}: ${fmtMoney(line.price)} → ${fmtMoney(newPrice)}`);
+      if (!ok) return;
+      Cart.setPrice(line.productId, line.variantId, newPrice, { approvedBy: ok.self ? null : ok.by, originalPrice: line.originalPrice ?? line.price });
+      if (!ok.self) Cart.addApproval({ action: "priceChange", detail: `${what}: ${line.price} → ${newPrice}`, by: ok.by });
+    }
+    if (Math.abs(pct - (line.discountPct || 0)) > 1e-9) {
+      if (pct > Number(policy.discountLimitPct ?? 100) + 1e-9) {
+        const ok = await approve("bigDiscount", `${pct.toFixed(1)}% off ${what}`);
+        if (!ok) return;
+        if (!ok.self) Cart.addApproval({ action: "bigDiscount", detail: `${pct.toFixed(1)}% off ${what}`, by: ok.by });
+      }
+      Cart.setLineDiscount(line.productId, line.variantId, pct);
+    }
     onClose();
   }
   function clear() {
@@ -245,19 +338,22 @@ function LineDiscountModal({ line, onClose }) {
   }
 
   return (
-    <Modal title={`Discount — ${line.name}`} onClose={onClose}>
-      <p className="hint">Line total before discount: <span className="money">{fmtMoney(gross)}</span></p>
+    <Modal title={`${t("Price & discount")} — ${line.name}`} onClose={onClose}>
+      <div className="field"><label>Unit price {openPrice ? <span className="hint">(open-price item)</span> : <span className="hint">(changing it may need manager approval)</span>}</label>
+        <input type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+      </div>
+      <p className="hint">Line total before discount: <span className="money">{fmtMoney((Number(price) || 0) * line.qty)}</span></p>
       <div className="pill-row" style={{ marginBottom: 10 }}>
-        <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>% Percent</button>
-        <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>RM Amount</button>
+        <button type="button" className={`pill ${mode === "percent" ? "active" : ""}`} onClick={() => setMode("percent")}>{t("% Percent")}</button>
+        <button type="button" className={`pill ${mode === "amount" ? "active" : ""}`} onClick={() => setMode("amount")}>{t("RM Amount")}</button>
       </div>
       <div className="field">
         <label>{mode === "percent" ? "Discount %" : "Discount amount (RM)"}</label>
         <input type="number" min="0" step="0.01" autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
       </div>
       <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
-        <button className="btn btn-block" type="button" onClick={clear}>Remove discount</button>
-        <button className="btn btn-primary btn-block" type="button" onClick={apply}>Apply</button>
+        <button className="btn btn-block" type="button" onClick={clear}>{t("Remove discount")}</button>
+        <button className="btn btn-primary btn-block" type="button" onClick={apply}>{t("Apply")}</button>
       </div>
     </Modal>
   );
@@ -279,6 +375,9 @@ function PosInner() {
   const [term, setTerm] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [variantPicker, setVariantPicker] = useState(null);
+  const [unitPicker, setUnitPicker] = useState(null);
+  const [openPriceFor, setOpenPriceFor] = useState(null);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [notFound, setNotFound] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
@@ -287,6 +386,9 @@ function PosInner() {
   const [requestingIncrease, setRequestingIncrease] = useState(false);
   const [discountLine, setDiscountLine] = useState(null);
   const [companyTax, setCompanyTax] = useState({ salesTaxRate: 0, serviceTaxRate: 0 });
+  const [companyInfo, setCompanyInfo] = useState({});
+  const approvalPolicy = policyFor(companyInfo);
+  const { approve, approvalModal } = useApproval(approvalPolicy, session?.role);
   const [, setStockReady] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
@@ -321,7 +423,7 @@ function PosInner() {
   // where it should. It stays out of the way whenever a modal with its own
   // input is open (variant picker, not-found, discount, calculator, price
   // checker, credit-increase request, camera scanner).
-  const anyModalOpen = !!(variantPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
+  const anyModalOpen = !!(approvalModal || openPriceFor || quickOpen || variantPicker || unitPicker || notFound || scanning || calcOpen || priceCheckerOpen || requestingIncrease || discountLine || checkoutOpen || weighingFor);
   useEffect(() => {
     if (anyModalOpen) return;
     function onGlobalKeyDown(e) {
@@ -344,6 +446,7 @@ function PosInner() {
       .then(async (snap) => {
         const data = snap.exists() ? snap.data() : {};
         setCompanyTax(resolveCompanyTax(data));
+        setCompanyInfo(data);
         stockWhere = { branchId: session?.branchId || null, homeId: await homeBranchFor(companyId, data) };
         setStockReady((n) => n + 1); // re-render stock figures with this branch
       })
@@ -447,24 +550,33 @@ function PosInner() {
     // separately below), not here — this only owns arrow/escape nav.
   }
 
-  function addToCart(product, variant) {
+  function addToCart(product, variant, unit = null) {
+    // Open price: the cashier keys in what to charge.
+    if (product.openPrice && !variant && !unit) {
+      setOpenPriceFor(product);
+      return;
+    }
     // Sold by weight: ask the scale (or manual entry) instead of adding 1.
-    if (isWeighed(product)) {
+    if (isWeighed(product) && !unit) {
       setWeighingFor({ product, variant: variant || null });
       return;
     }
     const stock = variant ? variantStock(product, variant) : totalStock(product);
-    const existing = Cart.getState().lines.find((l) => Cart.lineKey(l.productId, l.variantId) === Cart.lineKey(product.id, variant?.id));
-    const nextQty = (existing?.qty || 0) + 1;
+    // Stock already in the cart for this product (pieces + packs).
+    const inCart = Cart.getState().lines
+      .filter((l) => l.productId === product.id && (variant ? l.variantId === variant.id : !l.variantId || isUnitLineId(l.variantId)))
+      .reduce((sum, l) => sum + Cart.baseQty(l), 0);
+    const nextQty = inCart + Number(unit?.factor || 1);
     if (nextQty > stock) {
-      toast.err(`Only ${stock} in stock — adding anyway, but checkout may reject it.`);
+      toast.err(`Only ${stock} ${product.unit || "pcs"} in stock — adding anyway, but checkout may reject it.`);
     }
-    Cart.addItem(product, 1, variant, customer);
-    toast.ok(`${product.name}${variant ? ` (${variant.label})` : ""} added`);
+    Cart.addItem(product, 1, variant, customer, { unit });
+    toast.ok(`${product.name}${variant ? ` (${variant.label})` : ""}${unit ? ` — ${unit.name}` : ""} added`);
   }
 
   function pickProduct(p) {
     if (p.variants && p.variants.length) setVariantPicker(p);
+    else if (sellUnits(p).length) setUnitPicker(p);
     else addToCart(p, null);
     resetSearch();
   }
@@ -498,13 +610,41 @@ function PosInner() {
     // happens to start with an in-store prefix like "20") — try the
     // catalogue before giving up.
     const hit = findByBarcode(products, code);
-    if (hit) { addToCart(hit.product, hit.variant); resetSearch(); return; }
+    if (hit) { addToCart(hit.product, hit.variant, hit.unit); resetSearch(); return; }
     const custHit = findCustomerByCode(customers, code);
     if (custHit) { selectCustomer(custHit); return; }
     const decoded = looksLikeWeightBarcode(code, wbCfg) ? decodeWeightBarcode(code, wbCfg) : null;
     setNotFound(decoded
       ? `${code} — no product has this barcode, and no product has PLU ${decoded.pluCode} (read from it as a weight label).`
       : code);
+  }
+
+  /** Lowers a line's quantity (0 removes it) — a manager approves it when
+   * the company's till approvals say so. */
+  async function lowerQty(line, qty) {
+    const what = `${line.name}${line.variantLabel ? ` (${line.variantLabel})` : ""}`;
+    const ok = await approve("removeItem", qty > 0 ? `${what}: ${line.qty} → ${qty}` : `${what} ×${line.qty}`);
+    if (!ok) return;
+    const removed = +(line.qty - Math.max(0, qty)).toFixed(3);
+    Cart.setQty(line.productId, line.variantId, qty);
+    if (!ok.self) {
+      Cart.addApproval({ action: "removeItem", detail: `${what} −${removed}`, by: ok.by });
+      TenantDB.createDoc("voidEvents", { kind: "item", items: [{ name: what, qty: removed, price: line.price }], value: +(removed * line.price).toFixed(2), approvedBy: ok.by, cashierName: session?.name || "" }).catch(() => {});
+    }
+  }
+
+  async function voidSale() {
+    const { lines: ls } = Cart.getState();
+    if (!ls.length || !window.confirm("Void this sale and clear the cart?")) return;
+    const value = +ls.reduce((sum, l) => sum + Cart.lineTotal(l), 0).toFixed(2);
+    const ok = await approve("voidSale", `${ls.length} item(s), ${fmtMoney(value)}`);
+    if (!ok) return;
+    TenantDB.createDoc("voidEvents", {
+      kind: "sale", items: ls.map((l) => ({ name: `${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""}`, qty: l.qty, price: l.price })),
+      value, approvedBy: ok.by, selfApproved: !!ok.self, cashierName: session?.name || "",
+    }).catch(() => {});
+    Cart.clear();
+    toast.info("Sale voided.");
   }
 
   async function holdSale() {
@@ -518,12 +658,19 @@ function PosInner() {
    * noSaleEvents doc (separate from `sales`) so it's a reviewable event
    * rather than an unrecorded drawer-pop. */
   async function noSale() {
+    let approvedBy = null;
     if (!HardwareManager.canManuallyOpenDrawer(session?.role)) {
-      toast.err("You don't have permission to open the drawer without a sale.");
-      return;
+      // Not allowed on their own — a manager can approve it with a PIN.
+      if (!approvalPolicy.enabled || !approvalPolicy.noSale) {
+        toast.err("You don't have permission to open the drawer without a sale.");
+        return;
+      }
+      const ok = await approve("noSale");
+      if (!ok) return;
+      approvedBy = ok.by;
     }
     try {
-      await TenantDB.createDoc("noSaleEvents", {});
+      await TenantDB.createDoc("noSaleEvents", approvedBy ? { approvedBy } : {});
       const res = await HardwareManager.openDrawer();
       if (res.ok) toast.ok("Drawer opened — no sale recorded.");
       else toast.err(`No-sale recorded, but the drawer didn't open: ${res.message}`);
@@ -546,8 +693,11 @@ function PosInner() {
     return (line) => {
       const product = products.find((p) => p.id === line.productId);
       if (!product) return null;
-      const variant = line.variantId && !line.variantId.startsWith("wb-") ? (product.variants || []).find((v) => v.id === line.variantId) : null;
-      return resolveUnitPrice({ product, variant, customer: targetCustomer });
+      if (/^(wb|op)-/.test(String(line.variantId || ""))) return null; // weighed label / open price: price was keyed or printed
+      const unit = line.unitId ? (product.unitConversions || []).find((u) => u.id === line.unitId) : null;
+      if (line.unitId && !unit) return null;
+      const variant = line.variantId && !line.unitId ? (product.variants || []).find((v) => v.id === line.variantId) : null;
+      return basePriceFor({ product, variant, customer: targetCustomer, unit });
     };
   }
   const hasLines = lines.length > 0;
@@ -592,7 +742,7 @@ function PosInner() {
             <input
               ref={searchRef}
               className="mono"
-              placeholder="Enter ITEM CODE or Scan Product"
+              placeholder={t("Enter ITEM CODE or Scan Product")}
               autoComplete="off"
               onChange={(e) => debouncedRenderDropdown(e.target.value.trim())}
               onFocus={(e) => { if (e.target.value.trim()) { setTerm(e.target.value.trim()); setDropdownOpen(true); } }}
@@ -656,19 +806,20 @@ function PosInner() {
               </div>
             )}
           </div>
+          <button className="btn" type="button" title="Items without a barcode" onClick={() => setQuickOpen(true)}>{t("Quick items")}</button>
           <button className="btn" type="button" title="Scan with camera" onClick={() => setScanning(true)}>&#128247;</button>
         </div>
         <div className="pos-customer-row" style={{ marginTop: 8 }}>
           {customer ? (
             <>
               <span className="hint">Credit sale — {customer.name}{customer.phone ? ` (${customer.phone})` : ""}</span>
-              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Change customer</button>
-              <button className="btn btn-sm btn-ghost" type="button" onClick={() => { Cart.setCustomer(null, repriceForCustomer(null)); toast.info("Switched to cash / walk-in sale."); }}>Use walk-in / cash</button>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>{t("Change customer")}</button>
+              <button className="btn btn-sm btn-ghost" type="button" onClick={() => { Cart.setCustomer(null, repriceForCustomer(null)); toast.info("Switched to cash / walk-in sale."); }}>{t("Use walk-in / cash")}</button>
             </>
           ) : (
             <>
-              <span className="hint">Cash sale — walk-in customer</span>
-              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>Select customer for credit</button>
+              <span className="hint">{t("Cash sale — walk-in customer")}</span>
+              <button className="btn btn-sm" type="button" onClick={() => { searchRef.current.value = ""; searchRef.current?.focus(); toast.info("Search the customer's name or phone above, then tap them to add to this sale."); }}>{t("Select customer for credit")}</button>
             </>
           )}
         </div>
@@ -698,11 +849,11 @@ function PosInner() {
             <table className="ps-cart-table">
               <thead>
                 <tr>
-                  <th>Product Name/Desc</th>
-                  <th className="num">Unit Price</th>
-                  <th className="center">Qty</th>
-                  <th className="num">Discount</th>
-                  <th className="num">Total</th>
+                  <th>{t("Product Name/Desc")}</th>
+                  <th className="num">{t("Unit Price")}</th>
+                  <th className="center">{t("Qty")}</th>
+                  <th className="num">{t("Discount")}</th>
+                  <th className="num">{t("Total")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -720,7 +871,7 @@ function PosInner() {
                       <td className="num money">{fmtMoney(l.price)}</td>
                       <td className="center">
                         <div className="ps-qty-stepper">
-                          <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty - 1)}>&minus;</button>
+                          <button type="button" aria-label="Less" onClick={() => lowerQty(l, l.qty - 1)}>&minus;</button>
                           <span>{l.qty}</span>
                           <button type="button" onClick={() => Cart.setQty(l.productId, l.variantId, l.qty + 1)}>+</button>
                         </div>
@@ -734,7 +885,7 @@ function PosInner() {
                     </tr>
                   );
                 }) : (
-                  <tr><td colSpan={5}><div className="ps-empty-cart">Scan a barcode/QR, or search above to add a product.</div></td></tr>
+                  <tr><td colSpan={5}><div className="ps-empty-cart">{t("Scan a barcode/QR, or search above to add a product.")}</div></td></tr>
                 )}
               </tbody>
             </table>
@@ -744,29 +895,29 @@ function PosInner() {
         <div className="ps-side-panel">
           <div className="ps-action-grid">
             <button className="ps-action-tile" type="button" onClick={() => navigate("/refunds")}>
-              <span className="ico">&#8617;</span>Return
+              <span className="ico">&#8617;</span>{t("Return")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => { toast.info("Find the original receipt, then press Exchange — it refunds it and starts the new sale."); navigate("/refunds"); }}>
-              <span className="ico">&#8646;</span>Exchange
+              <span className="ico">&#8646;</span>{t("Exchange")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setPriceCheckerOpen(true)}>
-              <span className="ico">&#128269;</span>Price Inquiry
+              <span className="ico">&#128269;</span>{t("Price Inquiry")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => toast.info("Home delivery isn't wired into POS yet.")}>
-              <span className="ico">&#128666;</span>Home Delivery
+              <span className="ico">&#128666;</span>{t("Home Delivery")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => { searchRef.current?.focus(); toast.info("Scan or search the customer's phone/loyalty code to attach them to this sale."); }}>
-              <span className="ico">&#128100;</span>Loyalty ID
+              <span className="ico">&#128100;</span>{t("Loyalty ID")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => navigate("/loyalty")}>
-              <span className="ico">&#11119;</span>Loyalty Update
+              <span className="ico">&#11119;</span>{t("Loyalty Update")}
             </button>
             <button className="ps-action-tile danger" type="button" disabled={!hasLines}
-              onClick={() => { if (window.confirm("Void this sale and clear the cart?")) { Cart.clear(); toast.info("Sale voided."); } }}>
-              <span className="ico">&#9940;</span>Void
+              onClick={voidSale}>
+              <span className="ico">&#9940;</span>{t("Void")}
             </button>
             <button className="ps-action-tile" type="button" onClick={() => setCalcOpen(true)}>
-              <span className="ico">%</span>Total
+              <span className="ico">%</span>{t("Total")}
             </button>
           </div>
 
@@ -777,33 +928,45 @@ function PosInner() {
           </div>
 
           <div className="ps-quick-row" style={{ marginTop: 10 }}>
-            <button className="btn btn-sm" type="button" onClick={noSale}>No Sale</button>
-            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>Hold</button>
+            <button className="btn btn-sm" type="button" onClick={noSale}>{t("No Sale")}</button>
+            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>{t("Hold")}</button>
           </div>
         </div>
       </div>
 
       <div className="ps-footer-bar">
         <div className="ps-totals-card">
-          <div><div className="stat-label">Sub Total</div><div className="stat-value">{fmtMoney(subtotal)}</div></div>
-          <div><div className="stat-label">Discount</div><div className="stat-value">{fmtMoney(discountTotal)}</div></div>
-          <div><div className="stat-label">Promo</div><div className="stat-value">{fmtMoney(promoResult.totalDiscount)}</div></div>
-          <div><div className="stat-label">Sales Tax</div><div className="stat-value">{fmtMoney(salesTax)}</div></div>
-          <div><div className="stat-label">Service Tax</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
-          <div><div className="stat-label">Total Items</div><div className="stat-value">{totalItems}</div></div>
+          <div><div className="stat-label">{t("Sub Total")}</div><div className="stat-value">{fmtMoney(subtotal)}</div></div>
+          <div><div className="stat-label">{t("Discount")}</div><div className="stat-value">{fmtMoney(discountTotal)}</div></div>
+          <div><div className="stat-label">{t("Promo")}</div><div className="stat-value">{fmtMoney(promoResult.totalDiscount)}</div></div>
+          <div><div className="stat-label">{t("Sales Tax")}</div><div className="stat-value">{fmtMoney(salesTax)}</div></div>
+          <div><div className="stat-label">{t("Service Tax")}</div><div className="stat-value">{fmtMoney(serviceTax)}</div></div>
+          <div><div className="stat-label">{t("Total Items")}</div><div className="stat-value">{totalItems}</div></div>
         </div>
         <button className="ps-total-box" type="button" disabled={!hasLines} onClick={() => setCheckoutOpen(true)}>
-          <span className="ps-total-label">Total Amount</span>
+          <span className="ps-total-label">{t("Total Amount")}</span>
           <span className="ps-total-value">{fmtMoney(grandTotal)}</span>
         </button>
       </div>
 
       <div className="ps-meta-strip">
         <span>POS Name: <b>{session?.branchName || "—"}</b></span>
-        <span>Cashier: <b>{session?.name || session?.email || "—"}</b></span>
-        <span>Receipt No: <b>Assigned at checkout</b></span>
+        <span>{t("Cashier: ")}<b>{session?.name || session?.email || "—"}</b></span>
+        <span>{t("Receipt No: ")}<b>{t("Assigned at checkout")}</b></span>
       </div>
 
+      {quickOpen && (
+        <QuickItemsModal products={products} onClose={() => { setQuickOpen(false); searchRef.current?.focus(); }}
+          onPick={(p) => { setQuickOpen(false); pickProduct(p); }} />
+      )}
+      {openPriceFor && (
+        <OpenPriceModal product={openPriceFor} onClose={() => setOpenPriceFor(null)}
+          onAdd={(price, note) => { Cart.addOpenPriceItem(openPriceFor, price, note); toast.ok(`${openPriceFor.name} ${fmtMoney(price)} added`); setOpenPriceFor(null); searchRef.current?.focus(); }} />
+      )}
+      {unitPicker && (
+        <UnitPickerModal product={unitPicker} customer={customer} onClose={() => setUnitPicker(null)}
+          onPick={(u) => { addToCart(unitPicker, null, u); setUnitPicker(null); }} />
+      )}
       {variantPicker && (
         <VariantPickerModal product={variantPicker} onClose={() => setVariantPicker(null)}
           onPick={(v) => { addToCart(variantPicker, v); setVariantPicker(null); }} />
@@ -818,7 +981,7 @@ function PosInner() {
       {calcOpen && <CalculatorModal onClose={() => setCalcOpen(false)} />}
       {priceCheckerOpen && <PriceCheckerModal products={products} onClose={() => setPriceCheckerOpen(false)} />}
       {requestingIncrease && customer && <RequestIncreaseModal customer={customer} onClose={() => setRequestingIncrease(false)} />}
-      {discountLine && <LineDiscountModal line={discountLine} onClose={() => setDiscountLine(null)} />}
+      {discountLine && <LineDiscountModal line={discountLine} product={products.find((p) => p.id === discountLine.productId)} policy={approvalPolicy} approve={approve} onClose={() => setDiscountLine(null)} />}
       {weighingFor && (
         <WeighModal
           product={weighingFor.product}
@@ -837,6 +1000,7 @@ function PosInner() {
           lines={lines}
           subtotal={subtotal}
           companyTax={companyTax}
+          cashRounding={cashRoundingOn(companyInfo)}
           promotions={promotions}
           rewards={rewards}
           customerId={customerId}
@@ -844,6 +1008,8 @@ function PosInner() {
           onClose={() => setCheckoutOpen(false)}
         />
       )}
+      {/* Last, so it sits above any window that asked for it. */}
+      {approvalModal}
     </div>
   );
 }

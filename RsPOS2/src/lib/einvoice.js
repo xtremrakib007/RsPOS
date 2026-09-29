@@ -32,6 +32,30 @@ export async function consolidateMonth(month) {
   return call("consolidateEInvoices", { companyId: companyId(), month });
 }
 
+/** Sends LHDN a refund note for refund #refundIndex of a sale. */
+export async function submitRefundNote(saleId, refundIndex) {
+  return call("submitRefundNote", { companyId: companyId(), saleId, refundIndex });
+}
+
+export async function checkRefundNote(saleId, refundIndex) {
+  return call("checkRefundNote", { companyId: companyId(), saleId, refundIndex });
+}
+
+/** True when refunds on `sale` need an LHDN refund note: the sale is on
+ * its own e-invoice, or already in a consolidated one. */
+export function saleOnEinvoice(sale) {
+  if (["submitted", "validated"].includes(sale?.einvoiceStatus) && sale.einvoiceUuid) return "individual";
+  if (sale?.einvoiceStatus === "consolidated" && sale.einvoiceConsolidation?.uuid) return "consolidated";
+  return null;
+}
+
+/** [{ sale, index, refund, note }] for every refund that needs a note. */
+export function refundNotesOf(sales) {
+  return sales.flatMap((sale) => (saleOnEinvoice(sale)
+    ? (sale.refunds || []).map((refund, index) => ({ sale, index, refund, note: refund.einvoice || null }))
+    : []));
+}
+
 /** Public (no sign-in): the receipt QR request page. */
 export async function einvoiceRequest({ companyId: cid, saleId, token, action = "get", buyer }) {
   return call("einvoiceRequest", { companyId: cid, saleId, token, action, ...(buyer ? { buyer } : {}) });

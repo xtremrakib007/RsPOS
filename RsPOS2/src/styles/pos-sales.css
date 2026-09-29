@@ -275,3 +275,15 @@
   }
   .pos-sales .ps-total-box .ps-total-value { font-size: 22px; }
 }
+
+/* Quick items (no-barcode products) */
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.quick-key {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 92px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--paper-raised); cursor: pointer; text-align: center; font: inherit;
+}
+.quick-key:active { transform: scale(0.98); }
+.quick-key img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.quick-key .qk-name { font-weight: 600; font-size: 14px; line-height: 1.2; }
+.quick-key .qk-price { font-size: 12px; color: var(--ink-soft); font-family: var(--font-mono); }

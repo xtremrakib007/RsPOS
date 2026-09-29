@@ -21,6 +21,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PAGE_KEYS, PAGE_LABELS, mergePermissions } from "../lib/permissions.js";
 import { resolveCompanyTax } from "../lib/taxEngine.js";
 import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
+import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals.jsx";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
 const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
@@ -37,6 +38,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
   const [salesTaxRate, setSalesTaxRate] = useState(() => resolveCompanyTax(company).salesTaxRate);
   const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
   const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
+  const [cashRounding, setCashRounding] = useState(company.cashRounding !== false);
   const [logoFile, setLogoFile] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -48,6 +50,7 @@ function CompanyTab({ company, setCompany, isOwner }) {
       address: address.trim(), phone: phone.trim(), currency,
       salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
       openingFloatTarget: Number(floatTarget || 200),
+      cashRounding,
     };
     if (!payload.name) { setError("Company name is required."); return; }
     if (!(payload.openingFloatTarget > 0)) { setError("Opening float target must be greater than 0."); return; }
@@ -92,6 +95,10 @@ function CompanyTab({ company, setCompany, isOwner }) {
         <div className="field"><label>Sales tax rate (%) <span className="hint">— SST on goods, applied to products whose Tax category is "Sales tax"</span></label><input type="number" step="0.01" value={salesTaxRate} onChange={(e) => setSalesTaxRate(e.target.value)} disabled={!isOwner} /></div>
         <div className="field"><label>Service tax rate (%) <span className="hint">— SST on services</span></label><input type="number" step="0.01" value={serviceTaxRate} onChange={(e) => setServiceTaxRate(e.target.value)} disabled={!isOwner} /></div>
       </div>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, margin: "4px 0 12px" }}>
+        <input type="checkbox" checked={cashRounding} onChange={(e) => setCashRounding(e.target.checked)} disabled={!isOwner || currency !== "MYR"} />
+        <span>Round cash bills to the nearest 5 sen <span className="hint">(Bank Negara rounding — card/e-wallet stay exact)</span></span>
+      </label>
       <div className="field"><label>Opening float target (RM) <span className="hint">— the exact amount a cashier must count at Open Day</span></label><input type="number" step="0.01" min="0" value={floatTarget} onChange={(e) => setFloatTarget(e.target.value)} disabled={!isOwner} /></div>
       <div className="field">
         <label>Company logo</label>
@@ -109,12 +116,13 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
   const [paperWidth, setPaperWidth] = useState(printerCfg.paperWidth || "80mm");
   const [printerName, setPrinterName] = useState(printerCfg.printerName || "");
   const [footerMessage, setFooterMessage] = useState(printerCfg.footerMessage || "Thank you!");
+  const [receiptLanguage, setReceiptLanguage] = useState(printerCfg.receiptLanguage || "en");
   const [showLogo, setShowLogo] = useState(printerCfg.showLogoOnReceipt !== false);
   const [showTaxInfo, setShowTaxInfo] = useState(printerCfg.showTaxInfoOnReceipt !== false);
   const [headerColor, setHeaderColor] = useState(printerCfg.headerColor || "#14201d");
 
   async function save() {
-    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
+    const payload = { paperWidth, printerName: printerName.trim(), footerMessage: footerMessage.trim(), receiptLanguage, headerColor, showLogoOnReceipt: showLogo, showTaxInfoOnReceipt: showTaxInfo };
     try {
       const exists = await TenantDB.getDocById("settings", "company");
       if (exists) await TenantDB.updateDocById("settings", "company", payload);
@@ -148,6 +156,13 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
       </div>
       <div className="field"><label>Printer label <span className="hint">(for your reference only)</span></label><input value={printerName} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setPrinterName(e.target.value)} /></div>
       <div className="field"><label>Receipt footer message</label><input value={footerMessage} onChange={(e) => setFooterMessage(e.target.value)} /></div>
+      <div className="field"><label>Receipt language</label>
+        <select value={receiptLanguage} onChange={(e) => setReceiptLanguage(e.target.value)}>
+          <option value="en">English</option>
+          <option value="ms">Bahasa Melayu</option>
+          <option value="en-ms">English + Bahasa Melayu</option>
+        </select>
+      </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
         <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
         <span>Show company logo on receipt <span className="hint">(needs a logo uploaded on the Company profile tab)</span></span>
@@ -379,12 +394,57 @@ function EInvoiceTab({ company, setCompany, isOwner }) {
   );
 }
 
+// ApprovalsTab — which till actions need a manager's PIN (owner edits),
+// plus the signed-in approver's own PIN.
+function ApprovalsTab({ company, setCompany, isOwner }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [policy, setPolicy] = useState(() => policyFor(company));
+  const [saving, setSaving] = useState(false);
+  const set = (patch) => setPolicy((p) => ({ ...p, ...patch }));
+
+  async function save() {
+    setSaving(true);
+    try {
+      const approvals = { ...policy, discountLimitPct: Math.max(0, Number(policy.discountLimitPct) || 0) };
+      await updateDoc(doc(db, "companies", session.companyId), { approvals });
+      setCompany((c) => ({ ...c, approvals }));
+      toast.ok("Till approvals saved");
+    } catch (e) {
+      toast.err("Save failed: " + e.message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <>
+      <div className="card" style={{ maxWidth: 620 }}>
+        <h2>Till approvals</h2>
+        <p className="hint">When a cashier does one of these at the till, an owner, manager or supervisor keys in their approval PIN. Those roles never need a PIN themselves. Every approval is saved on the sale (or as a void / no-sale record in the Audit Log).</p>
+        <label className="checkbox-row"><input type="checkbox" checked={!!policy.enabled} disabled={!isOwner} onChange={(e) => set({ enabled: e.target.checked })} /><span><strong>Require manager approval at the till</strong></span></label>
+        {Object.entries(APPROVAL_ACTIONS).map(([key, label]) => (
+          <label key={key} className="checkbox-row" style={{ paddingLeft: 22 }}>
+            <input type="checkbox" checked={!!policy[key]} disabled={!isOwner || !policy.enabled} onChange={(e) => set({ [key]: e.target.checked })} />
+            <span>{label}</span>
+          </label>
+        ))}
+        <div className="field" style={{ paddingLeft: 22, maxWidth: 280 }}><label>Discount limit without approval (%)</label>
+          <input type="number" min="0" max="100" step="1" value={policy.discountLimitPct} disabled={!isOwner || !policy.enabled || !policy.bigDiscount} onChange={(e) => set({ discountLimitPct: e.target.value })} />
+        </div>
+        {isOwner ? <button className="btn btn-primary btn-block" type="button" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save till approvals"}</button>
+          : <p className="hint">Only the company admin can change these.</p>}
+      </div>
+      <MyApprovalPinCard />
+    </>
+  );
+}
+
 function SettingsInner() {
   const { session } = useSession();
   // ?tab=einvoice (etc.) opens a tab directly — links from other pages use
   // it, since on a phone the later tabs sit off-screen in the tab row.
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (["company", "printer", "roles", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
+  const [tab, setTab] = useState(() => (["company", "printer", "roles", "approvals", "einvoice"].includes(params.get("tab")) ? params.get("tab") : "company"));
   useEffect(() => {
     document.querySelector(".tabs .tab.active")?.scrollIntoView?.({ block: "nearest", inline: "center" });
   }, [tab]);
@@ -410,12 +470,14 @@ function SettingsInner() {
           <button className={`tab ${tab === "company" ? "active" : ""}`} type="button" onClick={() => setTab("company")}>Company profile</button>
           <button className={`tab ${tab === "printer" ? "active" : ""}`} type="button" onClick={() => setTab("printer")}>Printer &amp; appearance</button>
           <button className={`tab ${tab === "roles" ? "active" : ""}`} type="button" onClick={() => setTab("roles")}>Role permissions</button>
+          <button className={`tab ${tab === "approvals" ? "active" : ""}`} type="button" onClick={() => setTab("approvals")}>Till approvals</button>
           <button className={`tab ${tab === "einvoice" ? "active" : ""}`} type="button" onClick={() => setTab("einvoice")}>E-Invoice (LHDN)</button>
         </div>
         {loaded && (
           tab === "company" ? <CompanyTab company={company} setCompany={setCompany} isOwner={isOwner} />
           : tab === "printer" ? <PrinterTab printerCfg={printerCfg} setPrinterCfg={setPrinterCfg} />
           : tab === "roles" ? <RolesTab isOwner={isOwner} />
+          : tab === "approvals" ? <ApprovalsTab company={company} setCompany={setCompany} isOwner={isOwner} />
           : <EInvoiceTab company={company} setCompany={setCompany} isOwner={isOwner} />
         )}
       </div>

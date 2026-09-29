@@ -15,6 +15,7 @@ import { db } from "../firebase.js";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { branchQty, branchTotal, resolveHomeBranchId, legacyMigrationPatch, NO_BRANCH } from "../lib/stock.js";
 import { changeStock, transferStock, migrateLegacyStock } from "../lib/stockOps.js";
+import { StockTakeTab } from "../components/StockTakeTab.jsx";
 
 const ADJUST_REASONS = ["Damaged", "Recount / stock take", "Shrinkage", "Theft / loss", "Return to stock", "Other"];
 const EXPIRY_WARN_DAYS = 30;
@@ -509,7 +510,7 @@ function InventoryInner() {
   }, [homeId, products.length]);
 
   const TABS = [
-    ["levels", "Stock levels"], ["history", "History"], ["batches", "Batches & expiry"],
+    ["levels", "Stock levels"], ["stocktake", "Stock take"], ["history", "History"], ["batches", "Batches & expiry"],
     ["serials", "Serial numbers"], ["transfers", "Transfers"],
   ];
 
@@ -530,6 +531,7 @@ function InventoryInner() {
         <StockCtx.Provider value={{ branches: activeBranches, homeId: homeId || NO_BRANCH, branchId, setBranchId: setViewBranch, branchName }}>
         <div className="card">
           {tab === "levels" && <LevelsTab products={products} />}
+          {tab === "stocktake" && <StockTakeTab products={products} branches={activeBranches} homeId={homeId || NO_BRANCH} defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH} />}
           {tab === "history" && <HistoryTab movements={movements} />}
           {tab === "batches" && <BatchesTab products={products} batches={batches} />}
           {tab === "serials" && <SerialsTab products={products} serials={serials} />}

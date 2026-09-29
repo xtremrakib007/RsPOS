@@ -444,5 +444,77 @@ exports.checkEInvoiceStatus = onCall(async (request) => {
   return { status, documents: documents.map((d) => ({ codeNumber: d.codeNumber, status: d.status, error: d.error || null })) };
 });
 
+// ---- refund notes ------------------------------------------------------
+
+/** The e-invoice a refund on `sale` corrects, or null when the sale isn't
+ * on one yet (a walk-in refund before the monthly consolidation is simply
+ * netted off the consolidated e-invoice — no note needed). */
+function originalFor(sale) {
+  if (["submitted", "validated"].includes(sale.einvoiceStatus) && sale.einvoiceUuid) {
+    return { original: { codeNumber: sale.receiptNo || sale.id, uuid: sale.einvoiceUuid }, buyer: sale.einvoiceBuyer || null };
+  }
+  const c = sale.einvoiceConsolidation;
+  if (sale.einvoiceStatus === "consolidated" && c?.uuid) {
+    return { original: { codeNumber: c.codeNumber || "CONSOLIDATED", uuid: c.uuid }, buyer: null };
+  }
+  return null;
+}
+
+async function setRefundNote(saleRef, refundIndex, note) {
+  await db().runTransaction(async (tx) => {
+    const snap = await tx.get(saleRef);
+    const refunds = [...(snap.data().refunds || [])];
+    if (!refunds[refundIndex]) return;
+    refunds[refundIndex] = { ...refunds[refundIndex], einvoice: { ...(refunds[refundIndex].einvoice || {}), ...note, at: new Date().toISOString() } };
+    tx.update(saleRef, { refunds });
+  });
+}
+
+/** Sends LHDN a refund note (type 04) for one refund on a sale that has an
+ * e-invoice. data: { companyId, saleId, refundIndex } */
+exports.submitRefundNote = onCall(async (request) => {
+  const { companyId, saleId, refundIndex } = request.data || {};
+  await requireRole(request, companyId, ["owner", "manager", "supervisor", "accountant"], "Only an owner, manager, supervisor or accountant can send refund notes.");
+  const saleRef = db().doc(`companies/${companyId}/sales/${saleId}`);
+  const [snap, ctx] = await Promise.all([saleRef.get(), loadCompany(companyId)]);
+  if (!snap.exists) throw new HttpsError("not-found", "Sale not found.");
+  const sale = { id: snap.id, ...snap.data() };
+  const refund = (sale.refunds || [])[Number(refundIndex)];
+  if (!refund) throw new HttpsError("not-found", "That refund doesn't exist.");
+  if (["submitted", "validated", "recorded"].includes(refund.einvoice?.status)) return { status: refund.einvoice.status, uuid: refund.einvoice.uuid || null };
+  const src = originalFor(sale);
+  if (!src) throw new HttpsError("failed-precondition", "This sale isn't on an e-Invoice yet — the refund is netted off the monthly consolidated e-Invoice, so no refund note is needed.");
+  if (!ctx.hasCreds) throw new HttpsError("failed-precondition", "MyInvois API credentials aren't set up — issue the refund note in the MyInvois Portal and record it here.");
+  const codeNumber = `RN-${sale.receiptNo || sale.id}-${Number(refundIndex) + 1}`;
+  let result;
+  try {
+    [result] = await MyInvois.submitDocuments({
+      clientId: ctx.creds.clientId, clientSecret: ctx.creds.clientSecret, environment: ctx.environment,
+      docs: [{ codeNumber, json: MyInvois.buildRefundNoteDocument({ id: codeNumber, sale, refund, company: ctx.company, buyer: src.buyer, original: src.original, date: refund.at }) }],
+    });
+  } catch (err) {
+    result = { status: "rejected", error: String(err.message || err).slice(0, 500) };
+  }
+  await setRefundNote(saleRef, Number(refundIndex), {
+    status: result.status, codeNumber, uuid: result.uuid || null, longId: result.longId || null, error: result.error || null,
+    environment: ctx.environment, refersTo: src.original,
+  });
+  return { status: result.status, uuid: result.uuid || null, error: result.error || null };
+});
+
+/** Re-checks a submitted refund note. data: { companyId, saleId, refundIndex } */
+exports.checkRefundNote = onCall(async (request) => {
+  const { companyId, saleId, refundIndex } = request.data || {};
+  await requireRole(request, companyId, null, "Not a member of this company.");
+  const saleRef = db().doc(`companies/${companyId}/sales/${saleId}`);
+  const [snap, ctx] = await Promise.all([saleRef.get(), loadCompany(companyId)]);
+  const note = snap.exists ? (snap.data().refunds || [])[Number(refundIndex)]?.einvoice : null;
+  if (!note?.uuid || note.status !== "submitted") return { status: note?.status || null };
+  if (!ctx.hasCreds) throw new HttpsError("failed-precondition", "MyInvois API credentials aren't set up.");
+  const res = await MyInvois.getDocumentStatus({ clientId: ctx.creds.clientId, clientSecret: ctx.creds.clientSecret, environment: note.environment || ctx.environment, uuid: note.uuid });
+  if (res.status !== "submitted") await setRefundNote(saleRef, Number(refundIndex), { status: res.status, longId: res.longId || note.longId || null, error: res.error || null });
+  return { status: res.status, error: res.error || null };
+});
+
 // Exposed for tests.
 exports._internal = { validateBuyer, monthRange };

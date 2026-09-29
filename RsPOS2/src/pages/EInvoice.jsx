@@ -19,7 +19,7 @@ import { db } from "../firebase.js";
 import { BuyerForm, EMPTY_BUYER } from "../components/BuyerForm.jsx";
 import {
   monthBounds, previousMonth, summarizeMonth, consolidationCsv, consolidateMonth, checkEInvoiceStatus,
-  submitEInvoice, EINVOICE_STATUS_LABELS, EINVOICE_STATUS_BADGE, MY_STATES, BUYER_ID_TYPES,
+  submitEInvoice, submitRefundNote, checkRefundNote, refundNotesOf, EINVOICE_STATUS_LABELS, EINVOICE_STATUS_BADGE, MY_STATES, BUYER_ID_TYPES,
 } from "../lib/einvoice.js";
 import "../styles/einvoice.css";
 
@@ -348,6 +348,104 @@ function RequestsTab({ company, canWrite }) {
   );
 }
 
+const NOTE_STATUS = {
+  none: ["badge-warn", "Refund note needed"],
+  submitted: ["badge-warn", "Submitted — awaiting validation"],
+  validated: ["badge-ok", "Validated by LHDN"],
+  rejected: ["badge-bad", "Rejected — retry"],
+  recorded: ["badge-ok", "Issued in MyInvois Portal"],
+};
+
+function RefundNotesTab({ company, canWrite }) {
+  const toast = useToast();
+  const { session } = useSession();
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [recording, setRecording] = useState(null);
+  const [uuid, setUuid] = useState("");
+  const [tick, setTick] = useState(0);
+  const hasApi = !!company.einvoice?.credentialsConfigured;
+  const canSend = ["owner", "manager", "supervisor", "accountant"].includes(session.role);
+
+  useEffect(() => {
+    let live = true;
+    const since = new Date(Date.now() - 180 * 86400000);
+    TenantDB.listDocs("sales", [TenantDB.where("lastRefundAt", ">=", since)])
+      .then((list) => { if (live) setRows(refundNotesOf(list).sort((a, b) => String(b.refund.at).localeCompare(String(a.refund.at)))); })
+      .catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
+  }, [tick]);
+
+  async function send(r) {
+    setBusy(`${r.sale.id}:${r.index}`);
+    try {
+      const res = await submitRefundNote(r.sale.id, r.index);
+      if (res.status === "rejected") toast.err("LHDN rejected it: " + (res.error || "")); else toast.ok("Refund note sent.");
+      setTick((t) => t + 1);
+    } catch (e) { toast.err(e.message); }
+    setBusy(null);
+  }
+
+  async function check(r) {
+    setBusy(`${r.sale.id}:${r.index}`);
+    try { const res = await checkRefundNote(r.sale.id, r.index); toast.ok(NOTE_STATUS[res.status]?.[1] || res.status); setTick((t) => t + 1); } catch (e) { toast.err(e.message); }
+    setBusy(null);
+  }
+
+  async function record() {
+    if (uuid.trim().length < 10) { toast.err("Enter the document UUID from MyInvois."); return; }
+    try {
+      const ref = doc(db, "companies", session.companyId, "sales", recording.sale.id);
+      const snap = await getDoc(ref);
+      const refunds = [...(snap.data().refunds || [])];
+      refunds[recording.index] = { ...refunds[recording.index], einvoice: { status: "recorded", uuid: uuid.trim(), at: new Date().toISOString(), by: session.name } };
+      await updateDoc(ref, { refunds });
+      toast.ok("Recorded.");
+      setRecording(null); setUuid(""); setTick((t) => t + 1);
+    } catch (e) { toast.err(e.message); }
+  }
+
+  return (
+    <div className="card">
+      <h2>Refund notes</h2>
+      <p className="hint">A refund on a sale that's already on an e-Invoice (the customer's own, or a month already consolidated) needs an LHDN refund note. {hasApi ? "They're sent automatically after each refund; anything that failed shows here." : "Issue each one in the MyInvois Portal, then record its UUID here."} Refunds made before a month is consolidated need nothing — they're netted off.</p>
+      {!rows ? <p className="hint">Loading…</p> : !rows.length ? <p className="hint">No refunds that need a refund note (last 6 months).</p> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Receipt</th><th>Refunded</th><th className="num">Amount</th><th>Corrects</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const st = r.note?.status || "none";
+              const [cls, text] = NOTE_STATUS[st] || ["badge-muted", st];
+              const key = `${r.sale.id}:${r.index}`;
+              return (
+                <tr key={key}>
+                  <td className="mono">{r.sale.receiptNo || r.sale.id.slice(0, 8)}</td>
+                  <td>{fmtDate(r.refund.at)}</td>
+                  <td className="num money">{fmtMoney(r.refund.amount)}</td>
+                  <td>{r.sale.einvoiceStatus === "consolidated" ? `Consolidated ${r.sale.einvoiceConsolidation?.month || ""}` : `Own e-Invoice${r.sale.einvoiceBuyer?.name ? ` (${r.sale.einvoiceBuyer.name})` : ""}`}</td>
+                  <td><span className={`badge ${cls}`}>{text}</span>{r.note?.error ? <div className="hint" style={{ color: "var(--bad, #b42318)" }}>{r.note.error}</div> : null}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {hasApi && canSend && (st === "none" || st === "rejected") && <button className="btn btn-sm btn-primary" type="button" disabled={busy === key} onClick={() => send(r)}>{st === "rejected" ? "Retry" : "Send"}</button>}
+                    {hasApi && st === "submitted" && <button className="btn btn-sm" type="button" disabled={busy === key} onClick={() => check(r)}>Check</button>}
+                    {canWrite && (st === "none" || st === "rejected") && <button className="btn btn-sm" type="button" onClick={() => setRecording(r)}>Record</button>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+      )}
+      {recording && (
+        <Modal title={`Record refund note — ${recording.sale.receiptNo || ""}`} onClose={() => setRecording(null)}>
+          <p className="hint">In the MyInvois Portal, create a Refund Note of {fmtMoney(recording.refund.amount)} referring to e-Invoice UUID <span className="mono">{recording.sale.einvoiceUuid || recording.sale.einvoiceConsolidation?.uuid}</span>, then paste the refund note's UUID here.</p>
+          <div className="field"><label>Refund note UUID</label><input className="mono" value={uuid} onChange={(e) => setUuid(e.target.value)} /></div>
+          <button className="btn btn-primary btn-block" type="button" onClick={record}>Record</button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 function EInvoiceInner() {
   const { session } = useSession();
   const [tab, setTab] = useState("month");
@@ -372,8 +470,11 @@ function EInvoiceInner() {
             <div className="tabs">
               <button className={`tab ${tab === "month" ? "active" : ""}`} type="button" onClick={() => setTab("month")}>Monthly consolidated</button>
               <button className={`tab ${tab === "requests" ? "active" : ""}`} type="button" onClick={() => setTab("requests")}>Customer requests</button>
+              <button className={`tab ${tab === "refunds" ? "active" : ""}`} type="button" onClick={() => setTab("refunds")}>Refund notes</button>
             </div>
-            {tab === "month" ? <MonthTab company={company} canWrite={canWrite} canSubmit={canSubmit} /> : <RequestsTab company={company} canWrite={canWrite} />}
+            {tab === "month" && <MonthTab company={company} canWrite={canWrite} canSubmit={canSubmit} />}
+            {tab === "requests" && <RequestsTab company={company} canWrite={canWrite} />}
+            {tab === "refunds" && <RefundNotesTab company={company} canWrite={canWrite} />}
           </>
         )}
       </div>

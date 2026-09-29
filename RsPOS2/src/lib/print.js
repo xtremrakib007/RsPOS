@@ -30,6 +30,7 @@ import * as RawPrinter from "./rawPrinter.js";
 import { buildReceiptEscPos, buildTestSlipEscPos } from "./escpos.js";
 import { isValidEan13 } from "./weightBarcode.js";
 import { einvoiceRequestUrl } from "./einvoice.js";
+import { rt } from "./i18n.jsx";
 
 const BASE_CSS = `
   * { box-sizing: border-box; }
@@ -194,7 +195,9 @@ export async function printReceipt(sale, opts = {}) {
   const paperWidth = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
   const companyName = opts.companyName || profile.name || "RsPos";
   const branchName = opts.branchName || "";
-  const footerMessage = cfg.footerMessage || "Thank you!";
+  const lang = ["ms", "en-ms"].includes(cfg.receiptLanguage) ? cfg.receiptLanguage : "en";
+  const L = (x) => rt(x, lang);
+  const footerMessage = !cfg.footerMessage || cfg.footerMessage === "Thank you!" ? L("Thank you!") : cfg.footerMessage;
   const showLogo = cfg.showLogoOnReceipt !== false && !!profile.logoUrl;
   const showTaxInfo = cfg.showTaxInfoOnReceipt !== false;
   // "Request e-Invoice" QR: walk-in customers who need an e-invoice ask
@@ -204,7 +207,7 @@ export async function printReceipt(sale, opts = {}) {
   const printerCfg = HardwareManager.getConfig("receiptPrinter");
   if (isRawReceiptPrinter(printerCfg)) {
     const bytes = buildReceiptEscPos(sale, {
-      paperWidth, companyName, branchName, footerMessage, showTaxInfo, einvoiceRequestUrl: requestUrl,
+      paperWidth, companyName, branchName, footerMessage, showTaxInfo, einvoiceRequestUrl: requestUrl, lang,
       address: profile.address, taxNo: profile.taxNo, registrationNo: profile.registrationNo,
     });
     await RawPrinter.sendRaw(RawPrinter.receiptTarget(printerCfg), bytes);
@@ -216,8 +219,8 @@ export async function printReceipt(sale, opts = {}) {
   const lines = (sale.lines || []).map((l) => `
     <div class="row"><span>${l.qty} × ${escapeHtml(l.name)}${l.variantLabel ? ` (${escapeHtml(l.variantLabel)})` : ""}</span><span>${fmtMoney(l.lineTotal ?? (l.qty * l.price))}</span></div>`).join("");
   const payments = sale.paymentMethod === "split" && Array.isArray(sale.splits)
-    ? sale.splits.map((s) => `<div class="row"><span>${escapeHtml(String(s.method || "").toUpperCase())}</span><span>${fmtMoney(s.amount)}</span></div>`).join("")
-    : `<div class="row"><span>${escapeHtml((sale.paymentMethod || "").toUpperCase())}</span><span>${fmtMoney(sale.amountTendered ?? sale.total)}</span></div>`;
+    ? sale.splits.map((s) => `<div class="row"><span>${escapeHtml(L(String(s.method || "").toUpperCase()))}</span><span>${fmtMoney(s.amount)}</span></div>`).join("")
+    : `<div class="row"><span>${escapeHtml(L((sale.paymentMethod || "").toUpperCase()))}</span><span>${fmtMoney(sale.amountTendered ?? sale.total)}</span></div>`;
 
   const body = `
     <div class="roll">
@@ -225,30 +228,31 @@ export async function printReceipt(sale, opts = {}) {
       <div class="center bold">${escapeHtml(companyName)}</div>
       ${branchName ? `<div class="center">${escapeHtml(branchName)}</div>` : ""}
       ${showTaxInfo && profile.address ? `<div class="center" style="font-size:10px">${escapeHtml(profile.address)}</div>` : ""}
-      ${showTaxInfo && profile.taxNo ? `<div class="center" style="font-size:10px">Tax No: ${escapeHtml(profile.taxNo)}</div>` : ""}
-      ${showTaxInfo && profile.registrationNo ? `<div class="center" style="font-size:10px">Reg No: ${escapeHtml(profile.registrationNo)}</div>` : ""}
+      ${showTaxInfo && profile.taxNo ? `<div class="center" style="font-size:10px">${L("Tax No")}: ${escapeHtml(profile.taxNo)}</div>` : ""}
+      ${showTaxInfo && profile.registrationNo ? `<div class="center" style="font-size:10px">${L("Reg No")}: ${escapeHtml(profile.registrationNo)}</div>` : ""}
       <div class="rule"></div>
-      <div class="row"><span>Receipt</span><span>${escapeHtml(receiptLabel)}</span></div>
-      <div class="row"><span>Date</span><span>${fmtDate(sale.createdAt || Date.now())}</span></div>
-      <div class="row"><span>Cashier</span><span>${escapeHtml(sale.cashierName || "")}</span></div>
+      <div class="row"><span>${L("Receipt")}</span><span>${escapeHtml(receiptLabel)}</span></div>
+      <div class="row"><span>${L("Date")}</span><span>${fmtDate(sale.createdAt || Date.now())}</span></div>
+      <div class="row"><span>${L("Cashier")}</span><span>${escapeHtml(sale.cashierName || "")}</span></div>
       <div class="rule"></div>
       ${lines}
       <div class="rule"></div>
-      <div class="row"><span>Subtotal</span><span>${fmtMoney(sale.subtotal)}</span></div>
+      <div class="row"><span>${L("Subtotal")}</span><span>${fmtMoney(sale.subtotal)}</span></div>
       ${(sale.promotions || []).map((p) => `<div class="row"><span>${escapeHtml(p.name)}</span><span>-${fmtMoney(p.discount)}</span></div>`).join("")}
-      ${sale.taxBreakdown?.salesTax ? `<div class="row"><span>Sales Tax</span><span>${fmtMoney(sale.taxBreakdown.salesTax)}</span></div>` : ""}
-      ${sale.taxBreakdown?.serviceTax ? `<div class="row"><span>Service Tax</span><span>${fmtMoney(sale.taxBreakdown.serviceTax)}</span></div>` : ""}
-      ${!sale.taxBreakdown && sale.tax ? `<div class="row"><span>Tax</span><span>${fmtMoney(sale.tax)}</span></div>` : ""}
+      ${sale.taxBreakdown?.salesTax ? `<div class="row"><span>${L("Sales Tax")}</span><span>${fmtMoney(sale.taxBreakdown.salesTax)}</span></div>` : ""}
+      ${sale.taxBreakdown?.serviceTax ? `<div class="row"><span>${L("Service Tax")}</span><span>${fmtMoney(sale.taxBreakdown.serviceTax)}</span></div>` : ""}
+      ${!sale.taxBreakdown && sale.tax ? `<div class="row"><span>${L("Tax")}</span><span>${fmtMoney(sale.tax)}</span></div>` : ""}
       ${sale.redeemedReward ? `<div class="row"><span>${escapeHtml(sale.redeemedReward.name)} (${sale.redeemedReward.pointsCost} pts)</span><span>-${fmtMoney(sale.redeemedReward.discountAmount)}</span></div>` : ""}
-      <div class="row bold" style="font-size:14px"><span>Total</span><span>${fmtMoney(sale.total)}</span></div>
+      ${Number(sale.roundingAdj) ? `<div class="row"><span>${L("Rounding Adj.")}</span><span>${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}</span></div>` : ""}
+      <div class="row bold" style="font-size:14px"><span>${L("Total")}</span><span>${fmtMoney(sale.total)}</span></div>
       ${payments}
-      ${sale.paymentReference ? `<div class="row"><span>Ref</span><span>${escapeHtml(sale.paymentReference)}</span></div>` : ""}
-      ${sale.paymentMethod === "cash" && sale.amountTendered > sale.total ? `<div class="row"><span>Change</span><span>${fmtMoney(sale.amountTendered - sale.total)}</span></div>` : ""}
+      ${sale.paymentReference ? `<div class="row"><span>${L("Ref")}</span><span>${escapeHtml(sale.paymentReference)}</span></div>` : ""}
+      ${sale.paymentMethod === "cash" && sale.amountTendered > sale.total ? `<div class="row"><span>${L("Change")}</span><span>${fmtMoney(sale.amountTendered - sale.total)}</span></div>` : ""}
       <div class="rule"></div>
       ${requestUrl ? `
       <div class="center" style="margin-top:4px">
-        <div style="font-size:11px" class="bold">Need an e-Invoice?</div>
-        <div style="font-size:10px">Scan to request one (before the end of this month)</div>
+        <div style="font-size:11px" class="bold">${L("Need an e-Invoice?")}</div>
+        <div style="font-size:10px">${L("Scan to request one (before the end of this month)")}</div>
         <div style="width:30mm;margin:4px auto">${await qrSvg(requestUrl)}</div>
       </div>
       <div class="rule"></div>` : ["submitted", "validated", "rejected", "consolidated"].includes(sale.einvoiceStatus) ? `
@@ -293,6 +297,7 @@ function buildReceiptText(sale, opts = {}) {
   if (sale.taxBreakdown?.serviceTax) parts.push(`Service Tax: ${fmtMoney(sale.taxBreakdown.serviceTax)}`);
   if (!sale.taxBreakdown && sale.tax) parts.push(`Tax: ${fmtMoney(sale.tax)}`);
   if (sale.redeemedReward) parts.push(`${sale.redeemedReward.name} (${sale.redeemedReward.pointsCost} pts): -${fmtMoney(sale.redeemedReward.discountAmount)}`);
+  if (Number(sale.roundingAdj)) parts.push(`Rounding Adj.: ${Number(sale.roundingAdj) > 0 ? "" : "-"}${fmtMoney(Math.abs(sale.roundingAdj))}`);
   parts.push(`*Total: ${fmtMoney(sale.total)}*`);
   parts.push(`Payment: ${(sale.paymentMethod || "").toUpperCase()}`);
   if (sale.paymentMethod === "cash" && sale.amountTendered > sale.total) {
@@ -494,6 +499,7 @@ export async function printDayClosingReport(session, meta = {}) {
         ? Object.entries(salesByMethod).map(([m, v]) => `<div class="row"><span>${m.toUpperCase()}</span><span>${fmtMoney(v)}</span></div>`).join("")
         : `<div class="row"><span style="color:#888">No sales this session</span></div>`}
       <div class="row bold"><span>Total sales</span><span>${fmtMoney(salesTotal)}</span></div>
+      ${Number(meta.roundingTotal) ? `<div class="row"><span>incl. cash rounding adj.</span><span>${fmtMoney(meta.roundingTotal)}</span></div>` : ""}
       <div class="rule"></div>
       <div class="row bold">Cash in</div>${movementRows(cashIn)}
       <div class="row bold">Cash out</div>${movementRows(cashOut)}
@@ -549,6 +555,7 @@ export async function printShiftReadingReport(session, meta = {}) {
         ? Object.entries(salesByMethod).map(([m, v]) => `<div class="row"><span>${m.toUpperCase()}</span><span>${fmtMoney(v)}</span></div>`).join("")
         : `<div class="row"><span style="color:#888">No sales yet this session</span></div>`}
       <div class="row bold"><span>Total sales</span><span>${fmtMoney(salesTotal)}</span></div>
+      ${Number(meta.roundingTotal) ? `<div class="row"><span>incl. cash rounding adj.</span><span>${fmtMoney(meta.roundingTotal)}</span></div>` : ""}
       <div class="rule"></div>
       <div class="row"><span>Opening float</span><span>${fmtMoney(session.openingFloat)}</span></div>
       <div class="row bold">Cash in</div>${movementRows(cashIn)}

@@ -673,7 +673,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, onClose }
 
       <h3 style={{ marginTop: 16 }}>Pricing</h3>
       <div className="field-row">
-        <div className="field"><label>Price tier <span className="hint">— which price a product's Wholesale price (if set) applies at</span></label>
+        <div className="field"><label>Price level <span className="hint">— Member / Wholesale / Dealer pay that price where a product has one set</span></label>
           <select value={priceTier} onChange={(e) => setPriceTier(e.target.value)}>
             {PRICE_TIERS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </select>
