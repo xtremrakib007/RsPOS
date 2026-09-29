@@ -90,6 +90,14 @@ function HeldSalesInner() {
               })}
             </tbody>
           </table></div>
+          {hasMore && (
+            <div style={{ textAlign: "center", marginTop: 12 }}>
+              <button className="btn" type="button" disabled={loadingMore} onClick={loadMore}>
+                {loadingMore ? "Loading…" : "Load more held sales"}
+              </button>
+              {!loadingMore && <div className="hint" style={{ marginTop: 6 }}>{held.length} held sales loaded</div>}
+            </div>
+          )}
         )}
       </div>
     </div>
