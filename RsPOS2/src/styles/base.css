@@ -1020,3 +1020,46 @@ body {
     margin-top: 8px;
   }
 }
+
+/* ---------- Final responsive hardening: 320–430px phones ---------- */
+@media (max-width: 600px) {
+  html, body, #root { width: 100%; max-width: 100%; }
+  .auth-form-card form { width: 100%; }
+  .auth-form-card form > label:not(.einv-check) { margin-top: 2px; }
+  .auth-form-card form > input,
+  .auth-form-card form > select { margin-bottom: 10px; }
+  .auth-form-card .einv-check { width: 100%; }
+  .auth-form-eyebrow { gap: 8px; flex-wrap: wrap; }
+  .auth-form-eyebrow .login-lang { flex: 0 0 auto; max-width: 44%; }
+  .error-banner, .info-banner, .warn-banner { overflow-wrap: anywhere; }
+  .toolbar { width: 100%; min-width: 0; }
+  .toolbar > * { max-width: 100%; }
+  .modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 94svh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .modal-wide { width: 100%; }
+  .modal .grid-2,
+  .modal .grid-3,
+  .modal .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .modal table { display: block; max-width: 100%; overflow-x: auto; }
+  .modal .pill-row { overflow-x: auto; flex-wrap: nowrap !important; padding-bottom: 2px; }
+  .modal .pill { flex: 0 0 auto; white-space: nowrap; }
+  .topbar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-right { overflow: hidden; }
+  .content img, .card img { max-width: 100%; height: auto; }
+}
+
+@media (max-width: 360px) {
+  .content { padding-left: 10px; padding-right: 10px; }
+  .card { padding: 12px; }
+  .auth-form-pane { padding-left: 10px; padding-right: 10px; }
+  .auth-form-card { padding-left: 0 !important; padding-right: 0 !important; }
+  .modal { padding-left: 12px; padding-right: 12px; }
+}
+\n
