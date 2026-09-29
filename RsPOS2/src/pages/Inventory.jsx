@@ -610,7 +610,13 @@ function InventoryInner() {
   const [productsHasMore, setProductsHasMore] = useState(false);
   const [productsLoadingMore, setProductsLoadingMore] = useState(false);
   const [batches, setBatches] = useState([]);
+  const [batchesCursor, setBatchesCursor] = useState(null);
+  const [batchesHasMore, setBatchesHasMore] = useState(false);
+  const [batchesLoadingMore, setBatchesLoadingMore] = useState(false);
   const [serials, setSerials] = useState([]);
+  const [serialsCursor, setSerialsCursor] = useState(null);
+  const [serialsHasMore, setSerialsHasMore] = useState(false);
+  const [serialsLoadingMore, setSerialsLoadingMore] = useState(false);
   const [branches, setBranches] = useState([]);
   const [stockTakeProducts, setStockTakeProducts] = useState([]);
   const [stockTakeLoading, setStockTakeLoading] = useState(false);
@@ -663,8 +669,54 @@ function InventoryInner() {
       setProductsLoadingMore(false);
     }
   }
-  useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setBatches), []);
-  useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], setSerials), []);
+  useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], (rows) => {
+    setBatches((current) => {
+      const firstIds = new Set(rows.map((r) => r.id));
+      return [...rows, ...current.filter((r) => !firstIds.has(r.id))];
+    });
+    setBatchesCursor(rows.length ? rows[rows.length - 1] : null);
+    setBatchesHasMore(rows.length === 100);
+  }), []);
+  useEffect(() => TenantDB.watchDocs("productSerials", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(100)], (rows) => {
+    setSerials((current) => {
+      const firstIds = new Set(rows.map((r) => r.id));
+      return [...rows, ...current.filter((r) => !firstIds.has(r.id))];
+    });
+    setSerialsCursor(rows.length ? rows[rows.length - 1] : null);
+    setSerialsHasMore(rows.length === 100);
+  }), []);
+
+  async function loadMoreBatches() {
+    if (batchesLoadingMore || !batchesHasMore || !batchesCursor) return;
+    setBatchesLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("stockBatches", [TenantDB.orderBy("createdAt", "desc")], 100, batchesCursor);
+      setBatches((current) => {
+        const seen = new Set(current.map((r) => r.id));
+        return [...current, ...page.rows.filter((r) => !seen.has(r.id))];
+      });
+      setBatchesCursor(page.cursor);
+      setBatchesHasMore(page.hasMore);
+    } finally {
+      setBatchesLoadingMore(false);
+    }
+  }
+
+  async function loadMoreSerials() {
+    if (serialsLoadingMore || !serialsHasMore || !serialsCursor) return;
+    setSerialsLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("productSerials", [TenantDB.orderBy("createdAt", "desc")], 100, serialsCursor);
+      setSerials((current) => {
+        const seen = new Set(current.map((r) => r.id));
+        return [...current, ...page.rows.filter((r) => !seen.has(r.id))];
+      });
+      setSerialsCursor(page.cursor);
+      setSerialsHasMore(page.hasMore);
+    } finally {
+      setSerialsLoadingMore(false);
+    }
+  }
   useEffect(() => TenantDB.watchDocs("branches", [TenantDB.orderBy("name")], setBranches), []);
 
   // Per-branch stock: which branch legacy stock belongs to, and which
@@ -740,8 +792,12 @@ function InventoryInner() {
             />
           )}
           {tab === "history" && <HistoryTab />}
-          {tab === "batches" && <BatchesTab products={products} batches={batches} />}
-          {tab === "serials" && <SerialsTab products={products} serials={serials} />}
+          {tab === "batches" && (
+            <BatchesTab products={products} batches={batches} hasMore={batchesHasMore} loadingMore={batchesLoadingMore} onLoadMore={loadMoreBatches} />
+          )}
+          {tab === "serials" && (
+            <SerialsTab products={products} serials={serials} hasMore={serialsHasMore} loadingMore={serialsLoadingMore} onLoadMore={loadMoreSerials} />
+          )}
           {tab === "transfers" && <TransfersTab products={products} branches={activeBranches} />}
         </div>
         </StockCtx.Provider>
