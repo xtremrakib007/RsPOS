@@ -21,6 +21,7 @@ import {
 import { onAuthStateChanged, signOut as fbSignOut } from "firebase/auth";
 import { auth, db } from "../firebase.js";
 import { mergePermissions } from "./permissions.js";
+import { marketFor } from "./marketConfig.js";
 
 const CACHE_KEY = "rspos:session";
 let current = null; // { uid, companyId, role, name, email, branchId, branchName, ... }
@@ -86,7 +87,10 @@ async function activateCompany(uid, companyId, extra = {}) {
     branchId: extra.branchId || m.branchId || null,
     branchName: extra.branchName || m.branchName || null,
     companyName: companyData.name || "",
-    currency: companyData.currency || "MYR",
+    country: companyData.country || "MY",
+    currency: companyData.currency || marketFor(companyData.country).currency,
+    locale: companyData.locale || marketFor(companyData.country).locale,
+    taxMode: companyData.taxMode || marketFor(companyData.country).taxMode,
     permissions: mergePermissions(m.role, rolePermDoc, m.permissionOverrides),
     permissionOverrides: m.permissionOverrides || {},
   };
