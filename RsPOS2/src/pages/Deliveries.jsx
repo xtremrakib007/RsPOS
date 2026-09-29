@@ -115,6 +115,14 @@ function DeliveriesInner() {
     try {
       await TenantDB.updateDocById("sales", sale.id, updates);
       setSales((list) => list.map((s) => (s.id === sale.id ? { ...s, delivery: { ...s.delivery, ...fields } } : s)));
+      if (fields.status && fields.status !== sale.delivery?.status) {
+        setDeliveryCounts((current) => {
+          const next = { ...current };
+          if (next[sale.delivery?.status] != null) next[sale.delivery.status] = Math.max(0, next[sale.delivery.status] - 1);
+          if (next[fields.status] != null) next[fields.status] += 1;
+          return next;
+        });
+      }
       return true;
     } catch (err) {
       toast.err("Couldn't update: " + err.message);
