@@ -11,7 +11,6 @@ const { enforceRateLimit } = require("./rateLimit");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const { getFirestore } = require("firebase-admin/firestore");
-const { enforceRateLimit } = require("./rateLimit");
 
 const QZ_PRIVATE_KEY = defineSecret("QZ_PRIVATE_KEY");
 
