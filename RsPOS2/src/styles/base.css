@@ -879,3 +879,90 @@ tbody tr:hover { background:#f3f9f7; }
   .toolbar { border-radius:12px; padding:8px; }
   .topbar { min-height:56px; padding:8px 10px; }
 }
+
+
+/* ==========================================================================
+   VIEWPORT-FIT PASS — keep the application inside the device viewport.
+   Data-heavy sections scroll internally; the browser page itself does not
+   grow unnecessarily. No page markup, routes, data or business logic change.
+   ========================================================================== */
+html, body, #root {
+  width: 100%;
+  min-height: 100%;
+}
+body {
+  overflow: hidden;
+}
+.shell {
+  height: 100dvh;
+  min-height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+.main {
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+#shell-content {
+  min-height: 0;
+  height: calc(100dvh - 68px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.content {
+  min-height: 100%;
+}
+
+/* Keep desktop/tablet page chrome fixed while the actual page content scrolls. */
+@media (max-width: 900px) {
+  #shell-content {
+    height: calc(100dvh - 56px);
+  }
+}
+
+@media (max-width: 600px) {
+  body { overflow: hidden; }
+  #shell-content {
+    height: calc(100dvh - 56px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Standalone/PWA devices: include the safe-area in the usable viewport. */
+@supports (height: 100svh) {
+  .shell,
+  .main { height: 100svh; min-height: 100svh; max-height: 100svh; }
+  #shell-content { height: calc(100svh - 68px); }
+  @media (max-width: 900px) {
+    #shell-content { height: calc(100svh - 56px); }
+  }
+}
+
+/* ==========================================================================
+   PHONE POS — checkout stays visible without scrolling to the bottom.
+   The cart and utility area remain scrollable; the Total / Pay control is
+   pinned above the device safe-area. The numeric keypad remains available.
+   ========================================================================== */
+@media (max-width: 600px) {
+  body:has(.pos-sales) #shell-content {
+    overflow-y: auto;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+  .pos-sales {
+    padding-bottom: 0 !important;
+  }
+  .pos-sales .ps-total-box {
+    position: fixed;
+    z-index: 25;
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: auto;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+}
