@@ -35,9 +35,12 @@ async function loadInventorySummary(branchId, stockCtx) {
   const summaries = branchId
     ? [await TenantDB.getDocById("inventorySummaries", branchId).catch(() => null)]
     : await TenantDB.listDocs("inventorySummaries").catch(() => []);
-
-  const valid = summaries.filter(Boolean);
+  const allowedBranches = stockCtx.branches.length
+    ? new Set(stockCtx.branches.map((b) => b.id))
+    : new Set(["main"]);
+  const valid = summaries.filter((s) => s && allowedBranches.has(s.branchId));
   const stockValue = valid.reduce((sum, s) => sum + Number(s.stockValue || 0), 0);
+  const lowStockCount = valid.reduce((sum, s) => sum + Number(s.lowStockCount || 0), 0);
   const branchName = (id) => stockCtx.branches.find((b) => b.id === id)?.name || null;
   const lowLists = await Promise.all(valid.map((s) =>
     TenantDB.listDocs(`inventorySummaries/${s.branchId}/lowStock`, [
@@ -52,7 +55,7 @@ async function loadInventorySummary(branchId, stockCtx) {
     qty: Number(row.qty || 0),
   }));
 
-  return { ready: true, stockValue, lowStock };
+  return { ready: true, stockValue, lowStock, lowStockCount };
 }
 
 async function loadKpis(branchId) {
@@ -92,6 +95,7 @@ async function loadKpis(branchId) {
   const inventory = await loadInventorySummary(branchId, stockCtx);
   const stockValue = inventory.stockValue;
   const lowStock = inventory.lowStock;
+  const lowStockCount = inventory.lowStockCount || 0;
 
   const qtyByProduct = {};
   salesWeek.forEach((s) => (s.lines || []).forEach((l, i) => {
@@ -107,7 +111,7 @@ async function loadKpis(branchId) {
 
   return {
     totalToday, txToday: salesToday.length, profitToday, stockValue,
-    lowStock, topSellers, topCustomers, custById,
+    lowStock, lowStockCount, topSellers, topCustomers, custById,
     inventorySummaryReady: inventory.ready,
     customerCount: customerCount.count, productCount: productCount.count,
     stockBranches: stockCtx.branches.length,
@@ -168,7 +172,7 @@ function DashboardInner() {
           <div className="card stat"><div className="stat-label">Sales today</div><div className="stat-value money">{fmtMoney(kpis?.totalToday || 0)}</div><div className="stat-sub">{kpis ? `${kpis.txToday} transaction${kpis.txToday === 1 ? "" : "s"}` : "0 transactions"}</div></div>
           <div className="card stat"><div className="stat-label">Gross profit today</div><div className="stat-value money">{fmtMoney(kpis?.profitToday || 0)}</div></div>
           <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">{kpis?.inventorySummaryReady ? "Maintained from product stock changes." : session?.role === "owner" ? "Initialize the inventory summary below." : "Inventory summary is not initialized yet."}</div></div>
-          <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.inventorySummaryReady ? (kpis.lowStock.length ?? 0) : "—"}</div></div>
+          <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.inventorySummaryReady ? (kpis.lowStockCount ?? 0) : "—"}</div></div>
         </div>
 
         <div className="grid grid-2" style={{ marginTop: 14 }}>
