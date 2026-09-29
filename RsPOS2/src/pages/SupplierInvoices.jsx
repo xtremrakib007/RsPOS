@@ -192,7 +192,26 @@ function SupplierInvoicesInner() {
   }
 
   const prefillGrn = params.get("grn");
-  const prefillSupplier = prefillGrn ? grns.find((g) => g.id === prefillGrn)?.supplierId : params.get("supplier");
+  const [prefillGrnDoc, setPrefillGrnDoc] = useState(null);
+
+  useEffect(() => {
+    if (!prefillGrn) {
+      setPrefillGrnDoc(null);
+      return;
+    }
+    const loaded = grns.find((g) => g.id === prefillGrn);
+    if (loaded) {
+      setPrefillGrnDoc(loaded);
+      return;
+    }
+    TenantDB.getDocById("goodsReceivedNotes", prefillGrn)
+      .then((g) => setPrefillGrnDoc(g || null))
+      .catch(() => setPrefillGrnDoc(null));
+  }, [prefillGrn, grns]);
+
+  const prefillSupplier = prefillGrn
+    ? (prefillGrnDoc?.supplierId || grns.find((g) => g.id === prefillGrn)?.supplierId || "")
+    : params.get("supplier");
 
   return (
     <Shell title="Supplier Invoices">
