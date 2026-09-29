@@ -632,6 +632,8 @@ function InventoryInner() {
   const [branches, setBranches] = useState([]);
   const [stockTakeProducts, setStockTakeProducts] = useState([]);
   const [stockTakeLoading, setStockTakeLoading] = useState(false);
+  const [stockTakeLoadError, setStockTakeLoadError] = useState("");
+  const [stockTakeLoadedCount, setStockTakeLoadedCount] = useState(0);
 
   // Inventory uses bounded realtime windows. Full historical data is loaded only
   // when a tab explicitly asks for another page, preventing unbounded listeners.
@@ -644,21 +646,29 @@ function InventoryInner() {
     });
   }), []);
 
-  async function loadAllStockTakeProducts() {
-    if (stockTakeLoading || stockTakeProducts.length) return;
+  async function loadAllStockTakeProducts({ retry = false } = {}) {
+    if (stockTakeLoading || (!retry && stockTakeProducts.length)) return;
     setStockTakeLoading(true);
+    setStockTakeLoadError("");
+    if (retry) {
+      setStockTakeProducts([]);
+      setStockTakeLoadedCount(0);
+    }
     try {
       const all = [];
       let cursor = null;
       do {
         const page = await TenantDB.listPage("products", [TenantDB.orderBy("name")], 100, cursor);
-        all.push(...page.rows);
+        const seen = new Set(all.map((p) => p.id));
+        all.push(...page.rows.filter((p) => !seen.has(p.id)));
+        setStockTakeLoadedCount(all.length);
         cursor = page.cursor;
         if (!page.hasMore) break;
       } while (cursor);
       setStockTakeProducts(all);
     } catch (err) {
       console.error("Could not load stock-take product catalog:", err);
+      setStockTakeLoadError("Could not load the complete product catalog. Check your connection and retry.");
     } finally {
       setStockTakeLoading(false);
     }
@@ -799,8 +809,11 @@ function InventoryInner() {
               branches={activeBranches}
               homeId={homeId || NO_BRANCH}
               defaultBranch={session.branchId || activeBranches[0]?.id || homeId || NO_BRANCH}
-              loadingProducts={stockTakeLoading || !stockTakeProducts.length}
+              loadingProducts={stockTakeLoading}
+              loadedProductCount={stockTakeLoadedCount}
+              loadError={stockTakeLoadError}
               onLoadProducts={loadAllStockTakeProducts}
+              onRetryProducts={() => loadAllStockTakeProducts({ retry: true })}
             />
           )}
           {tab === "history" && <HistoryTab />}
