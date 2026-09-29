@@ -209,7 +209,7 @@ export async function printReceipt(sale, opts = {}) {
   const paperWidth = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
   const companyName = opts.companyName || profile.name || "RsPos";
   const branchName = opts.branchName || "";
-  const lang = ["ms", "en-ms"].includes(cfg.receiptLanguage) ? cfg.receiptLanguage : "en";
+  const lang = ["ms", "en-ms", "bn", "hi", "ur", "ne"].includes(cfg.receiptLanguage) ? cfg.receiptLanguage : "en";
   const L = (x) => rt(x, lang);
   const { footerMessage, policyMessage } = receiptFooter(cfg, L);
   const showLogo = cfg.showLogoOnReceipt !== false && !!profile.logoUrl;
