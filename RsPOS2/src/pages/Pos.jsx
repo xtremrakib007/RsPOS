@@ -441,7 +441,8 @@ function PosInner() {
   const { approve, approvalModal } = useApproval(approvalPolicy, session?.role);
   const [, setStockReady] = useState(0);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [weighingFor, setWeighingFor] = useState(null); // { product, variant } while the Weigh modal is open
+  const [weighingFor, setWeighingFor] = useState(null);
+  const [keypadExpanded, setKeypadExpanded] = useState(false); // { product, variant } while the Weigh modal is open
 
   const searchRef = useRef(null);
   const searchCardRef = useRef(null);
@@ -996,10 +997,22 @@ function PosInner() {
             </button>
           </div>
 
-          <div className="ps-keypad">
-            {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "00"].map((k) => (
-              <button key={k} className="ps-key" type="button" onClick={() => pressKey(k)}>{k}</button>
-            ))}
+          <div className="ps-keypad-wrap">
+            <button
+              className="ps-keypad-toggle"
+              type="button"
+              aria-expanded={keypadExpanded}
+              aria-controls="pos-number-keypad"
+              onClick={() => setKeypadExpanded((v) => !v)}
+            >
+              <span>{keypadExpanded ? "Hide keypad" : "Number keypad"}</span>
+              <span aria-hidden="true">{keypadExpanded ? "⌃" : "⌄"}</span>
+            </button>
+            <div id="pos-number-keypad" className={`ps-keypad ${keypadExpanded ? "is-expanded" : "is-collapsed"}`}>
+              {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "00"].map((k) => (
+                <button key={k} className="ps-key" type="button" onClick={() => pressKey(k)}>{k}</button>
+              ))}
+            </div>
           </div>
 
           <div className="ps-quick-row" style={{ marginTop: 10 }}>
