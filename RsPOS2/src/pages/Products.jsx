@@ -490,6 +490,9 @@ function ProductsInner() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingPage, setLoadingPage] = useState(true);
   const [suppliers, setSuppliers] = useState([]);
+  const [supplierCursor, setSupplierCursor] = useState(null);
+  const [supplierHasMore, setSupplierHasMore] = useState(false);
+  const [supplierLoadingMore, setSupplierLoadingMore] = useState(false);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(undefined);
   const [showImport, setShowImport] = useState(false);
@@ -526,8 +529,27 @@ function ProductsInner() {
   }, [search]);
 
   useEffect(() => {
-    TenantDB.listDocs("suppliers", [TenantDB.orderBy("name")]).then(setSuppliers).catch(() => setSuppliers([]));
+    TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100)
+      .then((page) => { setSuppliers(page.rows); setSupplierCursor(page.cursor); setSupplierHasMore(page.hasMore); })
+      .catch(() => { setSuppliers([]); setSupplierCursor(null); setSupplierHasMore(false); });
   }, []);
+
+  async function loadMoreSuppliers() {
+    if (!supplierCursor || !supplierHasMore || supplierLoadingMore) return;
+    setSupplierLoadingMore(true);
+    try {
+      const page = await TenantDB.listPage("suppliers", [TenantDB.orderBy("name")], 100, supplierCursor);
+      setSuppliers((current) => {
+        const merged = new Map(current.map((row) => [row.id, row]));
+        page.rows.forEach((row) => merged.set(row.id, row));
+        return Array.from(merged.values());
+      });
+      setSupplierCursor(page.cursor);
+      setSupplierHasMore(page.hasMore);
+    } finally {
+      setSupplierLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     const stashed = sessionStorage.getItem("rspos:prefillBarcode");
@@ -555,6 +577,13 @@ function ProductsInner() {
     if (!confirm(`Delete "${product.name}"? This cannot be undone.`)) return;
     try { await TenantDB.deleteDocById("products", product.id); toast.ok("Product deleted"); }
     catch (err) { toast.err("Delete failed: " + err.message); }
+  }
+
+  function SupplierOptions() {
+    if (!supplierHasMore) return null;
+    return <button type="button" className="btn btn-sm" disabled={supplierLoadingMore} onClick={() => loadMoreSuppliers().catch((e) => toast.err("Couldn't load more suppliers: " + e.message))}>
+      {supplierLoadingMore ? "Loading suppliers…" : "Load more suppliers"}
+    </button>;
   }
 
   return (
