@@ -287,7 +287,6 @@ function ProductEditor({ product, products, suppliers, onClose }) {
             <option value="">—</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
-          <SupplierOptions />
         </div>
         <div className="field"><label>Minimum stock</label><input type="number" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} /></div>
         <div className="field"><label>Order up to <span className="hint">(blank = by sales)</span></label><input type="number" min="0" value={maxStock} onChange={(e) => setMaxStock(e.target.value)} /></div>
@@ -578,13 +577,6 @@ function ProductsInner() {
     if (!confirm(`Delete "${product.name}"? This cannot be undone.`)) return;
     try { await TenantDB.deleteDocById("products", product.id); toast.ok("Product deleted"); }
     catch (err) { toast.err("Delete failed: " + err.message); }
-  }
-
-  function SupplierOptions() {
-    if (!supplierHasMore) return null;
-    return <button type="button" className="btn btn-sm" disabled={supplierLoadingMore} onClick={() => loadMoreSuppliers().catch((e) => toast.err("Couldn't load more suppliers: " + e.message))}>
-      {supplierLoadingMore ? "Loading suppliers…" : "Load more suppliers"}
-    </button>;
   }
 
   return (
