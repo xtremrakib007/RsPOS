@@ -71,6 +71,7 @@ function HeldSalesInner() {
         {!held.length ? (
           <div className="empty-state"><h3>No held sales</h3><p>Hold a cart from the New Sale screen to pause it here.</p></div>
         ) : (
+          <>
           <div className="table-wrap"><table>
             <thead><tr><th>Held at</th><th>Items</th><th className="num">Total</th><th></th></tr></thead>
             <tbody>
@@ -98,6 +99,7 @@ function HeldSalesInner() {
               {!loadingMore && <div className="hint" style={{ marginTop: 6 }}>{held.length} held sales loaded</div>}
             </div>
           )}
+          </>
         )}
       </div>
     </div>
