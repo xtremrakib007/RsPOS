@@ -309,7 +309,7 @@ function QuotationsInner() {
           </table></div>
         )}
       </div>
-      {showNew && <NewQuotationModal customers={customers} products={products} companyTax={companyTax} onClose={() => setShowNew(false)} />
+      {showNew && <NewQuotationModal customers={customers} products={products} companyTax={companyTax} onClose={() => setShowNew(false)} />}
       {(customersHasMore || productsHasMore) && (
         <div className="content" style={{ paddingTop: 0 }}>
           <div className="hint">Customer and product catalogs are loaded in pages to control Firestore reads.</div>
