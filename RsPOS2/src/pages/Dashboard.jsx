@@ -165,65 +165,29 @@ function DashboardInner() {
 
   return (
     <Shell title="Dashboard">
-      <div className="content">
-        <h1>Welcome back, <span>{session?.name || session?.email || "\u2026"}</span></h1>
-
-        <div className="grid grid-4">
-          <div className="card stat"><div className="stat-label">Sales today</div><div className="stat-value money">{fmtMoney(kpis?.totalToday || 0)}</div><div className="stat-sub">{kpis ? `${kpis.txToday} transaction${kpis.txToday === 1 ? "" : "s"}` : "0 transactions"}</div></div>
-          <div className="card stat"><div className="stat-label">Gross profit today</div><div className="stat-value money">{fmtMoney(kpis?.profitToday || 0)}</div></div>
-          <div className="card stat"><div className="stat-label">Stock value (cost)</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">{kpis?.inventorySummaryReady ? "Maintained from product stock changes." : session?.role === "owner" ? "Initialize the inventory summary below." : "Inventory summary is not initialized yet."}</div></div>
-          <div className="card stat"><div className="stat-label">Low-stock items</div><div className="stat-value">{kpis?.inventorySummaryReady ? (kpis.lowStockCount ?? 0) : "—"}</div></div>
+      <div className="content dashboard-screen">
+        <div className="page-hero">
+          <div><div className="eyebrow">Business overview</div><h1>Welcome back, {session?.name || session?.email || "there"}</h1><p>Here’s what is happening across your store today.</p></div>
+          <div className="dashboard-hero-actions"><Link className="btn btn-primary" to="/pos">+ New sale</Link><Link className="btn" to="/reports">View reports</Link></div>
         </div>
-
-        <div className="grid grid-2" style={{ marginTop: 14 }}>
-          <div className="card">
-            <h2>Low stock</h2>
-            {!kpis?.inventorySummaryReady && session?.role === "owner" && (
-              <button className="btn btn-primary btn-sm" type="button" disabled={initializingSummary} onClick={initializeInventorySummary}>
-                {initializingSummary ? "Initializing…" : "Initialize inventory summary"}
-              </button>
-            )}
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {kpis && !kpis.inventorySummaryReady && <li>Inventory summary is not initialized yet.</li>}
-              {kpis?.inventorySummaryReady && kpis.lowStock.length === 0 && <li>Nothing below reorder level.</li>}
-              {kpis?.lowStock.slice(0, 8).map((p) => (
-                <li key={`${p.product.id}-${p.branchId}`}>{p.product.name} — {p.qty} left{p.branchName && kpis.stockBranches > 1 ? ` at ${p.branchName}` : ""}</li>
-              ))}
-            </ul>
-          </div>
-          <div className="card">
-            <h2>Top sellers (7 days)</h2>
-            {kpis && kpis.topSellers.length === 0 && <p className="hint">No sales in the last 7 days yet.</p>}
-            {kpis?.topSellers.map(([name, qty]) => (
-              <div key={name} style={{ marginBottom: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}><span>{name}</span><span className="mono">{qty}</span></div>
-                <div style={{ background: "var(--paper)", borderRadius: 4, height: 8, marginTop: 4 }}>
-                  <div style={{ width: `${(qty / maxQty) * 100}%`, background: "var(--teal)", height: "100%", borderRadius: 4 }}></div>
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="dashboard-kpis">
+          <div className="dashboard-kpi kpi-primary"><span className="kpi-icon">↗</span><div><div className="stat-label">Sales today</div><div className="stat-value money">{fmtMoney(kpis?.totalToday || 0)}</div><div className="stat-sub">{kpis ? kpis.txToday + " transaction" + (kpis.txToday === 1 ? "" : "s") : "Loading…"}</div></div></div>
+          <div className="dashboard-kpi"><span className="kpi-icon">◔</span><div><div className="stat-label">Gross profit</div><div className="stat-value money">{fmtMoney(kpis?.profitToday || 0)}</div><div className="stat-sub">Today</div></div></div>
+          <div className="dashboard-kpi"><span className="kpi-icon">▦</span><div><div className="stat-label">Stock value</div><div className="stat-value money">{kpis?.stockValue == null ? "—" : fmtMoney(kpis.stockValue)}</div><div className="stat-sub">At cost</div></div></div>
+          <div className="dashboard-kpi"><span className="kpi-icon">!</span><div><div className="stat-label">Low stock</div><div className="stat-value">{kpis?.inventorySummaryReady ? (kpis.lowStockCount ?? 0) : "—"}</div><div className="stat-sub">{kpis?.inventorySummaryReady ? "Needs attention" : "Summary pending"}</div></div></div>
         </div>
-
-        <div className="grid grid-2" style={{ marginTop: 14 }}>
-          <div className="card">
-            <h2>Top customers</h2>
-            {kpis && kpis.topCustomers.length === 0 && <p className="hint">No customer sales in the last 7 days yet.</p>}
-            {kpis?.topCustomers.map(([id, amt]) => (
-              <div key={id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid #eceeec" }}>
-                <span>{kpis.custById[id]?.name || "Unknown"}</span><span className="money">{fmtMoney(amt)}</span>
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <h2>Quick links</h2>
-            <div className="pill-row">
-              <Link className="btn" to="/pos">New sale</Link>
-              <Link className="btn" to="/products">Products</Link>
-              <Link className="btn" to="/customers">Customers</Link>
-              <Link className="btn" to="/reports">Reports</Link>
-            </div>
-          </div>
+        <div className="dashboard-main-grid">
+          <section className="card dashboard-panel"><div className="panel-head"><div><h2>Stock attention</h2><p>Items at or below reorder level</p></div>{kpis?.inventorySummaryReady && <span className="badge badge-warn">{kpis.lowStockCount ?? 0} items</span>}</div>
+            {!kpis?.inventorySummaryReady && session?.role === "owner" && <button className="btn btn-primary btn-sm" type="button" disabled={initializingSummary} onClick={initializeInventorySummary}>{initializingSummary ? "Initializing…" : "Initialize inventory summary"}</button>}
+            <div className="dashboard-list">{kpis && !kpis.inventorySummaryReady && <div className="dashboard-empty">Inventory summary is not initialized yet.</div>}{kpis?.inventorySummaryReady && kpis.lowStock.length === 0 && <div className="dashboard-empty">✓ All stocked up</div>}{kpis?.lowStock.slice(0, 8).map((p) => <div className="dashboard-list-row" key={p.product.id + "-" + p.branchId}><span><strong>{p.product.name}</strong>{p.branchName && kpis.stockBranches > 1 && <small>{p.branchName}</small>}</span><b className="text-danger">{p.qty} left</b></div>)}</div>
+          </section>
+          <section className="card dashboard-panel"><div className="panel-head"><div><h2>Top sellers</h2><p>Units sold in the last 7 days</p></div></div>
+            <div className="seller-list">{kpis && kpis.topSellers.length === 0 && <div className="dashboard-empty">No sales in the last 7 days yet.</div>}{kpis?.topSellers.map(([name, qty], index) => <div className="seller-row" key={name}><span className="rank">{String(index + 1).padStart(2,"0")}</span><div className="seller-info"><strong>{name}</strong><div className="seller-track"><i style={{width: (qty / maxQty) * 100 + "%"}} /></div></div><b className="mono">{qty}</b></div>)}</div>
+          </section>
+        </div>
+        <div className="dashboard-main-grid">
+          <section className="card dashboard-panel"><div className="panel-head"><div><h2>Top customers</h2><p>Customer spend over the last 7 days</p></div></div><div className="dashboard-list">{kpis && kpis.topCustomers.length === 0 && <div className="dashboard-empty">No customer sales yet.</div>}{kpis?.topCustomers.map(([id, amt], index) => <div className="dashboard-list-row" key={id}><span><span className="customer-rank">{index + 1}</span><strong>{kpis.custById[id]?.name || "Unknown"}</strong></span><b className="money">{fmtMoney(amt)}</b></div>)}</div></section>
+          <section className="card dashboard-panel quick-panel"><div className="panel-head"><div><h2>Quick actions</h2><p>Jump straight into daily work</p></div></div><div className="quick-action-grid"><Link to="/pos"><span>＋</span>New sale</Link><Link to="/products"><span>▦</span>Products</Link><Link to="/customers"><span>♙</span>Customers</Link><Link to="/inventory"><span>◈</span>Inventory</Link><Link to="/cash-register"><span>◉</span>Cash register</Link><Link to="/reports"><span>↗</span>Reports</Link></div></section>
         </div>
       </div>
     </Shell>
