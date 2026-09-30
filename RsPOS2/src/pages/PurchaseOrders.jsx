@@ -267,6 +267,13 @@ function PurchaseOrdersInner() {
   const [ordersLoadingMore, setOrdersLoadingMore] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
+  const [suppliersCursor, setSuppliersCursor] = useState(null);
+  const [suppliersHasMore, setSuppliersHasMore] = useState(false);
+  const [loadingMoreSuppliers, setLoadingMoreSuppliers] = useState(false);
+  const [productsCursor, setProductsCursor] = useState(null);
+  const [productsHasMore, setProductsHasMore] = useState(false);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
+  const [loadingAllProducts, setLoadingAllProducts] = useState(false);
   const [viewing, setViewing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
