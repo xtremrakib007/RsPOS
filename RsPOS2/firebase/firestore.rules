@@ -533,7 +533,9 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
-        allow update, delete: if isOwnerOrManager(companyId);
+        allow update: if isOwnerOrManager(companyId) && preservesAuditFields() &&
+          onlyTouches(['category', 'amount', 'paymentMethod', 'note', 'updatedAt', 'updatedBy']);
+        allow delete: if isOwnerOrManager(companyId);
       }
 
       match /purchaseOrders/{poId} {
