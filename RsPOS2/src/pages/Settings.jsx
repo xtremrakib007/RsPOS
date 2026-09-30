@@ -157,7 +157,7 @@ function AccountTab() {
       <div className="table-wrap"><table><tbody>
         {BILLING.plans.map((p) => <tr key={p.id}><td className="bold">{p.name}</td><td>{p.note}</td><td className="num">{p.price}</td></tr>)}
       </tbody></table></div>
-      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{"
+      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
 "}{BILLING.payTo}{"
 "}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
 
