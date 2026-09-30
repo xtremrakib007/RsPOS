@@ -135,7 +135,7 @@ function NewOrderModal({ suppliers, products, suppliersHasMore, productsHasMore,
       <button className="btn btn-sm" type="button" onClick={addLine}>+ Add product</button>
       {(productsHasMore || suppliersHasMore) && <div className="hint" style={{ marginTop: 8 }}>Lists are loaded in pages to keep Firestore reads bounded.</div>}
       {productsHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreProducts} onClick={onLoadMoreProducts}>{loadingMoreProducts ? "Loading products…" : "Load more products"}</button>}
-      {suppliersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreSuppliers} onClick={onLoadMoreSuppliers}>{loadingMoreSuppliers ? "Loading suppliers…" : "Load more suppliers"}</button>
+      {suppliersHasMore && <button className="btn btn-sm" type="button" disabled={loadingMoreSuppliers} onClick={onLoadMoreSuppliers}>{loadingMoreSuppliers ? "Loading suppliers…" : "Load more suppliers"}</button>}
       <div style={{ textAlign: "right", marginTop: 10, fontWeight: 700 }}>Total: <span className="money">{fmtMoney(total)}</span></div>
       {error && <div className="error-banner">{error}</div>}
       <button className="btn btn-primary btn-block" type="button" onClick={save}>Create purchase order</button>
