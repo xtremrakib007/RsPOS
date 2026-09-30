@@ -19,6 +19,10 @@ export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0
 export MYINVOIS_TEST_BASE_URL="http://127.0.0.1:7788"
 PROJECT=demo-rspos
 FIREBASE="$TESTS/node_modules/.bin/firebase"
+IS_TERMUX_ANDROID=0
+if [ "$(uname -o 2>/dev/null || true)" = "Android" ] || [ -n "${TERMUX_VERSION:-}" ] || command -v termux-info >/dev/null 2>&1; then
+  IS_TERMUX_ANDROID=1
+fi
 
 # name:kind[:env]   kind = e2e | rules | unit. "a+b" runs b straight after
 # a on the same data (b continues where a left off).
@@ -61,8 +65,13 @@ reset_data() { # [env assignments for the seed, e.g. LEGACY_STOCK=1]
   curl -s -X DELETE "http://127.0.0.1:8080/emulator/v1/projects/$PROJECT/databases/(default)/documents" > /dev/null
   curl -s -X DELETE "http://127.0.0.1:9099/emulator/v1/projects/$PROJECT/accounts" > /dev/null
   (cd "$TESTS/support" && node seed.cjs > /dev/null 2>&1) &&
-  (cd "$TESTS/e2e" && node setup.mjs > "$LOGS/setup.log" 2>&1) &&
-  (cd "$TESTS/support" && env "$@" node seed2.cjs > /dev/null 2>&1)
+  if [ "$IS_TERMUX_ANDROID" -eq 1 ]; then
+    (cd "$TESTS/support" && node seed-rules.cjs > "$LOGS/rules-seed.log" 2>&1) &&
+    (cd "$TESTS/support" && env "$@" node seed2.cjs > /dev/null 2>&1)
+  else
+    (cd "$TESTS/e2e" && node setup.mjs > "$LOGS/setup.log" 2>&1) &&
+    (cd "$TESTS/support" && env "$@" node seed2.cjs > /dev/null 2>&1)
+  fi
 }
 
 # The production build (service worker, obfuscation) against the
@@ -78,6 +87,11 @@ start_preview() {
 
 run_suite() { # name kind env [noreset]
   local name=$1 kind=$2 envs=${3:-} noreset=${4:-} dir file
+  if [ "$IS_TERMUX_ANDROID" -eq 1 ] && [ "$kind" = "e2e" ]; then
+    SKIPPED+=( "$name" )
+    printf "  SKIP  %-14s Playwright unsupported on Android/Termux\\n" "$name"
+    return 0
+  fi
   case $kind in e2e) dir=e2e; file=$name.mjs ;; rules) dir=rules; file=$name.cjs ;; unit) dir=unit; file=$name.cjs ;; esac
   if [ "$kind" != unit ] && [ -z "$noreset" ]; then
     # shellcheck disable=SC2086
@@ -107,6 +121,7 @@ selected() {
 start_services
 echo "RsPOS tests — logs in $LOGS"
 FAILED=()
+SKIPPED=()
 for entry in "${SUITES[@]}"; do
   IFS=: read -r name kind envs <<< "$entry"
   selected "$name" || continue
@@ -118,4 +133,5 @@ for entry in "${SUITES[@]}"; do
   done
 done
 if [ ${#FAILED[@]} -gt 0 ]; then echo "Failed: ${FAILED[*]}"; exit 1; fi
-echo "All suites passed."
+if [ ${#SKIPPED[@]} -gt 0 ]; then echo "Skipped: ${SKIPPED[*]}"; fi
+echo "All runnable suites passed."
