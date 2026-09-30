@@ -160,6 +160,12 @@ function OrderHistoryInner() {
           </table></div>
         )}
       </div>
+      <div className="toolbar" style={{ marginTop: 10 }}>
+        <span className="hint">Showing up to 100 orders per page</span>
+        <div className="spacer"></div>
+        <button className="btn btn-sm" type="button" disabled={!history.length || loadingPage} onClick={() => { const h = history.slice(0, -1); loadPage(history.length > 1 ? history[history.length - 2] : null, h); }}>Previous</button>
+        <button className="btn btn-sm" type="button" disabled={!hasMore || loadingPage} onClick={() => cursor && loadPage(cursor, [...history, cursor])}>Next</button>
+      </div>
       {viewing && (
         <ViewSaleModal
           sale={viewing}
@@ -182,4 +188,4 @@ export default function OrderHistory() {
       </Shell>
     </RequireAuth>
   );
-}      <div className="toolbar" style={{ marginTop: 10 }}>\n        <span className="hint">Showing up to 100 orders per page</span><div className="spacer"></div>\n        <button className="btn btn-sm" type="button" disabled={!history.length || loadingPage} onClick={() => { const h = history.slice(0, -1); loadPage(history.length > 1 ? history[history.length - 2] : null, h); }}>Previous</button>\n        <button className="btn btn-sm" type="button" disabled={!hasMore || loadingPage} onClick={() => cursor && loadPage(cursor, [...history, cursor])}>Next</button>\n      </div>\n
+}
