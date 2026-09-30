@@ -266,8 +266,7 @@ function PrinterTab({ printerCfg, setPrinterCfg }) {
       <h2>A4 invoices &amp; statements</h2>
       <p className="hint">Used on A4 tax invoices, delivery orders and statements of account (Accounting → Invoices &amp; Aging). The company name, address, SSM, TIN and SST numbers come from the Company profile.</p>
       <div className="field"><label>Invoice title</label><input value={invoiceTitle} onChange={(e) => setInvoiceTitle(e.target.value)} placeholder="TAX INVOICE" /></div>
-      <div className="field"><label>Payment details <span className="hint">(bank, account no., DuitNow)</span></label><textarea rows={3} value={bankDetails} placeholder={"Maybank 5123 4567 8901
-RS Trading Sdn Bhd"} onChange={(e) => setBankDetails(e.target.value)} /></div>
+      <div className="field"><label>Payment details <span className="hint">(bank, account no., DuitNow)</span></label><textarea rows={3} value={bankDetails} placeholder={"Maybank 5123 4567 8901\nRS Trading Sdn Bhd"} onChange={(e) => setBankDetails(e.target.value)} /></div>
       <div className="field"><label>Invoice footer / terms</label><textarea rows={3} value={invoiceFooter} placeholder="Goods sold are not returnable. Interest of 1.5% per month on overdue accounts." onChange={(e) => setInvoiceFooter(e.target.value)} /></div>
       <button className="btn btn-primary" type="button" onClick={save}>Save</button>
     </div>
