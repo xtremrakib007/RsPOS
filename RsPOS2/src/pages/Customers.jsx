@@ -1019,8 +1019,6 @@ function CustomersInner() {
     } catch (err) { toast.err("Couldn't load more branches: " + err.message); }
     finally { setLoadingMoreBranches(false); }
   }
-  useEffect(() => {
-
   const debouncedSetSearch = useMemo(() => debounce((v) => setSearch(v), 150), []);
   function onSearchChange(e) { setSearchInput(e.target.value); debouncedSetSearch(e.target.value); }
 
