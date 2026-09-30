@@ -79,6 +79,7 @@ function GrnInner() {
         {!grns.length ? (
           <div className="empty-state"><h3>No goods received yet</h3><p className="hint">Receive a Purchase Order to create one.</p></div>
         ) : (
+          <>
           <div className="table-wrap"><table>
             <thead><tr><th>GRN #</th><th>Supplier</th><th>PO #</th><th>Received</th><th className="num">Total</th><th>Invoiced</th><th></th></tr></thead>
             <tbody>
@@ -106,6 +107,7 @@ function GrnInner() {
               </button>
             )}
           </div>
+          </>
         )}
       </div>
       {viewing && <ViewGrnModal g={viewing} onClose={() => setViewing(null)} />}
