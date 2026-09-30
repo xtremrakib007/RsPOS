@@ -33,6 +33,7 @@ const CURRENCIES = [...new Set(COUNTRY_OPTIONS.map((p) => p.currency))];
 function CompanyTab({ company, setCompany, isOwner }) {
   const toast = useToast();
   const { session } = useSession();
+  const profile = marketFor(country);
   const [name, setName] = useState(company.name || "");
   const [country, setCountry] = useState(company.country || "MY");
   const [reg, setReg] = useState(company.registrationNo || "");
