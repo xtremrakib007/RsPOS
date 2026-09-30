@@ -526,7 +526,18 @@ service cloud.firestore {
             'closingCountedAmount', 'closingBreakdown',
             'expectedAmount', 'variance', 'closedAt', 'closedByName',
             'approvedByName', 'approvedAt', 'updatedAt', 'updatedBy'
-          ]);
+          ]) &&
+          // Keep the close record internally consistent even if a modified
+          // client bypasses the UI calculation. These values are still
+          // client-derived (see the note below), but the stored variance
+          // cannot disagree with the stored counted/expected amounts.
+          (request.resource.data.status == 'open' ||
+            (request.resource.data.get('closingCountedAmount', 0) is number &&
+             request.resource.data.get('expectedAmount', 0) is number &&
+             request.resource.data.get('variance', 0) is number &&
+             request.resource.data.get('closingCountedAmount', 0) -
+               request.resource.data.get('expectedAmount', 0) ==
+               request.resource.data.get('variance', 0)));
         allow delete: if false;
       }
 
