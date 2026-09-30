@@ -1096,11 +1096,12 @@ function CustomersInner() {
 
   return (
     <Shell title="Customers">
-      <div className="content">
+      <div className="content customers-screen">
+        <div className="page-hero compact-hero"><div><div className="eyebrow">Customer management</div><h1>Customers</h1><p>Manage relationships, credit, loyalty and customer records.</p></div><div className="toolbar-actions"><button className="btn" type="button" onClick={() => setShowGroups(true)}>Groups</button><button className="btn btn-primary" type="button" onClick={() => setEditing(null)}>+ Add customer</button></div></div>
         <KpiBar customers={customers} />
-        <div className="card">
+        <div className="card customer-directory">
           <div className="toolbar">
-            <h2 style={{ margin: 0 }}>Customers</h2>
+            <div><h2 style={{ margin: 0 }}>Customer directory</h2><p className="hint">Search, filter and manage your customer base.</p></div>
             <div className="spacer"></div>
             <input ref={listSearchRef} className="search-input" placeholder="Search or scan QR/barcode…" value={searchInput} onChange={onSearchChange} />
             <button className="btn" type="button" title="Scan a customer's QR/barcode with the camera" onClick={() => setShowListScanner(true)}>&#128247; Scan</button>
@@ -1108,9 +1109,7 @@ function CustomersInner() {
               <option value="all">All groups</option>
               {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
-            <button className="btn" type="button" onClick={() => setShowGroups(true)}>Groups</button>
             <button className="btn" type="button" onClick={() => setShowImport(true)}>Import CSV/Excel</button>
-            <button className="btn btn-primary" type="button" onClick={() => setEditing(null)}>Add customer</button>
           </div>
 
           <FilterPills state={filters} setState={setFilters} />
