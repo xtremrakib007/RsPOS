@@ -138,8 +138,17 @@ function NotificationsInner() {
   }, [ctx.branches, session?.branchId]);
   const multi = ctx.branches.length > 1;
   const [batches, setBatches] = useState([]);
+  const [batchProducts, setBatchProducts] = useState([]);
   useEffect(() => TenantDB.watchDocs("stockBatches", [TenantDB.orderBy("createdAt", "desc"), TenantDB.limit(500)], setBatches), []);
-  const expiring = ctx.homeId ? expiryAlerts(estimateBatches(batches, products, ctx.homeId, 30)) : [];
+  useEffect(() => {
+    let cancelled = false;
+    const ids = [...new Set(batches.map((b) => b.productId).filter(Boolean))];
+    Promise.all(ids.map((id) => TenantDB.getDocById("products", id).catch(() => null))).then((rows) => {
+      if (!cancelled) setBatchProducts(rows.filter(Boolean));
+    });
+    return () => { cancelled = true; };
+  }, [batches]);
+  const expiring = ctx.homeId ? expiryAlerts(estimateBatches(batches, batchProducts, ctx.homeId, 30)) : [];
 
   return (
     <Shell title="Notifications">
