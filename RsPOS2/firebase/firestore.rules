@@ -533,9 +533,11 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
-        allow update: if isOwnerOrManager(companyId) && preservesAuditFields() &&
-          onlyTouches(['category', 'amount', 'paymentMethod', 'note', 'updatedAt', 'updatedBy']);
-        allow delete: if isOwnerOrManager(companyId);
+        // Petty-cash expenses also have an append-only ledger entry; editing or
+        // deleting the parent expense would leave that ledger out of sync.
+        allow update: if isOwnerOrManager(companyId) && resource.data.get('paymentMethod', 'cash') != 'pettyCash' &&
+          preservesAuditFields() && onlyTouches(['category', 'amount', 'paymentMethod', 'note', 'updatedAt', 'updatedBy']);
+        allow delete: if isOwnerOrManager(companyId) && resource.data.get('paymentMethod', 'cash') != 'pettyCash';
       }
 
       match /purchaseOrders/{poId} {
