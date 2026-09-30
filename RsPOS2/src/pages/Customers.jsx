@@ -355,32 +355,63 @@ const GENDERS = ["", "Male", "Female", "Other"];
 const MARITAL_STATUSES = ["", "Single", "Married", "Divorced", "Widowed"];
 const PAYMENT_PREFS = ["", "Cash", "Card", "E-wallet", "Credit"];
 
-function PriceOverridesEditor({ overrides, setOverrides, products }) {
+function PriceOverridesEditor({ overrides, setOverrides }) {
   const [search, setSearch] = useState("");
   const [hits, setHits] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [productMap, setProductMap] = useState({});
+  const searchRequest = React.useRef(0);
 
-  function onSearchChange(e) {
+  // Load only products already referenced by this customer's negotiated prices.
+  // This preserves existing overrides without loading the entire product catalog.
+  React.useEffect(() => {
+    let cancelled = false;
+    const ids = Object.keys(overrides || {});
+    if (!ids.length) { setProductMap({}); return undefined; }
+    Promise.all(ids.map((id) => TenantDB.getDocById("products", id).catch(() => null))).then((rows) => {
+      if (cancelled) return;
+      setProductMap((current) => {
+        const next = { ...current };
+        rows.forEach((p) => { if (p) next[p.id] = p; });
+        return next;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [overrides]);
+
+  async function onSearchChange(e) {
     const term = e.target.value;
     setSearch(term);
     if (!term.trim()) { setHits([]); setShowDropdown(false); return; }
-    const t = term.trim().toLowerCase();
-    setHits(products.filter((p) => !overrides[p.id] && (p.name.toLowerCase().includes(t) || (p.sku || "").toLowerCase().includes(t))).slice(0, 6));
+    const requestId = ++searchRequest.current;
     setShowDropdown(true);
+    try {
+      const [nameHits, skuHits] = await Promise.all([
+        TenantDB.prefixLookup("products", "name", term.trim(), 10),
+        TenantDB.prefixLookup("products", "sku", term.trim(), 10),
+      ]);
+      if (requestId !== searchRequest.current) return;
+      const merged = new Map([...nameHits, ...skuHits].map((p) => [p.id, p]));
+      setHits(Array.from(merged.values()).filter((p) => !overrides[p.id]).slice(0, 6));
+    } catch {
+      if (requestId === searchRequest.current) setHits([]);
+    }
   }
 
   function addOverride(p) {
+    setProductMap((m) => ({ ...m, [p.id]: p }));
     setOverrides((o) => ({ ...o, [p.id]: Number(p.price) }));
-    setSearch(""); setShowDropdown(false);
+    setSearch(""); setHits([]); setShowDropdown(false);
   }
   function setPrice(id, value) {
     setOverrides((o) => ({ ...o, [id]: value }));
   }
   function removeOverride(id) {
     setOverrides((o) => { const next = { ...o }; delete next[id]; return next; });
+    setProductMap((m) => { const next = { ...m }; delete next[id]; return next; });
   }
 
-  const rows = Object.keys(overrides || {}).map((id) => ({ id, product: products.find((p) => p.id === id) })).filter((r) => r.product);
+  const rows = Object.keys(overrides || {}).map((id) => ({ id, product: productMap[id] })).filter((r) => r.product);
 
   return (
     <div>
@@ -666,7 +697,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, groupsHas
           </select>
         </div>
       </div>
-      <PriceOverridesEditor overrides={negotiatedPrices} setOverrides={setNegotiatedPrices} products={products} />
+      <PriceOverridesEditor overrides={negotiatedPrices} setOverrides={setNegotiatedPrices} />>
 
       <h3 style={{ marginTop: 16 }}>Identification &amp; contact</h3>
       <div className="field-row" style={{ alignItems: "flex-end" }}>
@@ -904,8 +935,6 @@ function CustomersInner() {
   const [branchesCursor, setBranchesCursor] = useState(null);
   const [branchesHasMore, setBranchesHasMore] = useState(false);
   const [loadingMoreBranches, setLoadingMoreBranches] = useState(false);
-  const [products, setProducts] = useState([]);
-  const [productsLoaded, setProductsLoaded] = useState(false);
   const [filters, setFilters] = useState({ type: "all", groupId: "all", creditOnly: false, activeState: "active" });
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -1137,7 +1166,7 @@ function CustomersInner() {
         </div>
       </div>
 
-      {editing !== undefined && <CustomerEditor cust={editing} customers={customers} groups={groups} branches={branches} products={products} groupsHasMore={groupsHasMore} branchesHasMore={branchesHasMore} onLoadMoreGroups={loadMoreGroups} onLoadMoreBranches={loadMoreBranches} onClose={() => setEditing(undefined)} />}
+      {editing !== undefined && <CustomerEditor cust={editing} customers={customers} groups={groups} branches={branches} groupsHasMore={groupsHasMore} branchesHasMore={branchesHasMore} onLoadMoreGroups={loadMoreGroups} onLoadMoreBranches={loadMoreBranches} onClose={() => setEditing(undefined)} />}
       {showGroups && <GroupsModal groups={groups} setGroups={setGroups} customers={customers} isOwnerMgr={["owner", "manager"].includes(session?.role)} onClose={() => setShowGroups(false)} />}
       {showImport && <ImportModal groups={groups} customers={customers} onClose={() => setShowImport(false)} />}
       {showChangeGroup && <ChangeGroupModal rows={selectedCustomers} groups={groups} onClose={() => { setShowChangeGroup(false); setSelected(new Set()); }} />}
