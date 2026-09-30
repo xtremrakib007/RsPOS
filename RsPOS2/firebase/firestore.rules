@@ -557,7 +557,7 @@ service cloud.firestore {
       match /supplierInvoices/{invoiceId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
-        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']);
+        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']) && preservesAuditFields() && onlyTouches(['status', 'updatedAt', 'updatedBy']);
         allow delete: if isOwnerOrManager(companyId);
       }
 
