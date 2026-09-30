@@ -697,7 +697,7 @@ function CustomerEditor({ cust, customers, groups, branches, products, groupsHas
           </select>
         </div>
       </div>
-      <PriceOverridesEditor overrides={negotiatedPrices} setOverrides={setNegotiatedPrices} />>
+      <PriceOverridesEditor overrides={negotiatedPrices} setOverrides={setNegotiatedPrices} />
 
       <h3 style={{ marginTop: 16 }}>Identification &amp; contact</h3>
       <div className="field-row" style={{ alignItems: "flex-end" }}>
