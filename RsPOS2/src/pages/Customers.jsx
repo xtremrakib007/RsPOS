@@ -1176,6 +1176,7 @@ function CustomersInner() {
   );
 }
 
+export default function Customers() {
   return (
     <RequireAuth roles={["owner", "manager", "supervisor", "cashier", "sales_rep"]} page="customers">
       <CustomersInner />
