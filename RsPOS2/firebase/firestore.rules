@@ -402,7 +402,8 @@ service cloud.firestore {
         // Cashiers and delivery drivers may only move a home delivery along
         // (assign driver, out / delivered / not delivered) — the `delivery`
         // map and nothing else, and only on a sale that already is a delivery.
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']) ||
+        allow update: if (hasRole(companyId, ['owner', 'manager', 'supervisor']) &&
+            onlyTouches(['status', 'refundedAt', 'refundedBy'])) ||
           (hasRole(companyId, ['cashier', 'delivery_driver']) &&
             resource.data.get('delivery', null) != null &&
             request.resource.data.delivery is map &&
