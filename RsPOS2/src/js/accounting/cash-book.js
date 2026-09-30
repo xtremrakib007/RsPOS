@@ -35,8 +35,23 @@ function dateRange() {
 
 function tsOf(v) { return v?.toMillis ? v.toMillis() : +new Date(v || 0); }
 
+const MAX_RANGE_DAYS = 366;
+
 async function load() {
   const { fromDate, toDate } = dateRange();
+  if (toDate < fromDate) {
+    summaryEl.innerHTML = '<div class="empty-state"><h3>Invalid date range</h3><p>Choose an end date on or after the start date.</p></div>';
+    bodyEl.innerHTML = '';
+    currentRows = [];
+    return;
+  }
+  const rangeDays = Math.floor((toDate.getTime() - fromDate.getTime()) / 86400000) + 1;
+  if (rangeDays > MAX_RANGE_DAYS) {
+    summaryEl.innerHTML = '<div class="empty-state"><h3>Date range is too large</h3><p>Cash Book is limited to ' + MAX_RANGE_DAYS + ' days per view to control Firestore reads. Narrow the date range and try again.</p></div>';
+    bodyEl.innerHTML = '';
+    currentRows = [];
+    return;
+  }
 
   const [sales, expenses, payments, pettyTx] = await Promise.all([
     TenantDB.listDocs("sales", [TenantDB.where("createdAt", ">=", fromDate), TenantDB.where("createdAt", "<=", toDate)]),
