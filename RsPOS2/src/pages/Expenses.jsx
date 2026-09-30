@@ -215,8 +215,10 @@ function ExpensesInner() {
                   <td><span className="badge badge-muted">{methodLabel(e.paymentMethod)}</span></td>
                   <td className="num money">{fmtMoney(e.amount)}</td>
                   {canEdit && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <button className="btn btn-sm" type="button" onClick={() => setEditing(e)}>Edit</button>{" "}
-                    <button className="btn btn-sm btn-ghost" type="button" onClick={() => del(e)}>Delete</button>
+                    {e.paymentMethod !== "pettyCash" && <>
+                      <button className="btn btn-sm" type="button" onClick={() => setEditing(e)}>Edit</button>{" "}
+                      <button className="btn btn-sm btn-ghost" type="button" onClick={() => del(e)}>Delete</button>
+                    </>}
                   </td>}
                 </tr>
               ))}
