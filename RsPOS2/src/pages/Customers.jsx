@@ -448,7 +448,7 @@ function PriceOverridesEditor({ overrides, setOverrides }) {
   );
 }
 
-function CustomerEditor({ cust, customers, groups, branches, products, groupsHasMore, branchesHasMore, onLoadMoreGroups, onLoadMoreBranches, onClose }) {
+function CustomerEditor({ cust, customers, groups, branches, groupsHasMore, branchesHasMore, onLoadMoreGroups, onLoadMoreBranches, onClose }) {
   const toast = useToast();
   const { session } = useSession();
   const isNew = !cust;
@@ -1020,11 +1020,6 @@ function CustomersInner() {
     finally { setLoadingMoreBranches(false); }
   }
   useEffect(() => {
-    if (editing === undefined || productsLoaded) return;
-    TenantDB.listDocs("products", [TenantDB.orderBy("name")])
-      .then((rows) => { setProducts(rows); setProductsLoaded(true); })
-      .catch(() => setProducts([]));
-  }, [editing, productsLoaded]);
 
   const debouncedSetSearch = useMemo(() => debounce((v) => setSearch(v), 150), []);
   function onSearchChange(e) { setSearchInput(e.target.value); debouncedSetSearch(e.target.value); }
