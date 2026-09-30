@@ -386,3 +386,58 @@ button, input, select, textarea { min-width: 0; }
 }
 .auth-shell, .auth-page { min-height: 100dvh; }
 .shell { min-height: 100dvh; } .sidebar { height: 100dvh; }
+
+/* ========================================================================== 
+   RsPOS Modern UI layer — visual-only overrides. Business logic and markup
+   remain unchanged so pagination, security and existing POS workflows are
+   preserved while every screen gets a consistent enterprise visual system.
+   ========================================================================== */
+body { background: #f5f7f9; letter-spacing: -0.005em; }
+h1,h2,h3 { letter-spacing: -0.025em; }
+.shell { grid-template-columns: var(--sidebar-w) minmax(0,1fr); background: var(--paper); }
+.sidebar { background: linear-gradient(180deg,#0b241e 0%,#081a16 100%); border-right: 1px solid rgba(255,255,255,.06); padding: 20px 14px; box-shadow: 8px 0 28px rgba(9,30,25,.08); }
+.sidebar-brand { padding: 4px 10px 22px; gap: 11px; }
+.sidebar-brand .mark { width: 34px; height: 34px; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+.sidebar-brand .name { font-family: var(--font-body); font-weight: 700; font-size: 16px; letter-spacing: -.02em; }
+.sidebar-brand .tag { color: #87a79f; }
+.nav-group { margin-top: 18px; color: #72928a; font-weight: 700; }
+.nav-link { min-height: 40px; padding: 9px 12px; border-radius: 10px; color: #c9d9d5; font-weight: 500; }
+.nav-link:hover { background: rgba(255,255,255,.07); color: #fff; }
+.nav-link.active { background: linear-gradient(135deg,#0c8a70,#08705d); color: #fff; box-shadow: 0 5px 14px rgba(8,127,104,.24); }
+.nav-link .ico { width: 20px; font-size: 15px; }
+.main { background: var(--paper); }
+.topbar { min-height: 62px; padding: 10px 26px; background: rgba(255,255,255,.94); border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 rgba(15,23,42,.02); backdrop-filter: blur(12px); }
+.topbar-title { font-family: var(--font-body); font-weight: 700; font-size: 17px; }
+.content { padding: 26px; }
+.card { border: 1px solid #e7ebef; border-radius: var(--radius-lg); padding: 20px; box-shadow: var(--shadow); }
+.card + .card { margin-top: 18px; }
+.stat { padding: 20px; position: relative; overflow: hidden; }
+.stat::after { content: ""; position:absolute; width:90px; height:90px; right:-34px; top:-34px; border-radius:50%; background:var(--teal-tint); opacity:.75; }
+.stat-label { font-weight: 700; letter-spacing: .06em; }
+.stat-value { font-size: 27px; position: relative; z-index: 1; }
+.stat-sub { margin-top: 5px; }
+.btn, .btn-primary, .btn-sm, button:not(.icon-btn):not(.pill):not(.tab):not(.nav-link) { min-height: 38px; border-radius: 9px; border-color: #dce3e8; font-weight: 600; box-shadow: 0 1px 1px rgba(15,23,42,.03); transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.btn:hover, .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(15,23,42,.08); }
+.btn-primary { background: linear-gradient(135deg,#0a876e,#06705c); border-color:#087762; box-shadow: 0 5px 14px rgba(8,127,104,.16); }
+.btn-danger { box-shadow: none; }
+input, select, textarea { min-height: 40px; border-radius: 9px; border-color: #dce3e8; box-shadow: 0 1px 1px rgba(15,23,42,.02); }
+input:focus, select:focus, textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(8,127,104,.12); }
+label { font-weight: 600; color: #536172; }
+table { font-size: 13px; }
+th { background: #f8fafb; padding: 11px 12px; font-weight: 700; color:#667382; border-bottom:1px solid #e3e8ed; }
+td { padding: 11px 12px; border-bottom-color:#edf0f3; }
+tbody tr:hover { background:#fafcfd; }
+.badge { padding: 4px 9px; }
+.toolbar { gap: 9px; margin-bottom: 16px; }
+.sync-strip { box-shadow: 0 2px 8px rgba(8,127,104,.06); }
+.bulk-bar { border-radius: 10px; box-shadow: 0 4px 12px rgba(8,127,104,.06); }
+.search-dropdown { border-radius: 12px; box-shadow: 0 16px 36px rgba(15,23,42,.12); }
+.product-tile { border-color:#e3e8ed; border-radius:12px; padding:14px; box-shadow:0 2px 8px rgba(15,23,42,.035); transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.product-tile:hover { transform: translateY(-2px); box-shadow:0 8px 20px rgba(15,23,42,.08); }
+.cart-line { padding: 10px 0; }
+.modal-backdrop { background: rgba(8,20,17,.56); backdrop-filter: blur(3px); }
+.modal { border:1px solid rgba(255,255,255,.7); border-radius:16px; box-shadow:0 24px 70px rgba(0,0,0,.22); }
+.empty-state { padding: 60px 20px; }
+.toast { border-radius: 10px; box-shadow:0 12px 28px rgba(15,23,42,.18); }
+@media (max-width: 900px) { .topbar { padding: 9px 16px; } .content { padding:16px; } .sidebar { box-shadow: 12px 0 36px rgba(0,0,0,.18); } }
+@media (max-width: 600px) { .content { padding:11px; } .card { padding:14px; border-radius:13px; } .stat { padding:16px; } .stat-value { font-size:24px; } }
