@@ -781,9 +781,9 @@ function InventoryInner() {
 
   return (
     <Shell title="Inventory">
-      <div className="content">
-        <h1>Inventory</h1>
-        <div className="tabs" style={{ marginBottom: 14 }}>
+      <div className="content inventory-screen">
+        <div className="page-hero compact-hero"><div><div className="eyebrow">Stock control</div><h1>Inventory</h1><p>Monitor stock, perform counts, manage batches and move inventory between branches.</p></div></div>
+        <div className="tabs inventory-tabs" style={{ marginBottom: 14 }}>
           {TABS.map(([key, label]) => (
             <button key={key} type="button" className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>{label}</button>
           ))}
