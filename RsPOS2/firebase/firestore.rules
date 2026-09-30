@@ -537,7 +537,15 @@ service cloud.firestore {
 
       match /purchaseOrders/{poId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor', 'viewer']);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper']) && stampedOnCreate(companyId);
+        // Once created, a PO is immutable except for the receive lifecycle.
+        // receiveOrder() only stamps these fields after atomically restocking
+        // the products and creating the GRN, so a modified client cannot
+        // rewrite supplier, lines, totals, or branch details after creation.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper']) &&
+          preservesAuditFields() &&
+          onlyTouches(['status', 'receivedAt', 'receivedBy']);
+        allow delete: if false;
       }
 
       // Goods Received Note — written by purchase-orders.js's receiveOrder()
