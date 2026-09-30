@@ -581,13 +581,12 @@ function ProductsInner() {
 
   return (
     <Shell title="Products">
-      <div className="content">
-        <div className="toolbar">
+      <div className="content products-screen">
+        <div className="page-hero compact-hero"><div><div className="eyebrow">Catalog management</div><h1>Products</h1><p>Manage your catalog, pricing, stock and variants.</p></div><div className="toolbar-actions"><button className="btn" type="button" onClick={() => setShowImport(true)}>Import</button><button className="btn btn-primary" type="button" onClick={() => setEditing(null)}>+ Add product</button></div></div>
+        <div className="toolbar products-toolbar">
           <h1 style={{ margin: 0 }}>Products</h1>
           <div className="spacer"></div>
           <input className="search-input" id="product-search" placeholder="Search product name (prefix)…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <button className="btn" type="button" onClick={() => setShowImport(true)}>Import</button>
-          <button className="btn btn-primary" type="button" onClick={() => setEditing(null)}>+ Add product</button>
         </div>
         {loadingPage ? (
           <div className="empty-state"><h3>Loading products…</h3></div>
