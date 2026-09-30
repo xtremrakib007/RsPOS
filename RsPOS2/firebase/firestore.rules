@@ -233,7 +233,18 @@ service cloud.firestore {
       // it came in as.
       match /stockBatches/{batchId} {
         allow read: if isMember(companyId);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        // Once received, only the cumulative write-off marker may change.
+        // This prevents a modified client from rewriting product/branch,
+        // received quantity, expiry or cost while retaining the normal
+        // Inventory > Write off workflow.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+          preservesAuditFields() &&
+          onlyTouches(['writtenOff', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.get('writtenOff', 0) is number &&
+          request.resource.data.get('writtenOff', 0) >= resource.data.get('writtenOff', 0) &&
+          request.resource.data.get('writtenOff', 0) <= resource.data.get('qtyReceived', 0);
+        allow delete: if false;
       }
 
       // Individually tracked serial numbers (PRD "Inventory: Serial number
@@ -242,7 +253,14 @@ service cloud.firestore {
       // note) — a serial's status is set manually here for now.
       match /productSerials/{serialId} {
         allow read: if isMember(companyId);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        // The current UI only changes lifecycle status. Serial identity,
+        // product linkage and creation audit data stay immutable.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+          preservesAuditFields() &&
+          onlyTouches(['status', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.status in ['in_stock', 'sold', 'damaged'];
+        allow delete: if false;
       }
 
       // Branch-to-branch stock transfer log (PRD "Inventory: Stock
