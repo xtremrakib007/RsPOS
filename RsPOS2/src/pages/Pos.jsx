@@ -549,7 +549,6 @@ function PosInner() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [term]);
 
-  const combinedHits = useMemo(() => lookupHits, [lookupHits]);
 
   // Enter submits a scan the same way a USB/Bluetooth wedge does (fast
   // typing ending in Enter). This used to ALWAYS treat the field as a
