@@ -183,8 +183,9 @@ export function Shell({ title, children }) {
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
-          <div><div className="name">RsPos</div><div className="tag">Smart POS</div></div>
+          <div><div className="name">RsPos</div><div className="tag">Retail operating system</div></div>
         </div>
+        <div className="sidebar-company"><span className="sidebar-company-dot"></span><span>{session?.companyName || "Your business"}</span></div>
         {sections.map((s) => (
           <React.Fragment key={s.label}>
             <div className="nav-group">{t(s.label)}</div>
@@ -204,7 +205,7 @@ export function Shell({ title, children }) {
       <div className="main">
         <div className="topbar" style={topbarStyle}>
           <button className="menu-toggle" type="button" aria-label="Menu" onClick={() => setSidebarOpen((v) => !v)}>&#9776;</button>
-          <div className="topbar-title">{t(title || "")}</div>
+          <div className="topbar-heading"><div className="topbar-title">{t(title || "")}</div><div className="topbar-context">{session?.branchName || "Main workspace"}</div></div>
           <div className="topbar-right">
             <SyncStrip />
             <div className="topbar-user" title={`${session ? (session.name || session.email) : ""} · ${ROLE_LABELS[role] || role || ""} · ${session?.branchName || "No branch"}`}>
