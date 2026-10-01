@@ -605,3 +605,109 @@ tbody tr:hover { background: #f8faff; }
   .topbar { min-height: 56px; padding: 8px 10px; }
   .btn, .btn-primary, .btn-sm { min-height: 40px; }
 }
+
+/* ================================================================
+   RsPos Web — second visual pass
+   Deliberately visible redesign: executive dashboard + compact SaaS shell.
+   Visual only; no route, data, Firebase or hardware behavior is changed.
+   ================================================================ */
+body { background: #f1f5f9; }
+.shell { grid-template-columns: 260px minmax(0,1fr); }
+.sidebar {
+  background: #0b1220 !important;
+  border-right: 0 !important;
+  padding: 18px 12px !important;
+  box-shadow: 10px 0 35px rgba(15,23,42,.12);
+}
+.sidebar-brand {
+  margin: 0 4px 14px !important;
+  padding: 10px 10px 18px !important;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.sidebar-brand .mark {
+  width: 40px !important; height: 40px !important; border-radius: 12px !important;
+  background: linear-gradient(135deg,#3b82f6,#1d4ed8) !important;
+  box-shadow: 0 8px 22px rgba(37,99,235,.35) !important;
+}
+.sidebar-brand .name { color:#fff !important; font-size:18px !important; font-weight:800 !important; }
+.sidebar-brand .tag { color:#94a3b8 !important; }
+.nav-group {
+  color:#64748b !important; font-size:10px !important; font-weight:800 !important;
+  margin-top:16px !important; padding-left:12px !important;
+}
+.nav-link {
+  color:#b8c4d6 !important; min-height:40px; border-radius:9px !important;
+  padding:9px 12px !important; margin:1px 0;
+}
+.nav-link:hover { background:rgba(255,255,255,.07) !important; color:#fff !important; }
+.nav-link.active {
+  color:#fff !important; background:linear-gradient(90deg,#2563eb,#3b82f6) !important;
+  box-shadow:0 6px 16px rgba(37,99,235,.25) !important;
+}
+.nav-link .ico { color:inherit !important; }
+.nav-lang { color:#b8c4d6; }
+.main { background:#f1f5f9; }
+.topbar {
+  height:68px; padding:10px 26px !important; background:rgba(255,255,255,.96) !important;
+  border-bottom:1px solid #e2e8f0 !important; box-shadow:0 2px 10px rgba(15,23,42,.04);
+}
+.topbar-title { color:#0f172a; font-size:18px !important; font-weight:800 !important; }
+.content { padding:28px !important; max-width:1600px; width:100%; margin:0 auto; }
+.content > h1 {
+  font-size:30px !important; line-height:1.2; margin-bottom:22px !important;
+  color:#0f172a !important; letter-spacing:-.04em !important;
+}
+.content > h1 span { color:#2563eb; }
+.grid-4 .stat {
+  min-height:132px; position:relative; overflow:hidden; border:1px solid #e2e8f0 !important;
+  border-radius:18px !important; padding:20px !important;
+  background:linear-gradient(145deg,#fff 0%,#f8fbff 100%) !important;
+  box-shadow:0 5px 20px rgba(15,23,42,.06) !important;
+}
+.grid-4 .stat::after {
+  content:""; position:absolute; width:86px; height:86px; border-radius:50%;
+  right:-28px; top:-30px; background:rgba(37,99,235,.07);
+}
+.grid-4 .stat-label { position:relative; z-index:1; color:#64748b !important; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; }
+.grid-4 .stat-value { position:relative; z-index:1; margin-top:9px; font-size:27px !important; font-weight:800; color:#0f172a !important; }
+.grid-4 .stat-sub { position:relative; z-index:1; color:#94a3b8; margin-top:7px; }
+.grid-2 .card {
+  border:1px solid #e2e8f0 !important; border-radius:18px !important;
+  background:#fff !important; box-shadow:0 5px 20px rgba(15,23,42,.05) !important;
+}
+.grid-2 .card h2 { color:#172033 !important; font-size:17px !important; margin-bottom:14px !important; }
+.pill-row .btn {
+  border-radius:10px !important; border-color:#dbe3ef !important; background:#f8fafc !important;
+  color:#1d4ed8 !important; font-weight:700;
+}
+.pill-row .btn:hover { background:#eff6ff !important; border-color:#93c5fd !important; }
+.sub-banner { margin:10px 26px 0; border-radius:12px; }
+.sync-strip { border:1px solid #bfdbfe !important; background:#eff6ff !important; color:#1d4ed8 !important; }
+.topbar-user-name { font-weight:650; color:#334155; }
+.badge-muted { background:#eef2ff !important; color:#4338ca !important; border-radius:999px; padding:4px 8px; }
+.modal { border-radius:20px !important; }
+.auth-page { background:#eef3fa; }
+.auth-visual {
+  background: radial-gradient(circle at 20% 20%,rgba(59,130,246,.42),transparent 34%),
+              linear-gradient(145deg,#071226 0%,#102a5a 55%,#1744a0 100%) !important;
+}
+.auth-visual-top { background:rgba(255,255,255,.09) !important; }
+.auth-form-pane { background:#f1f5f9 !important; }
+.auth-form-card {
+  background:#fff; padding:34px; border-radius:22px;
+  box-shadow:0 18px 55px rgba(15,23,42,.10); border:1px solid #e2e8f0;
+}
+@media (max-width:900px) {
+  .shell { grid-template-columns:1fr; }
+  .content { padding:18px !important; }
+  .topbar { height:60px; padding:8px 14px !important; }
+  .content > h1 { font-size:24px !important; }
+  .grid-4 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sub-banner { margin:8px 14px 0; }
+}
+@media (max-width:600px) {
+  .content { padding:12px !important; }
+  .grid-4 { grid-template-columns:1fr; }
+  .grid-4 .stat { min-height:112px; }
+  .content > h1 { font-size:22px !important; margin-bottom:15px !important; }
+}
