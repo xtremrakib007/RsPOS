@@ -33,7 +33,7 @@ import com.rspos.pos.viewmodel.PosViewModel
   bottomBar={PosTotalsBar(state.grossSubtotal,state.lineDiscountsTotal+state.cartDiscountAmount,{showDiscountDialog=true},{showHoldDialog=true},{showPaymentSheet=true},state.cartItems.isNotEmpty()&&!state.checkoutInProgress)}
  ){padding->
   Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=12.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surface,elevation=1.dp){
+   Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surface,tonalElevation=1.dp){
     Column(Modifier.padding(12.dp)){ProductSearchBar(state.searchQuery,state.searchResults,state.isSearching,viewModel::onSearchQueryChanged,{viewModel.addToCart(it)},onOpenCameraScanner,onOpenBluetoothPicker)}
    }
    Surface(Modifier.fillMaxWidth().weight(1f),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surface){
