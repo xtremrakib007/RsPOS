@@ -61,7 +61,7 @@ import com.rspos.pos.viewmodel.PosViewModel
    IconButton(onClick={onQuantityChange((item.quantity-1).coerceAtLeast(0.0))}){Icon(Icons.Default.Remove,"Decrease quantity")}
    Text(item.quantity.toString(),style=MaterialTheme.typography.labelLarge)
    IconButton(onClick={onQuantityChange(item.quantity+1)}){Icon(Icons.Default.Add,"Increase quantity")}
-   IconButton(onClick={onLineDiscount(null)}){Icon(Icons.Default.Sell,"Discount")}
+   IconButton(onClick={showLineDiscount=true}){Icon(Icons.Default.Sell,"Discount")}
    IconButton(onClick=onRemove){Icon(Icons.Default.DeleteOutline,"Remove")}
   }
  }
