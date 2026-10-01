@@ -2,8 +2,6 @@ package com.rspos.core.theme
 
 import androidx.compose.ui.graphics.Color
 
-// RsPOS visual system: calm navy foundation, electric blue action color,
-// warm surfaces and clear semantic status colors.
 val PosPrimary = Color(0xFF2457D6)
 val PosOnPrimary = Color(0xFFFFFFFF)
 val PosPrimaryContainer = Color(0xFFDCE6FF)
