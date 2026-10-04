@@ -1,3 +1,7 @@
+// Fonts ship with the app (no CDN): they load offline and look the same on every till.
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/600.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
