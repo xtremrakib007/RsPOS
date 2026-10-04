@@ -807,7 +807,7 @@ function PosInner() {
           <div className="ps-search-wrap">
             <input
               ref={searchRef}
-              className="mono"
+              className="ps-search-input"
               placeholder={t("Enter ITEM CODE or Scan Product")}
               autoComplete="off"
               onChange={(e) => debouncedRenderDropdown(e.target.value.trim())}

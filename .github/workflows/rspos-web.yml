@@ -42,9 +42,30 @@ jobs:
       - name: Install dependencies
         run: npm ci
         working-directory: RsPOS2
+      - name: Check the Firebase web settings are set
+        # Without them the build "succeeds" but the deployed site only shows
+        # "RsPos couldn't start" (missing Firebase config).
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+        run: |
+          if [ -z "$VITE_FIREBASE_API_KEY" ] || [ -z "$VITE_FIREBASE_PROJECT_ID" ]; then
+            echo "::error::Add the VITE_FIREBASE_* repository secrets (Settings -> Secrets and variables -> Actions) before deploying."
+            exit 1
+          fi
       - name: Build web app
         run: npm run build
         working-directory: RsPOS2
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_QZ_CERTIFICATE: ${{ secrets.VITE_QZ_CERTIFICATE }}
+          VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
       - name: Deploy to Firebase Hosting
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
@@ -63,7 +84,7 @@ jobs:
         shard:
           - sales round units quick approvals partial
           - qrall rnote einv stocktake lang rules-test rules-sub mathtest
-          - b12 b36 b7 c
+          - b12 b36 b7 c adjust
           - test hwui ble blesale offline emp po misc povariants branchstock
     name: tests (${{ matrix.shard }})
     defaults: { run: { working-directory: RsPOS2 } }

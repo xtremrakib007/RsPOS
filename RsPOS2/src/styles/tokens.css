@@ -1,26 +1,50 @@
-/* RsPos modern design system — shared by every web page. */
+/* ==========================================================================
+   RsPos — design tokens (v3)
+   Clean, light, professional: brand blue from the RsPOS logo, neutral slate
+   greys, white surfaces, soft shadows, one sans-serif family (Inter, bundled
+   with the app so it works offline) and IBM Plex Mono only for codes
+   (SKU, barcode, receipt numbers). Money uses Inter with tabular figures.
+
+   Older variable names (--teal…, --paper…, --ink…) are kept as the names
+   the whole app uses; only their values changed.
+   ========================================================================== */
 :root {
-  --ink: #172033;
-  --ink-soft: #667085;
-  --paper: #f5f7fb;
+  /* text */
+  --ink: #0f172a;
+  --ink-soft: #5b6678;
+  --ink-faint: #94a0b2;
+  /* surfaces */
+  --paper: #f4f6fa;
   --paper-raised: #ffffff;
-  --line: #e4e7ec;
-  --teal: #2457d6;
-  --teal-dark: #173ea6;
-  --teal-tint: #edf3ff;
-  --amber: #c98922;
-  --amber-tint: #fff7e6;
-  --red: #c43d4b;
-  --red-tint: #fff0f2;
-  --radius: 10px;
-  --radius-lg: 16px;
-  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.06);
-  --sidebar-w: 248px;
-  --night: #101828;
-  --night-2: #182230;
+  --paper-sunken: #eef1f6;
+  --line: #e2e7ef;
+  --line-strong: #cfd7e3;
+  /* brand / primary (logo blue) */
+  --teal: #1f5fdc;
+  --teal-dark: #1849ad;
+  --teal-tint: #ebf1ff;
+  /* status */
+  --green: #15803d;
+  --green-tint: #e7f6ec;
+  --amber: #b45309;
+  --amber-tint: #fdf3e1;
+  --red: #c42b2b;
+  --red-tint: #fdecec;
+
+  --radius: 8px;
+  --radius-lg: 12px;
+  --font-body: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --sidebar-w: 240px;
+  /* sign-in artwork backdrop */
+  --night: #0c1f1a;
+  --night-2: #142e26;
+
+  /* legacy aliases so any page still referencing the v1 token names keeps working */
   --bg: var(--paper);
   --surface: var(--paper-raised);
   --surface-2: var(--paper);
@@ -29,6 +53,6 @@
   --text-dim: var(--ink-soft);
   --accent: var(--teal);
   --danger: var(--red);
-  --success: #198754;
+  --success: var(--green);
   --font: var(--font-body);
 }

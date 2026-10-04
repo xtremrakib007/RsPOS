@@ -110,13 +110,16 @@ const G2 = q(`await get("sales/${G.id}")`);
 ok("staff issue an e-invoice for a business customer from Order History", G2.einvoiceStatus === "submitted" && G2.einvoiceBuyer?.tin === "C1234567890", `${G2.einvoiceStatus} ${G2.einvoiceError || ""}`);
 await m.locator(".icon-btn").first().click().catch(() => {});
 
-// ---- 5. Monthly consolidated e-invoice (previous month)
+// ---- 5. Monthly consolidated e-invoice (previous month, whatever today is)
+const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const CUR = ym(new Date());
+const PREV = ym(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15));
 const B = (await sell()).sale;
 const C = (await sell()).sale;
 const D = (await sell()).sale;
 const R = (await sell()).sale;   // requested but not issued → must stay out
 q(`(async () => {
-  const d = new Date("2026-08-15T04:00:00Z");
+  const d = new Date("${PREV}-15T04:00:00Z");
   await db.doc(\`companies/\${cid}/sales/${B.id}\`).update({ createdAt: d });
   await db.doc(\`companies/\${cid}/sales/${C.id}\`).update({ createdAt: d, refundedTotal: 10.2 });
   await db.doc(\`companies/\${cid}/sales/${D.id}\`).update({ createdAt: d, status: "refunded", refundedTotal: ${D.total} });
@@ -128,18 +131,18 @@ const expTotal = (B.total + C.total - 10.2).toFixed(2);
 ok("month preview: 2 receipts, refunds netted, fully refunded left out", /Receipts to consolidate\s*2/.test(body) && body.includes(expTotal) && /1 refunded in full/.test(body), body.match(/Receipts to consolidate[\s\S]{0,120}/)?.[0]);
 ok("outstanding customer request is flagged, not consolidated", /1 customer request\(s\) from this month/.test(body));
 await o.page.getByRole("button", { name: "Submit to LHDN" }).click(); await o.page.waitForTimeout(5000);
-const cons = q('await get("einvoiceConsolidations/2026-08")');
+const cons = q(`await get("einvoiceConsolidations/${PREV}")`);
 const after = q(`(async () => ({ b: (await get("sales/${B.id}")).einvoiceStatus, c: (await get("sales/${C.id}")).einvoiceStatus, d: (await get("sales/${D.id}")).einvoiceStatus, r: (await get("sales/${R.id}")).einvoiceStatus }))()`);
 ok("consolidated e-invoice submitted and receipts marked", cons?.status === "submitted" && cons.saleCount === 2 && after.b === "consolidated" && after.c === "consolidated" && after.d === "consolidated" && after.r === "requested", JSON.stringify({ s: cons?.status, n: cons?.saleCount, after }));
 const docs2 = await fake("/__docs");
-const consDoc = Object.values(docs2).find((d) => d.codeNumber === "CONS-202608-01");
+const consDoc = Object.values(docs2).find((d) => d.codeNumber === `CONS-${PREV.replace("-", "")}-01`);
 const inv = consDoc?.json.Invoice[0];
-ok("LHDN consolidated document: General Public, class 004, one line per receipt, maths valid", inv && inv.AccountingCustomerParty[0].Party[0].PartyIdentification[0].ID[0]._ === "EI00000000010" && inv.InvoiceLine.length === 2 && inv.InvoiceLine.every((l) => l.Item[0].CommodityClassification[0].ItemClassificationCode[0]._ === "004") && inv.InvoicePeriod[0].StartDate[0]._ === "2026-08-01" && inv.InvoicePeriod[0].EndDate[0]._ === "2026-08-31" && Math.abs(inv.LegalMonetaryTotal[0].PayableAmount[0]._ - Number(expTotal)) < 0.001, JSON.stringify(inv?.LegalMonetaryTotal));
+ok("LHDN consolidated document: General Public, class 004, one line per receipt, maths valid", inv && inv.AccountingCustomerParty[0].Party[0].PartyIdentification[0].ID[0]._ === "EI00000000010" && inv.InvoiceLine.length === 2 && inv.InvoiceLine.every((l) => l.Item[0].CommodityClassification[0].ItemClassificationCode[0]._ === "004") && inv.InvoicePeriod[0].StartDate[0]._ === `${PREV}-01` && inv.InvoicePeriod[0].EndDate[0]._ === `${PREV}-${String(new Date(Number(PREV.slice(0, 4)), Number(PREV.slice(5)), 0).getDate()).padStart(2, "0")}` && Math.abs(inv.LegalMonetaryTotal[0].PayableAmount[0]._ - Number(expTotal)) < 0.001, JSON.stringify(inv?.LegalMonetaryTotal));
 await o.page.getByRole("button", { name: "Check status with LHDN" }).click(); await o.page.waitForTimeout(3500);
-ok("status check marks the month validated", q('(await get("einvoiceConsolidations/2026-08")).status') === "validated");
+ok("status check marks the month validated", q(`(await get("einvoiceConsolidations/${PREV}")).status`) === "validated");
 await P.goto(`${BASE}/e-invoice?c=${B.companyId}&s=${B.id}&t=${B.einvoiceToken}`); await P.waitForTimeout(3000);
 ok("customer with a consolidated receipt is told it's already reported", /already been included in the shop's monthly e-Invoice/.test(await P.locator("body").innerText()));
-ok("current month can't be submitted yet", await (async () => { await o.page.locator("input[type=month]").fill("2026-09"); await o.page.waitForTimeout(2500); return /hasn't ended yet/.test(await o.page.locator("body").innerText()); })());
+ok("current month can't be submitted yet", await (async () => { await o.page.locator("input[type=month]").fill(CUR); await o.page.waitForTimeout(2500); return /hasn't ended yet/.test(await o.page.locator("body").innerText()); })());
 
 // ---- 6. LHDN rejects a consolidated document → receipts go back to pending
 const E = (await sell()).sale;

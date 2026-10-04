@@ -94,6 +94,15 @@ function LevelsTab({ products }) {
   const { branches, homeId, branchId, setBranchId, branchName } = React.useContext(StockCtx);
   const [search, setSearch] = useState("");
   const [adjusting, setAdjusting] = useState(null);
+  // Products → Edit → "Adjust stock" opens straight onto that product.
+  const [params, setParams] = useSearchParams();
+  const adjustId = params.get("adjust");
+  useEffect(() => {
+    if (!adjustId || !products.length) return;
+    const p = products.find((x) => x.id === adjustId);
+    if (p) setAdjusting(p);
+    setParams((prev) => { const n = new URLSearchParams(prev); n.delete("adjust"); return n; }, { replace: true });
+  }, [adjustId, products, setParams]);
   const term = search.toLowerCase().trim();
   const list = term ? products.filter((p) => p.name.toLowerCase().includes(term)) : products;
   const all = branchId === "all";
