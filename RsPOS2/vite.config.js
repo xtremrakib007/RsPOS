@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import fs from "node:fs";
+import path from "node:path";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 // Writes /precache-manifest.json — every file in the build — so the service
@@ -31,13 +33,16 @@ function obfuscateAppCode() {
     name: "rspos-obfuscate",
     apply: "build",
     enforce: "post",
-    // Runs on the finished files (after Rollup has filled in the hashed
-    // file names chunks import each other by) — obfuscating earlier would
-    // scramble those placeholders and the app couldn't load its own files.
-    generateBundle(_options, bundle) {
+    // Runs on the files as they are written, after Rollup has filled in the
+    // hashed file names and Vite has replaced its __VITE_PRELOAD__ markers
+    // with each lazy page's CSS/JS list. Obfuscating any earlier (e.g. in
+    // generateBundle, which can run before Vite's) hides those markers in
+    // the encoded string table: pages then load without their stylesheets
+    // (the POS screen lost its whole layout in production).
+    writeBundle(options, bundle) {
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== "chunk" || chunk.fileName.includes("vendor-")) continue;
-        chunk.code = JavaScriptObfuscator.obfuscate(chunk.code, {
+        const code = JavaScriptObfuscator.obfuscate(chunk.code, {
         compact: true,
         target: "browser",
         sourceMap: false,
@@ -57,6 +62,7 @@ function obfuscateAppCode() {
         unicodeEscapeSequence: false,
         numbersToExpressions: false,
       }).getObfuscatedCode();
+        fs.writeFileSync(path.join(options.dir, chunk.fileName), code);
       }
     },
   };
