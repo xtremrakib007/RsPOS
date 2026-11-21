@@ -85,7 +85,7 @@ jobs:
       matrix:
         shard:
           - sales round units quick approvals partial
-          - qrall rnote einv stocktake lang rules-test rules-sub mathtest
+          - qrall rnote einv stocktake lang rules-test rules-sub mathtest erplink
           - b12 b36 b7 c adjust
           - test hwui ble blesale offline emp po misc povariants branchstock
     name: tests (${{ matrix.shard }})
