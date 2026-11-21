@@ -14,16 +14,29 @@ Chrome with camera, USB, Bluetooth and printing exactly like the browser.
 - `https://<domain>/manifest.json` loads, and Lighthouse → PWA shows it installable.
 - A Google Play developer account (one-time USD 25) and a **privacy policy URL**: use `https://<domain>/privacy` (fill in your company details in `src/pages/Legal.jsx` first).
 
-## 2. Build the Android wrapper with Bubblewrap
-```bash
-npm i -g @bubblewrap/cli
-mkdir rspos-twa && cd rspos-twa
-bubblewrap init --manifest https://<domain>/manifest.json
-#   Application ID: com.rspos.pos     Display mode: standalone
-#   Orientation: any                  Status bar colour: #ffffff
-#   Signing key: let it create one, and BACK IT UP (with its passwords)
-bubblewrap build          # → app-release-bundle.aab (+ a test APK)
-```
+## 2. Build the Android app
+The wrapper is in this repository: `RsPOS2/android/`. It is a small Android
+project around Google's Android Browser Helper, the same thing Bubblewrap
+generates. The GitHub workflow **RsPOS Android app** builds it on every change
+to that folder, or by hand from Actions.
+
+1. **Signing key.** Create one once and **back it up** with its passwords;
+   Play updates need the same key.
+   `keytool -genkeypair -v -keystore rspos.jks -alias rspos -keyalg RSA -keysize 2048 -validity 10000`
+2. **Repository secrets** (Settings → Secrets and variables → Actions):
+   - `RSPOS_KEYSTORE_BASE64`: `base64 -w0 rspos.jks`
+   - `RSPOS_KEYSTORE_PASSWORD`
+   - `RSPOS_KEY_ALIAS` (`rspos`)
+   - `RSPOS_KEY_PASSWORD`
+3. **Variables** (optional):
+   - `RSPOS_HOST`: your POS address, e.g. `pos.yourshop.my`. The default is `rs-pos-sls.web.app`.
+   - `RSPOS_VERSION_NAME`, e.g. `1.0.1`. The version code is the build number.
+4. **Run the workflow.** A signed build of `main` makes a GitHub Release with
+   `RsPOS.apk` (install it directly) and `RsPOS.aab` (for Play). Without the
+   secrets you get a debug APK to try out.
+
+To build on a computer with the Android SDK: in `RsPOS2/android`, run
+`gradle assembleDebug -PrsposHost=pos.yourshop.my`.
 
 ## 3. Digital Asset Links (removes the browser address bar)
 1. Upload the `.aab` in Play Console → your app → Release → Testing → Internal testing.

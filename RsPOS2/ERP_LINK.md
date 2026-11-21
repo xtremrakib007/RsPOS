@@ -43,5 +43,9 @@ The ERP then writes `erpLinks/{companyId}` (its address and a shared secret;
 no rule lets a browser read it) and `companies/{id}.erpLinked`. Sales made
 before the link are not taken off the ERP's stock.
 
+The Android app (`RsPOS2/android/`, see PLAY_STORE.md) runs this same web
+POS, so it is linked too. The older Kotlin prototype in `app/` keeps its own
+data and is not.
+
 Tests: `tests/unit/erplink.cjs` here; `tests/rspos-link.test.js` in the ERP
 repository.
