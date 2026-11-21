@@ -10,6 +10,7 @@ import { useSearchParams } from "react-router-dom";
 import { RequireAuth } from "../components/RequireAuth.jsx";
 import { Shell } from "../components/Shell.jsx";
 import { useSession } from "../lib/session.jsx";
+import ErpLinkBanner from "../components/ErpLinkBanner.jsx";
 import { TenantDB } from "../lib/tenantDb.js";
 import { Modal, useToast, fmtDate, fmtMoney, downloadCsv } from "../lib/ui.jsx";
 import { db } from "../firebase.js";
@@ -589,6 +590,7 @@ function InventoryInner() {
     <Shell title="Inventory">
       <div className="content">
         <h1>Inventory</h1>
+        <ErpLinkBanner />
         <div className="tabs" style={{ marginBottom: 14 }}>
           {TABS.map(([key, label]) => (
             <button key={key} type="button" className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>{label}</button>

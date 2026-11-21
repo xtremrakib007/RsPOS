@@ -155,3 +155,22 @@ export function lowStockByBranch(products, branches, homeId) {
   }
   return out;
 }
+
+// ── ERP link ──
+// A company linked to an ERP (companies/{id}.erpLinked, set by the ERP) gets
+// products from it, marked erpLinked. Their stock is the ERP's: it is
+// received, adjusted and counted in the ERP, which sends the count here;
+// till sales and refunds go to the ERP by themselves (functions/erpLink.js).
+// The outlet's own products (not from the ERP) keep their stock here.
+export const ERP_STOCK_MESSAGE = "is managed in the ERP — receive, adjust and count its stock there.";
+
+/** True when the product's stock belongs to the linked ERP. */
+export function erpManaged(product) {
+  return !!product?.erpLinked;
+}
+
+/** Throws when any of the products' stock belongs to the ERP. */
+export function assertNotErpManaged(products) {
+  const hit = (products || []).find(erpManaged);
+  if (hit) throw new Error(`${hit.name || "This product"} ${ERP_STOCK_MESSAGE}`);
+}

@@ -14,7 +14,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { planStockChanges, stockVariantId, homeBranchFor } from "../lib/checkout.js";
-import { patchFor } from "../lib/stock.js";
+import { patchFor, assertNotErpManaged } from "../lib/stock.js";
 
 function ViewReturnModal({ r, onClose }) {
   return (
@@ -98,6 +98,8 @@ function NewReturnModal({ receivedOrders, returns, onClose }) {
         const supplierSnap = supplierRef ? await tx.get(supplierRef) : null;
 
         const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
+        // Products from a linked ERP are received / returned in the ERP.
+        assertNotErpManaged([...dataById.values()]);
         const companySnap = await tx.get(TenantDB.doc(db, "companies", session.companyId));
         const homeId = await homeBranchFor(session.companyId, companySnap.data() || {});
         // Goods leave from the branch the PO was received into.
