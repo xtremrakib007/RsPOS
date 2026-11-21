@@ -13,7 +13,7 @@ import { TenantDB } from "../lib/tenantDb.js";
 import { db } from "../firebase.js";
 import { Modal, useToast, fmtMoney, fmtDate } from "../lib/ui.jsx";
 import { planStockChanges, stockVariantId, homeBranchFor } from "../lib/checkout.js";
-import { patchFor } from "../lib/stock.js";
+import { patchFor, assertNotErpManaged } from "../lib/stock.js";
 import { loadStockContext } from "../lib/stockOps.js";
 import { suggestReorder } from "../lib/reorder.js";
 
@@ -275,6 +275,8 @@ function PurchaseOrdersInner() {
         const productRefs = productIds.map((id) => TenantDB.doc(db, "companies", companyId, "products", id));
         const productSnaps = await Promise.all(productRefs.map((r) => tx.get(r)));
         const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
+        // Products from a linked ERP are received / returned in the ERP.
+        assertNotErpManaged([...dataById.values()]);
         // Delivered into the PO's receiving branch (older POs: the branch
         // of whoever receives it).
         const companySnap = await tx.get(TenantDB.doc(db, "companies", companyId));

@@ -9,7 +9,7 @@ import { doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { Session } from "./session.jsx";
 import { TenantDB } from "./tenantDb.js";
 import { homeBranchFor } from "./checkout.js";
-import { workingCopy, workingQty, applyDelta, patchFor, legacyMigrationPatch, bucketFor } from "./stock.js";
+import { workingCopy, workingQty, applyDelta, patchFor, legacyMigrationPatch, bucketFor, assertNotErpManaged } from "./stock.js";
 
 /**
  * Applies stock changes atomically.
@@ -30,6 +30,8 @@ export async function changeStock(changes, movement = {}, opts = {}) {
     const ids = [...new Set(changes.map((c) => c.productId))];
     const refs = ids.map((id) => doc(db, "companies", companyId, "products", id));
     const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+    // Products from a linked ERP: their stock is changed in the ERP only.
+    assertNotErpManaged(snaps.filter((sn) => sn.exists()).map((sn) => sn.data()));
     const work = new Map();
     snaps.forEach((sn, i) => { if (sn.exists()) work.set(ids[i], { w: workingCopy(sn.data(), homeId), name: sn.data().name }); });
 

@@ -20,6 +20,7 @@ import { readSpreadsheetRows } from "../lib/spreadsheetImport.js";
 import { TAX_CATEGORIES } from "../lib/taxEngine.js";
 import { bucketFor, branchQty } from "../lib/stock.js";
 import { changeStock, loadStockContext } from "../lib/stockOps.js";
+import ErpLinkBanner from "../components/ErpLinkBanner.jsx";
 
 const STOCK_REASONS = ["Recount / correction", "Delivery received", "Damaged", "Expired", "Shrinkage", "Theft / loss", "Return to stock", "Other"];
 import { homeBranchFor } from "../lib/checkout.js";
@@ -582,6 +583,7 @@ function ProductsInner() {
           <button className="btn" type="button" onClick={() => setShowImport(true)}>Import</button>
           <button className="btn btn-primary" type="button" onClick={() => { setEditing(null); }}>+ Add product</button>
         </div>
+        <ErpLinkBanner />
         {!filtered.length ? (
           <div className="empty-state"><h3>No products yet</h3><p>Add your first product to start selling.</p></div>
         ) : (

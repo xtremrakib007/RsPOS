@@ -11,6 +11,7 @@ initializeApp();
 const einvoice = require("./einvoice");
 const qz = require("./qzSign");
 const signup = require("./signup");
+const erpLink = require("./erpLink");
 
 exports.saveEinvoiceCredentials = einvoice.saveEinvoiceCredentials;
 exports.submitEInvoice = einvoice.submitEInvoice;
@@ -21,3 +22,4 @@ exports.submitRefundNote = einvoice.submitRefundNote;
 exports.checkRefundNote = einvoice.checkRefundNote;
 exports.qzSign = qz.qzSign;
 exports.createMyCompany = signup.createMyCompany;
+exports.erpLinkMovement = erpLink.erpLinkMovement;
