@@ -4,12 +4,12 @@ name: Build APK
 # no network access to Google's Maven repo). GitHub-hosted runners have both, so
 # this workflow does the actual build. Trigger it manually from the Actions tab
 # ("Run workflow") or just push to main.
+# NOTE: this builds the older native Kotlin prototype (app/), which has its
+# own data model and does not share stock with the web POS or the ERP. The
+# RsPOS Android app is RsPOS2/android/ (workflow rspos-android.yml). Run this
+# one by hand only.
 on:
   workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - '**.md'
 
 jobs:
   build:
@@ -34,9 +34,13 @@ jobs:
       # The "dev" flavor's is gitignored on purpose (see app/src/dev/README.md)
       # - if you've added one as a repo secret, this step restores it; otherwise
       # dev builds are skipped below and only prod is built.
+      # (Secrets can't be used in a step's `if:` — GitHub rejects the whole
+      # workflow, so every run failed before starting. Checked in the script.)
       - name: Restore dev google-services.json (optional)
-        if: ${{ secrets.GOOGLE_SERVICES_JSON_DEV != '' }}
-        run: echo '${{ secrets.GOOGLE_SERVICES_JSON_DEV }}' > app/src/dev/google-services.json
+        env:
+          GS_DEV: ${{ secrets.GOOGLE_SERVICES_JSON_DEV }}
+        run: |
+          if [ -n "$GS_DEV" ]; then printf '%s' "$GS_DEV" > app/src/dev/google-services.json; fi
 
       - name: Check whether dev flavor is configured
         id: devcheck
