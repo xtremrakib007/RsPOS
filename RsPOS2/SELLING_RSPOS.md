@@ -137,3 +137,8 @@ firebase deploy --only functions,firestore:rules,firestore:indexes,hosting
 Adds the `createMyCompany`, `startPayment`, `payApi` and `billingDaily`
 functions; rules add the subscription gate on sales and lock `subscription` /
 `legal` / `createdVia` / `platformCompany` against owners.
+
+Merges to `main` deploy all of this by themselves: the web app through
+`rspos-web.yml`, and the functions and rules through `rspos-backend.yml`. The
+backend workflow first needs some roles and secrets set up once; see
+`DEPLOY_BACKEND.md`.
