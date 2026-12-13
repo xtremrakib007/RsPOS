@@ -92,7 +92,7 @@ async function qrSvg(text) {
   }
 }
 
-const RAW_TYPES = ["escpos-usb", "escpos-serial", "escpos-ble", "escpos-network"];
+const RAW_TYPES = ["escpos-usb", "escpos-serial", "escpos-ble", "escpos-network", "escpos-epos"];
 /** Receipt printer that takes raw ESC/POS bytes (no print dialog). */
 export function isRawReceiptPrinter(cfg) {
   return RAW_TYPES.includes(cfg?.connectionType);

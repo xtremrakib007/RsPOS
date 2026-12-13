@@ -16,7 +16,8 @@ working with any device missing, and weight can always be typed in by hand.
 | Windows + Bluetooth printer | Serial / COM (pair in Windows first), or Bluetooth printer for BLE models | Same as receipt printer | — |
 | Wi-Fi / LAN printer (Windows / macOS) | **Network** (IP address, via QZ Tray) | Same as receipt printer | QZ Tray |
 | Printer with RS-232 or a virtual COM port | Serial / COM (ESC/POS) | Same as receipt printer | — |
-| iPhone / iPad | Browser (AirPrint) — iOS browsers can't reach USB/Bluetooth devices | — | Browser |
+| **iPhone / iPad** | **Wi-Fi printer — Epson ePOS** (see below), or Browser (AirPrint) | Same as receipt printer (Epson ePOS only) | Browser |
+| Any till with an Epson ePOS-Print printer | Wi-Fi printer — Epson ePOS (no helper app) | Same as receipt printer | Browser |
 
 The Hardware page only offers the options this device's browser can
 actually use, and shows a tip for Android or Windows at the top of each
@@ -87,6 +88,51 @@ can't open a network printer port themselves, so this needs **QZ Tray**
 running on the till computer (not available on phones/tablets). Print the
 printer's self-test page (hold FEED while switching it on) to find its IP
 address, give it a fixed IP in the router, and enter it in Configure.
+
+**Wi-Fi printer — Epson ePOS (iPad, iPhone, any browser).** iPhone and
+iPad browsers can't reach USB, serial or Bluetooth printers, but Epson's
+network printers with **ePOS-Print** accept print jobs straight from a web
+page. RsPOS sends the same receipt (and the cash-drawer pulse) to them over
+Wi-Fi, with no helper app, from Safari, Chrome or any other browser.
+
+*Printers:* Epson models with ePOS-Print and a network port or Wi-Fi, e.g.
+**TM-m30II / TM-m30III, TM-m50, TM-T88VI / TM-T88VII**. Before buying, check
+the model's specifications list "ePOS-Print" or "ePOS SDK for JavaScript".
+Printers without it (most Xprinter and other generic LAN printers) need the
+*Network* option and QZ Tray on a computer. Star printers are not supported
+by this option yet.
+
+*Set up the printer once:*
+
+1. Connect it to the shop's Wi-Fi or router and print its status sheet
+   (hold FEED while switching it on) to find its **IP address**. Give it a
+   fixed IP in the router so it doesn't change.
+2. Open `http://<printer IP>/` on a computer (Epson's web settings, Web
+   Config; the admin password is in the printer's manual) and make sure
+   **ePOS-Print** is enabled. Note the printer's **Device ID**, normally
+   `local_printer`.
+
+*Set up each iPad / iPhone till once:*
+
+1. RsPOS is opened at an `https://` address, so it can only talk to the
+   printer over HTTPS, and the printer uses its own self-signed
+   certificate. In Safari open `https://<printer IP>/`, tap
+   **Show Details → visit this website**, and confirm.
+2. In RsPOS: **Settings → Hardware & Devices → Receipt Printer →
+   Configure**, choose **Wi-Fi printer — Epson ePOS**, enter the IP address
+   (and the Device ID if it isn't `local_printer`), keep **Use HTTPS** on,
+   and tap **Print a test receipt**.
+3. Cash drawer: wire it to the printer's DK port, then **Cash Drawer →
+   Configure → Same connection as the receipt printer** and **Open drawer
+   now (test)**.
+
+If printing stops working later with "Couldn't reach the printer", Safari
+has forgotten the certificate. Repeat step 1, or trust it permanently:
+download the printer's certificate from its web settings (*Certificate*
+page), open it on the iPad, install it in **Settings → General → VPN &
+Device Management**, then turn it on in **Settings → General → About →
+Certificate Trust Settings**. The iPad and the printer must be on the same
+network.
 
 **Serial / COM / Bluetooth (ESC/POS).** For printers with an RS-232 port,
 USB printers that install a virtual COM port, and Bluetooth printers

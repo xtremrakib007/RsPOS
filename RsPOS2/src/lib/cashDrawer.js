@@ -34,6 +34,7 @@ const LEGACY_STORAGE_KEY = "rspos.cashDrawer.device";
 /** True when this browser can reach a drawer over `connectionType`. */
 export function isSupported(connectionType = "usb") {
   if (connectionType === "qz" || connectionType === "network") return true; // via QZ Tray, a local app
+  if (connectionType === "epos") return true; // Epson ePOS-Print: a web request, any browser
   if (connectionType === "serial") return SerialPorts.isSupported();
   if (connectionType === "ble") return BlePrinter.isSupported();
   return RawPrinter.usbSupported();
