@@ -1,0 +1,150 @@
+name: "RsPOS: deploy functions and rules"
+
+# Deploys RsPOS's Cloud Functions, Firestore rules and indexes, and Storage
+# rules to rs-pos-sls. The web app is deployed by rspos-web.yml.
+#
+# Runs on every merge to main that changes them, or by hand (Actions ->
+# "RsPOS: deploy functions and rules" -> Run workflow). The unit and security
+# rules tests run first; nothing is deployed if one fails.
+#
+# Needs the repository secret FIREBASE_SERVICE_ACCOUNT (the same key the web
+# deploy uses) with the roles listed in RsPOS2/DEPLOY_BACKEND.md.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'RsPOS2/functions/**'
+      - 'RsPOS2/firebase/**'
+      - 'RsPOS2/firebase.json'
+      - '.github/workflows/rspos-backend.yml'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: What to deploy
+        type: choice
+        options: [all, functions, rules]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rspos-backend
+  cancel-in-progress: false
+
+env:
+  PROJECT: rs-pos-sls
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: RsPOS2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            RsPOS2/package-lock.json
+            RsPOS2/functions/package-lock.json
+            RsPOS2/tests/package-lock.json
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: npm ci
+      - run: npm ci
+        working-directory: RsPOS2/functions
+      - run: npm ci
+        working-directory: RsPOS2/tests
+      # The rules suites seed their data through the web app.
+      - name: Install Chromium for Playwright
+        run: npx --yes playwright@1.56.1 install --with-deps chromium
+      - name: Lint functions
+        run: npx eslint functions --quiet
+      - name: Unit and security rules tests
+        run: bash tests/run.sh mathtest erplink payments sso rules-test rules-sub
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rspos-backend-test-logs
+          path: RsPOS2/tests/.logs/
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: RsPOS2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            RsPOS2/functions/package-lock.json
+            RsPOS2/tests/package-lock.json
+      - run: npm ci
+        working-directory: RsPOS2/functions
+      # The Firebase CLI version the rules tests use (RsPOS2/tests/package-lock.json).
+      - run: npm ci
+        working-directory: RsPOS2/tests
+
+      - name: Write service account key
+        env:
+          SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA_KEY" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is not set."
+            exit 1
+          fi
+          printf '%s' "$SA_KEY" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: What to deploy
+        id: what
+        run: |
+          case "${{ github.event.inputs.only || 'all' }}" in
+            functions) only="functions" ;;
+            rules)     only="firestore:rules,firestore:indexes,storage" ;;
+            *)         only="functions,firestore:rules,firestore:indexes,storage" ;;
+          esac
+          echo "only=$only" >> "$GITHUB_OUTPUT"
+          echo "Deploying: $only"
+
+      # A functions deploy fails half-way if a secret the code declares is not
+      # in Secret Manager. Say which ones, before anything is deployed.
+      - name: Check the functions' secrets exist
+        if: contains(steps.what.outputs.only, 'functions')
+        run: |
+          gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet
+          missing=""
+          for s in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET BILLPLZ_API_KEY BILLPLZ_X_SIGNATURE RSPOS_PLATFORM_SECRET QZ_PRIVATE_KEY; do
+            gcloud secrets describe "$s" --project "$PROJECT" --format='value(name)' >/dev/null 2>&1 || missing="$missing $s"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Missing secrets::Not in Secret Manager (or the service account cannot see them):$missing. Set each with: firebase functions:secrets:set NAME --project $PROJECT (use any text for a payment provider you don't use). See RsPOS2/DEPLOY_BACKEND.md."
+            exit 1
+          fi
+          echo "All six secrets are there."
+
+      # No --force: if the deploy would delete a live function it stops
+      # instead, so nothing is removed without a person deciding to.
+      - name: Deploy
+        run: |
+          tests/node_modules/.bin/firebase deploy \
+            --only "${{ steps.what.outputs.only }}" \
+            --project "$PROJECT" --non-interactive \
+          || { echo "::error title=Deploy failed::If the log shows 'permission denied' or 'missing permissions', give the service account the roles listed in RsPOS2/DEPLOY_BACKEND.md. If it says a function would be deleted, delete it by hand (firebase functions:delete NAME) or bring it back in the code."; exit 1; }
+
+      - name: Remove service account key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
