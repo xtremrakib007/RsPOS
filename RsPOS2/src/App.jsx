@@ -19,6 +19,7 @@ import { SessionProvider } from "./lib/session.jsx";
 import { ToastProvider } from "./lib/ui.jsx";
 
 const Login = lazy(() => import("./pages/Login.jsx"));
+const Sso = lazy(() => import("./pages/Sso.jsx"));
 const EInvoiceRequest = lazy(() => import("./pages/EInvoiceRequest.jsx"));
 const CustomerDisplay = lazy(() => import("./pages/CustomerDisplay.jsx"));
 const SignUp = lazy(() => import("./pages/SignUp.jsx"));
@@ -82,6 +83,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/sso" element={<Sso />} />
             <Route path="/e-invoice" element={<EInvoiceRequest />} />
             <Route path="/customer-display" element={<CustomerDisplay />} />
             <Route path="/signup" element={<SignUp />} />

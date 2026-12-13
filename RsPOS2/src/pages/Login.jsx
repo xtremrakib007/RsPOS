@@ -1,12 +1,13 @@
 // Login.jsx — ported from src/pages/login.html + src/js/auth/login.js.
 // Username + password sign-in. A new shop signs up itself (SignUp.jsx, free
 // trial) or is created by the superadmin; its owner then adds staff.
-import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "../firebase.js";
 import { Session, landingPageFor } from "../lib/session.jsx";
 import { t, LanguageSelect } from "../lib/i18n.jsx";
+import { loginBrand, rememberedBrand } from "../lib/brand.js";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -15,6 +16,15 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // A shop sold with the STSB platform signs in under its own name and logo.
+  const location = useLocation();
+  const [brand, setBrand] = useState(rememberedBrand);
+  useEffect(() => {
+    let live = true;
+    loginBrand(location.search).then((b) => { if (live) setBrand(b); });
+    return () => { live = false; };
+  }, [location.search]);
+  useEffect(() => { if (brand.own) document.title = brand.name; }, [brand]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -60,15 +70,16 @@ export default function Login() {
     <div className="auth-page">
       <aside className="auth-visual">
         <div className="auth-visual-top">
-          <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
-          <div className="name">RsPos</div>
+          <div className="mark"><img src={brand.logoUrl} alt={brand.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/icons/icon-192.png"; }} /></div>
+          <div className="name">{brand.name}</div>
         </div>
       </aside>
 
       <main className="auth-form-pane">
         <div className="auth-form-card">
           <div className="auth-form-eyebrow" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>{t("Welcome back")}<LanguageSelect className="login-lang" /></div>
-          <h1>{t("Sign in to RsPos")}</h1>
+          <h1>{brand.own ? `${t("Sign in to")} ${brand.name}` : t("Sign in to RsPos")}</h1>
+          {brand.own && <p className="hint" style={{ marginTop: -6 }}>{t("Point of sale by RsPos")}</p>}
           <p className="auth-form-sub">{t("Enter the username and password provided by your admin.")}</p>
 
           <form onSubmit={handleSubmit}>

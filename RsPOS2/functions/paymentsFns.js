@@ -44,7 +44,7 @@ async function http(url, { method = "GET", headers = {}, body } = {}) {
 
 /** The RsPOS shop of a company that buys RsPOS with its STSB plan. Its owner
  * sets a password with "Forgot password" on the RsPOS sign-in page. */
-async function createPlatformCompany({ platformCompany, companyName, ownerName, email, phone, currency, plan, trialEndsAt }) {
+async function createPlatformCompany({ platformCompany, companyName, ownerName, email, phone, currency, plan, trialEndsAt, logoUrl = null, shortName = "" }) {
   const auth = getAuth();
   const db = getFirestore();
   let user;
@@ -62,8 +62,10 @@ async function createPlatformCompany({ platformCompany, companyName, ownerName, 
       const { companyId } = await createCompanyDocs(db, {
         uid: user.uid, email, username, companyName, ownerName, phone, currency: CURRENCIES.includes(currency) ? currency : "MYR",
         subscription: { status: "trial", plan, trialEndsAt: Timestamp.fromDate(trialEndsAt), startedAt: Timestamp.now(), billedBy: "platform", platformCompany },
-        createdVia: "platform", extra: { platformCompany, ownerUsername: username, platformCreatedAt: FieldValue.serverTimestamp() },
+        createdVia: "platform", extra: { platformCompany, ownerUsername: username, platformCreatedAt: FieldValue.serverTimestamp(), logoUrl, ...(shortName ? { shortName } : {}) },
       });
+      // The sign-in page's look for <RsPOS>/login?c=<platformCompany> (public: name and logo only).
+      await db.doc(`brands/${platformCompany}`).set({ name: companyName, logoUrl, shortName, updatedAt: FieldValue.serverTimestamp() });
       return { companyId, username, email };
     } catch (e) {
       if (e.code !== "already-exists") throw e;

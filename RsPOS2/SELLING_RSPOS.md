@@ -98,6 +98,17 @@ RsPOS is also sold with the STSB Sales App + ERP (repository `sts`, `saas/`):
 - `RSPOS_PLATFORM_SECRET` here must equal the STSB repository's secret of the
   same name. Calls without it are refused.
 
+**Their own name and logo.** A shop made by the STSB platform keeps the
+company's name, short name and logo, saved in `companies/{id}` and in
+`brands/{platformCompany}`. Only the server writes `brands`, and anyone can read
+one by its id.
+- The sidebar and the tab title show the company's name, with "POS · RsPos"
+  under it.
+- The sign-in page shows them at `/login?c=<STSB company id>`.
+
+Shops that sign up on their own keep the RsPos look. Linked companies also open
+RsPOS straight from the ERP (see `ERP_LINK.md`, *One login from the ERP*).
+
 ### Fill in before launch
 - `functions/prices.json`: plan prices (placeholders now).
 - `src/lib/subscription.js` → `BILLING`: bank / DuitNow details, billing

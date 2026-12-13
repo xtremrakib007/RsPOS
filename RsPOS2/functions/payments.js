@@ -179,6 +179,7 @@ function create({ db, http, env: rawEnv, prices, today = () => new Date().toISOS
         platformCompany: pc, companyName: String(v.companyName || pc).slice(0, 120), ownerName: String(v.ownerName || v.companyName || pc).slice(0, 120),
         email: String(v.email).toLowerCase(), phone: String(v.phone || "").slice(0, 30), currency: String(v.currency || "MYR").toUpperCase(),
         plan: PLAN_IDS().includes(v.plan) ? v.plan : "business", trialEndsAt: dateOf(v.trialEnds),
+        logoUrl: /^https:\/\/[^\s"'<>]{4,300}$/.test(String(v.logoUrl || "")) ? v.logoUrl : null, shortName: String(v.shortName || "").slice(0, 20),
       });
       return { status: 200, json: r };
     }

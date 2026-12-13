@@ -13,6 +13,7 @@ const qz = require("./qzSign");
 const signup = require("./signup");
 const erpLink = require("./erpLink");
 const payments = require("./paymentsFns");
+const sso = require("./sso");
 
 exports.saveEinvoiceCredentials = einvoice.saveEinvoiceCredentials;
 exports.submitEInvoice = einvoice.submitEInvoice;
@@ -27,3 +28,4 @@ exports.erpLinkMovement = erpLink.erpLinkMovement;
 exports.startPayment = payments.startPayment;
 exports.payApi = payments.payApi;
 exports.billingDaily = payments.billingDaily;
+exports.redeemSsoTicket = sso.redeemSsoTicket;
