@@ -37,14 +37,27 @@ export function subscriptionState(company, now = Date.now()) {
   return { state: "expired", canSell: false, daysLeft: 0, endsAt, message: `${s.status === "trial" ? "Your free trial has ended" : "Your subscription has expired"}. New sales are paused — reports, data export and settings still work. Subscribe to continue selling.` };
 }
 
-/** How a shop pays for RsPOS until a payment gateway is connected. Fill in
- * before selling (shown on Settings → Account). */
+import PRICES from "../../functions/prices.json";
+
+/** The plans and prices (functions/prices.json, the same file the payment
+ * functions charge from). */
+export const PLANS = Object.entries(PRICES.plans).map(([id, p]) => ({ id, ...p }));
+
+/** A plan's price for a shop's currency (USD when it has none): { currency, amount } or null. */
+export function planPrice(planId, currency, period) {
+  const p = PRICES.plans[planId];
+  if (!p) return null;
+  const cur = p.prices[currency] ? currency : "USD";
+  const amount = p.prices[cur]?.[period];
+  return amount > 0 ? { currency: cur, amount } : null;
+}
+
+/** Billplz for MYR (FPX online banking or card), Stripe for other currencies. */
+export const payProvider = (currency) => (currency === "MYR" ? "billplz" : "stripe");
+
+/** Paying by bank transfer instead (always works, recorded by the operator
+ * in Superadmin → Companies & plans). Fill in before selling. */
 export const BILLING = {
-  plans: [
-    { id: "starter", name: "Starter", price: "RM [__] / month", note: "1 till, all features" },
-    { id: "business", name: "Business", price: "RM [__] / month", note: "Up to 5 tills" },
-    { id: "enterprise", name: "Enterprise", price: "Contact us", note: "Multi-branch, priority support" },
-  ],
   payTo: "[Bank name] [account no.] — [account holder]\nDuitNow ID: [__]",
   whatsapp: "", // e.g. "60123456789": shows a WhatsApp button
   email: "[billing email]",

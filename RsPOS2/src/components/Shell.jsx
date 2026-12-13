@@ -101,8 +101,18 @@ function SubscriptionBanner({ session }) {
   const company = useCompany(session?.companyId);
   if (!company) return null;
   const st = subscriptionState(company);
-  if (!st.message) return null;
   const manager = ["owner", "manager"].includes(session?.role);
+  // A renewal bill or a failed card payment: owners get "Pay now".
+  const payUrl = /^https:\/\//.test(company.subscription?.payUrl || "") ? company.subscription.payUrl : "";
+  if (payUrl && session?.role === "owner" && st.state !== "suspended") {
+    return (
+      <div className={`sub-banner ${st.canSell ? "" : "bad"}`} role="status">
+        <span>{st.message || "Your next payment is due."}</span>
+        <a href={payUrl} target="_blank" rel="noopener noreferrer">Pay now</a>
+      </div>
+    );
+  }
+  if (!st.message) return null;
   if ((st.state === "trial" || st.state === "active") && !manager) return null;
   const cls = st.state === "expired" || st.state === "suspended" ? "bad" : st.state === "trial" ? "trial" : "";
   return (

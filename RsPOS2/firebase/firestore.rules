@@ -160,7 +160,7 @@ service cloud.firestore {
       // (plan / trial / paid-until / suspension) or the sign-up record;
       // those belong to the RsPOS operator (superadmin console).
       allow update: if (isOwner(companyId) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription', 'createdVia', 'legal'])) ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription', 'createdVia', 'legal', 'platformCompany'])) ||
         (isSuperAdmin() && onlyTouches(['subscription', 'updatedAt', 'updatedBy']));
       allow delete: if isOwner(companyId); // UI additionally restricts to owner-only, per 3.1
 
