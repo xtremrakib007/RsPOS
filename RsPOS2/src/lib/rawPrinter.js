@@ -15,6 +15,9 @@
 //              The way to print from an Android phone/tablet.
 //   "network"— Wi-Fi/Ethernet printers on port 9100, sent through QZ Tray
 //              (browsers can't open raw network sockets themselves).
+//   "epos"   — Epson Wi-Fi/LAN printers with ePOS-Print, straight from the
+//              browser over HTTPS (eposPrinter.js). The way to print from
+//              an iPad or iPhone.
 //
 // Every send for the same physical target is queued, so a drawer kick and
 // a receipt fired back-to-back at one USB printer don't collide opening
@@ -22,6 +25,7 @@
 import * as SerialPorts from "./serialPorts.js";
 import * as Qz from "./qzTray.js";
 import * as BlePrinter from "./blePrinter.js";
+import * as Epos from "./eposPrinter.js";
 
 const USB_KEY_PREFIX = "rspos.usb.";
 
@@ -161,6 +165,7 @@ function enqueue(key, job) {
  *   { transport: "usb",    role }                       — remembered USB device for role
  *   { transport: "serial", role, serial: {baudRate...} } — remembered serial port for role
  *   { transport: "qz",     printerName }
+ *   { transport: "epos",   host, deviceId, https }       — Epson ePOS-Print over Wi-Fi
  * Throws with a readable message on failure.
  */
 export async function sendRaw(target, bytes) {
@@ -174,6 +179,11 @@ export async function sendRaw(target, bytes) {
   if (t === "network") {
     if (!target.host) throw new Error("Enter the network printer's IP address in Settings → Hardware & Devices.");
     return enqueue(`net:${target.host}:${target.port}`, () => Qz.printRawNetwork(target.host, target.port || 9100, bytes));
+  }
+  if (t === "epos") {
+    const host = Epos.cleanHost(target.host);
+    if (!host) throw new Error("Enter the Wi-Fi printer's IP address in Settings → Hardware & Devices.");
+    return enqueue(`epos:${host}`, () => Epos.send(target, bytes));
   }
   if (t === "usb") {
     const device = await findUsbDevice(target.role);
@@ -212,6 +222,7 @@ export function receiptTarget(receiptCfg = {}) {
   if (t === "escpos-usb") return { transport: "usb", role: "receipt" };
   if (t === "escpos-serial") return { transport: "serial", role: "receipt", serial: receiptCfg.serial };
   if (t === "escpos-ble") return { transport: "ble", role: "receipt" };
+  if (t === "escpos-epos") return { transport: "epos", host: (receiptCfg.networkHost || "").trim(), deviceId: receiptCfg.eposDeviceId || Epos.DEFAULT_DEVICE_ID, https: receiptCfg.eposHttps !== false };
   if (t === "escpos-network") return { transport: "network", host: (receiptCfg.networkHost || "").trim(), port: Number(receiptCfg.networkPort) || 9100 };
   return null;
 }

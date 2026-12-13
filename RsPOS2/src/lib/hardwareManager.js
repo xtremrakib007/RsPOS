@@ -34,12 +34,13 @@ import * as RawPrinter from "./rawPrinter.js";
 import * as SerialPorts from "./serialPorts.js";
 import * as Qz from "./qzTray.js";
 import * as BlePrinter from "./blePrinter.js";
+import * as Epos from "./eposPrinter.js";
 
 export const DEVICE_TYPES = ["scanner", "receiptPrinter", "cashDrawer", "labelPrinter", "scale"];
 
 export const DEVICE_META = {
   scanner: { label: "Barcode Scanner", connectionTypes: ["keyboard-wedge"] },
-  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["browser", "escpos-ble", "escpos-usb", "escpos-serial", "qz", "escpos-network"] },
+  receiptPrinter: { label: "Receipt Printer", connectionTypes: ["browser", "escpos-ble", "escpos-usb", "escpos-serial", "qz", "escpos-network", "escpos-epos"] },
   cashDrawer: { label: "Cash Drawer", connectionTypes: ["same-as-receipt", "qz", "usb", "serial", "ble"] },
   labelPrinter: { label: "Barcode Label Printer", connectionTypes: ["browser", "qz"] },
   scale: { label: "Weighing Scale", connectionTypes: ["serial", "bluetooth"] },
@@ -54,6 +55,7 @@ export const CONNECTION_LABELS = {
   "escpos-serial": "Serial / COM / classic Bluetooth (ESC/POS)",
   "escpos-ble": "Bluetooth printer (ESC/POS)",
   "escpos-network": "Network / Wi-Fi printer (via QZ Tray)",
+  "escpos-epos": "Wi-Fi printer — Epson ePOS (iPad, any browser)",
   ble: "Bluetooth printer",
   "same-as-receipt": "Through receipt printer",
   usb: "Direct USB",
@@ -89,6 +91,8 @@ function defaultConfig() {
       serial: { ...DEFAULT_SERIAL }, // line settings when connectionType is "escpos-serial"
       networkHost: "",               // printer IP when connectionType is "escpos-network"
       networkPort: 9100,
+      eposDeviceId: "local_printer", // Epson ePOS-Print device ID when connectionType is "escpos-epos"
+      eposHttps: true,               // the app is https, so the printer must be reached over https
       // Matches CheckoutModal's existing always-print-immediately behavior
       // by default, so turning this feature on doesn't change anything
       // until an admin actually opts to disable it in Settings → Hardware.
@@ -327,6 +331,10 @@ async function checkPrinter(cfg) {
       return RawPrinter.checkSerial("receipt", cfg.serial);
     case "escpos-ble":
       return BlePrinter.checkPrinter("receipt");
+    case "escpos-epos": {
+      if (!Epos.cleanHost(cfg.networkHost)) return { ok: false, message: "Enter the Wi-Fi printer's IP address (Configure)." };
+      return Epos.check(RawPrinter.receiptTarget(cfg));
+    }
     case "escpos-network": {
       const host = String(cfg.networkHost || "").trim();
       if (!host) return { ok: false, message: "Enter the printer's IP address (Configure)." };

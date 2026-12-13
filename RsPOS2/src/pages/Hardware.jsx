@@ -14,6 +14,7 @@ import * as CashDrawer from "../lib/cashDrawer.js";
 import * as Scale from "../lib/scale.js";
 import * as Bluetooth from "../lib/bluetooth.js";
 import * as RawPrinter from "../lib/rawPrinter.js";
+import * as Epos from "../lib/eposPrinter.js";
 import * as SerialPorts from "../lib/serialPorts.js";
 import * as Qz from "../lib/qzTray.js";
 import * as BlePrinter from "../lib/blePrinter.js";
@@ -337,7 +338,9 @@ function ConnectionAdvice({ device }) {
   const c = deviceCapabilities();
   let text;
   if (!c.secure) text = "Direct hardware only works when the app is opened over https:// (or localhost).";
-  else if (c.ios) text = "iPhone/iPad browsers can't talk to USB, serial or Bluetooth devices — use Browser print (AirPrint), or run the till on Android or a PC.";
+  else if (c.ios) text = device === "receipt"
+    ? "iPhone/iPad: browsers here can't reach USB, serial or Bluetooth printers. For one-tap receipts and the cash drawer use an Epson Wi-Fi/LAN printer with ePOS-Print (\"Wi-Fi printer — Epson ePOS\"); otherwise Browser print (AirPrint)."
+    : "iPhone/iPad: browsers here can't reach USB, serial or Bluetooth devices. Wire the drawer to an Epson Wi-Fi printer set up as \"Wi-Fi printer — Epson ePOS\" and choose \"Same connection as the receipt printer\".";
   else if (c.android) text = device === "receipt"
     ? "Android: use \"Bluetooth printer\" for a Bluetooth thermal printer, or \"USB cable\" with an OTG adapter. Keep Bluetooth and Location switched on, and use Chrome. Wi-Fi printers need a computer running QZ Tray — or print them through Browser print with the printer's Android print plugin."
     : "Android: use Bluetooth or USB (OTG). Keep Bluetooth and Location switched on, and use Chrome.";
@@ -401,6 +404,32 @@ function BlePrinterPicker({ role }) {
   );
 }
 
+/** Settings for an Epson ePOS-Print printer on Wi-Fi/LAN (eposPrinter.js). */
+function EposPrinterFields({ form, setForm }) {
+  const host = Epos.cleanHost(form.networkHost);
+  const https = form.eposHttps !== false;
+  return (
+    <>
+      <p className="hint">For Epson receipt printers on your Wi-Fi/LAN with <b>ePOS-Print</b> turned on (e.g. TM-m30II/III, TM-m50, TM-T88VI/VII). The till sends receipts and the drawer pulse straight to the printer — this works in Safari on iPad and iPhone, and in any other browser. Print the printer's status sheet (hold FEED while switching on) to find its IP address, and give it a fixed IP in your router.</p>
+      <div className="field-row">
+        <div className="field"><label>Printer IP address</label><input className="mono" inputMode="decimal" autoCapitalize="off" autoCorrect="off" placeholder="192.168.1.100" value={form.networkHost || ""} onChange={(e) => setForm({ ...form, networkHost: e.target.value.trim() })} /></div>
+        <div className="field"><label>Device ID</label><input className="mono" autoCapitalize="off" autoCorrect="off" value={form.eposDeviceId ?? Epos.DEFAULT_DEVICE_ID} onChange={(e) => setForm({ ...form, eposDeviceId: e.target.value.trim() })} /></div>
+      </div>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
+        <input type="checkbox" checked={https} onChange={(e) => setForm({ ...form, eposHttps: e.target.checked })} />
+        <span>Use HTTPS (needed when RsPOS is opened at an https:// address — normally on)</span>
+      </label>
+      {host && https && (
+        <p className="hint">
+          <b>First time on this iPad/device:</b> open{" "}
+          <a href={`https://${host}/`} target="_blank" rel="noreferrer" className="mono">https://{host}/</a>{" "}
+          and accept the printer's certificate (Safari: <i>Show Details → visit this website</i>), then come back and tap <i>Print a test receipt</i>. If receipts stop working later, install the printer's certificate instead (HARDWARE_SETUP.md, "Wi-Fi printer on iPad").
+        </p>
+      )}
+    </>
+  );
+}
+
 function ReceiptPrinterConfigModal({ cfg, onClose }) {
   const toast = useToast();
   const [form, setForm] = useState(cfg);
@@ -419,7 +448,7 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
       await printTestReceipt({ paperWidth });
       const res = await HardwareManager.testDevice("receiptPrinter");
       if (type === "browser") toast.ok("Print dialog opened — choose the receipt printer there.");
-      else if (res.ok || type === "escpos-network") toast.ok("Test receipt sent — check the printer.");
+      else if (res.ok || type === "escpos-network" || type === "escpos-epos") toast.ok("Test receipt sent — check the printer.");
     } catch (e) {
       toast.err("Test print failed: " + e.message);
     } finally {
@@ -434,6 +463,7 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
   async function save() {
     if (type === "qz" && !form.qzPrinter) { toast.err("Choose a printer for QZ Tray first."); return; }
     if (type === "escpos-network" && !String(form.networkHost || "").trim()) { toast.err("Enter the printer's IP address."); return; }
+    if (type === "escpos-epos" && !Epos.cleanHost(form.networkHost)) { toast.err("Enter the Wi-Fi printer's IP address, e.g. 192.168.1.100."); return; }
     if (type === "escpos-ble" && !BlePrinter.rememberedDevice("receipt")) { toast.err("Connect the Bluetooth printer first."); return; }
     HardwareManager.setConfig("receiptPrinter", form);
     try {
@@ -456,6 +486,7 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
           <option value="escpos-serial" disabled={!caps.serial}>Serial / COM / classic Bluetooth (Windows){caps.serial ? "" : " — not available in this browser"}</option>
           <option value="qz" disabled={caps.mobile}>QZ Tray — silent, through the Windows printer driver{caps.mobile ? " — computers only" : ""}</option>
           <option value="escpos-network" disabled={caps.mobile}>Network / Wi-Fi printer — IP address (needs QZ Tray){caps.mobile ? " — computers only" : ""}</option>
+          <option value="escpos-epos">Wi-Fi printer — Epson ePOS (iPad, iPhone, any browser)</option>
         </select>
       </div>
       <ConnectionAdvice device="receipt" />
@@ -482,6 +513,7 @@ function ReceiptPrinterConfigModal({ cfg, onClose }) {
           </div>
         </>
       )}
+      {type === "escpos-epos" && <EposPrinterFields form={form} setForm={setForm} />}
       <div className="field" style={{ marginTop: 10 }}><label>Printer label <span className="hint">(for your reference)</span></label><input value={form.label} placeholder="e.g. Counter 1 — EPSON TM-T82" onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
       {loaded && (
         <div className="field"><label>Paper size</label>
