@@ -101,6 +101,13 @@ service cloud.firestore {
     }
 
     // ---------- platform-level ----------
+    // A company's look on the sign-in page (<RsPOS>/login?c=<id>): name and
+    // logo only, written by the STSB platform's functions. Public on purpose.
+    match /brands/{brandId} {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
     match /superAdmins/{uid} {
       allow read: if isSignedIn() && request.auth.uid == uid;
       allow write: if false; // managed out-of-band only
@@ -160,7 +167,7 @@ service cloud.firestore {
       // (plan / trial / paid-until / suspension) or the sign-up record;
       // those belong to the RsPOS operator (superadmin console).
       allow update: if (isOwner(companyId) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription', 'createdVia', 'legal'])) ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription', 'createdVia', 'legal', 'platformCompany'])) ||
         (isSuperAdmin() && onlyTouches(['subscription', 'updatedAt', 'updatedBy']));
       allow delete: if isOwner(companyId); // UI additionally restricts to owner-only, per 3.1
 

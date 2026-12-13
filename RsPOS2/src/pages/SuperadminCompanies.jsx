@@ -10,9 +10,9 @@ import { RequireSuperAdmin } from "../components/RequireAuth.jsx";
 import { SuperadminShell } from "../components/SuperadminShell.jsx";
 import { db, auth } from "../firebase.js";
 import { fmtDateOnly, downloadCsv, useToast } from "../lib/ui.jsx";
-import { subscriptionState } from "../lib/subscription.js";
+import { subscriptionState, PLANS as PLAN_LIST } from "../lib/subscription.js";
 
-const PLANS = [["starter", "Starter (1 till)"], ["business", "Business (multi-till)"], ["enterprise", "Enterprise (multi-branch)"]];
+const PLANS = PLAN_LIST.map((p) => [p.id, `${p.name} (${p.note})`]);
 const DAY = 86400000;
 const STATE_CLASS = { active: "badge-ok", trial: "badge", grace: "badge-warn", expired: "badge-bad", suspended: "badge-bad" };
 
@@ -40,7 +40,7 @@ function CompaniesInner() {
   function recordPayment(c) {
     const months = Number(prompt(`Record payment for ${c.name}\nHow many months paid?`, "1"));
     if (!(months > 0)) return;
-    const plan = prompt("Plan: starter / business / enterprise", c.subscription?.plan && c.subscription.plan !== "trial" ? c.subscription.plan : "starter");
+    const plan = prompt(`Plan: ${PLAN_LIST.map((p) => p.id).join(" / ")}`, c.subscription?.plan && c.subscription.plan !== "trial" ? c.subscription.plan : "starter");
     if (!plan) return;
     const start = c.subscription?.status === "active" ? from(c) : Date.now();
     const until = new Date(start); until.setMonth(until.getMonth() + months);
@@ -62,7 +62,7 @@ function CompaniesInner() {
           <button className="btn" type="button" onClick={() => downloadCsv("companies.csv", ["Company", "Type", "Created", "Status", "Plan", "Ends", "Closure requested"],
             rows.map(({ c, st }) => [c.name, c.businessType || "", fmtDateOnly(c.createdAt || 0), st.state, c.subscription?.plan || "", st.endsAt ? fmtDateOnly(st.endsAt) : "", c.closureRequestedAt ? fmtDateOnly(c.closureRequestedAt) : ""]), toast)}>Export CSV</button>
         </div>
-        <p className="hint">Payments are recorded here after you receive them (bank transfer / DuitNow). Plans: {PLANS.map(([, l]) => l).join(" · ")}.</p>
+        <p className="hint">Online payments (Billplz / Stripe) update this list by themselves. Record bank transfer / DuitNow payments here after you receive them. Plans: {PLANS.map(([, l]) => l).join(" · ")}.</p>
         {!companies ? <p className="hint">Loading…</p> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Ends</th><th>Signed up</th><th></th></tr></thead>
@@ -70,7 +70,7 @@ function CompaniesInner() {
               <tr key={c.id}>
                 <td>{c.name}<div className="hint">{c.businessType || ""}{c.phone ? ` · ${c.phone}` : ""}{c.closureRequestedAt ? " · closure requested" : ""}</div></td>
                 <td><span className={`badge ${STATE_CLASS[st.state] || ""}`}>{st.state}</span>{st.state === "grace" ? <div className="hint">{st.daysLeft} days grace left</div> : null}</td>
-                <td>{c.subscription?.plan || "—"}</td>
+                <td>{c.subscription?.plan || "—"}{c.subscription?.billedBy === "platform" ? <div className="hint">billed with STSB plan ({c.platformCompany})</div> : c.subscription?.lastPaymentAt && !c.subscription?.lastPaymentMonths ? <div className="hint">paid online</div> : null}{c.subscription?.payUrl ? <div className="hint">payment due (Pay now shown)</div> : null}</td>
                 <td>{st.endsAt ? fmtDateOnly(st.endsAt) : "—"}</td>
                 <td>{c.createdAt ? fmtDateOnly(c.createdAt) : "—"}{c.createdVia === "signup" ? <div className="hint">self sign-up</div> : null}</td>
                 <td style={{ whiteSpace: "nowrap" }}>

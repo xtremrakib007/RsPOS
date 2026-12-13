@@ -29,7 +29,7 @@ SUITES=(
   test:e2e hwui:e2e ble:e2e blesale:e2e offline:e2e emp:e2e po:e2e misc:e2e
   povariants:e2e:LEGACY_STOCK=1 branchstock:e2e:LEGACY_STOCK=1
   rules-test:rules rules-sub:rules
-  mathtest:unit erplink:unit
+  mathtest:unit erplink:unit payments:unit sso:unit
 )
 
 up() { curl -s -m 2 -o /dev/null "$1"; }

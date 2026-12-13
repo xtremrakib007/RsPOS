@@ -24,7 +24,9 @@ import { saveEinvoiceCredentials, MY_STATES } from "../lib/einvoice.js";
 import { APPROVAL_ACTIONS, policyFor, MyApprovalPinCard } from "../lib/approvals.jsx";
 import { useCompany } from "../lib/useCompany.jsx";
 import { DEFAULT_RECEIPT_FOOTER, DEFAULT_RECEIPT_POLICY } from "../lib/print.js";
-import { subscriptionState, BILLING } from "../lib/subscription.js";
+import { subscriptionState, BILLING, PLANS, planPrice, payProvider } from "../lib/subscription.js";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../firebase.js";
 
 const CONFIGURABLE_ROLES = ALL_ROLES.filter((r) => r !== "owner");
 const CURRENCIES = ["MYR", "USD", "SGD", "IDR"];
@@ -114,6 +116,53 @@ function CompanyTab({ company, setCompany, isOwner }) {
   );
 }
 
+/** Owner: pick a plan and pay online — Billplz (FPX / card) for MYR, Stripe
+ * (card, renews by itself) for other currencies. functions/payments.js marks
+ * the plan paid when the payment arrives. */
+function PayOnline({ company, companyId }) {
+  const toast = useToast();
+  const [params] = useSearchParams();
+  const currency = company.currency || "MYR";
+  const current = company.subscription?.plan && company.subscription.plan !== "trial" ? company.subscription.plan : "starter";
+  const [plan, setPlan] = useState(current);
+  const [period, setPeriod] = useState("month");
+  const [busy, setBusy] = useState(false);
+  const money = (p) => { try { return new Intl.NumberFormat("en-MY", { style: "currency", currency: p.currency, maximumFractionDigits: 0 }).format(p.amount); } catch { return `${p.currency} ${p.amount}`; } };
+  const chosen = planPrice(plan, currency, period);
+  const payUrl = /^https:\/\//.test(company.subscription?.payUrl || "") ? company.subscription.payUrl : "";
+  async function pay() {
+    setBusy(true);
+    try {
+      const { data } = await httpsCallable(functions, "startPayment")({ companyId, plan, period, returnUrl: location.origin });
+      if (!/^https:\/\//.test(data?.url || "")) throw new Error("No payment page came back");
+      location.href = data.url;
+    } catch (e) { toast.err(e.message); setBusy(false); }
+  }
+  return (
+    <>
+      {params.get("paid") === "1" && <p className="badge badge-ok">Thank you! Your plan updates here as soon as the payment is confirmed (usually within a minute).</p>}
+      {payUrl && <p><b>A payment is due.</b> <a className="btn btn-primary btn-sm" href={payUrl} target="_blank" rel="noopener noreferrer">Pay now</a></p>}
+      <h3>Plans</h3>
+      <div className="table-wrap"><table><tbody>
+        {PLANS.map((p) => { const pr = planPrice(p.id, currency, period); return (
+          <tr key={p.id}>
+            <td><label><input type="radio" name="plan" checked={plan === p.id} onChange={() => setPlan(p.id)} /> <span className="bold">{p.name}</span></label></td>
+            <td>{p.note}</td><td className="num">{pr ? `${money(pr)} / ${period === "year" ? "year" : "month"}` : "—"}</td>
+          </tr>); })}
+      </tbody></table></div>
+      <div className="toolbar">
+        <label><input type="radio" name="period" checked={period === "month"} onChange={() => setPeriod("month")} /> Monthly</label>
+        <label><input type="radio" name="period" checked={period === "year"} onChange={() => setPeriod("year")} /> Yearly (2 months free)</label>
+        <div className="spacer"></div>
+        <button className="btn btn-primary" type="button" disabled={busy || !chosen} onClick={pay}>{busy ? "Opening…" : chosen ? `Pay ${money(chosen)} online` : "Pay online"}</button>
+      </div>
+      <p className="hint">{payProvider(currency) === "billplz"
+        ? "You pay through Billplz: FPX online banking or card. Paying early adds the time on to your current period. Before each period ends you get a new bill here."
+        : "You pay by card through Stripe. It renews by itself every period until you cancel; if a payment fails you see Pay now here."}</p>
+    </>
+  );
+}
+
 /** Owner: subscription status, how to pay, data export, closing the account. */
 function AccountTab() {
   const toast = useToast();
@@ -135,11 +184,10 @@ function AccountTab() {
       <h2>Your plan</h2>
       <p><span className={`badge ${st.canSell ? "badge-ok" : "badge-bad"}`}>{label}</span>{company.subscription?.plan && company.subscription.plan !== "trial" ? ` · ${company.subscription.plan}` : ""}{st.endsAt ? ` · until ${new Date(st.endsAt).toLocaleDateString("en-MY", { dateStyle: "medium" })}` : ""}</p>
       {st.message && <p className="hint">{st.message}</p>}
-      <h3>Plans</h3>
-      <div className="table-wrap"><table><tbody>
-        {BILLING.plans.map((p) => <tr key={p.id}><td className="bold">{p.name}</td><td>{p.note}</td><td className="num">{p.price}</td></tr>)}
-      </tbody></table></div>
-      <p style={{ whiteSpace: "pre-line" }}><b>To subscribe or renew</b>, pay to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>
+      {company.subscription?.billedBy === "platform"
+        ? <p>RsPOS is paid together with your STSB plan{company.platformCompany ? ` (${company.platformCompany})` : ""}. Pay and change the plan there.</p>
+        : <PayOnline company={company} companyId={session.companyId} />}
+      {company.subscription?.billedBy !== "platform" && <p className="hint" style={{ whiteSpace: "pre-line" }}><b>Or pay by bank transfer</b> to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>}
 
       <h2 style={{ marginTop: 20 }}>Your data</h2>
       <p className="hint">Your shop's data belongs to you. Download everything any time as a backup file.</p>

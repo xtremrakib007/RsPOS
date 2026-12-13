@@ -1,0 +1,21 @@
+{
+  "_note": "RsPOS plans and prices for paying online (functions/payments.js, Settings → Account & plan). PLACEHOLDER PRICES: change them before going live. A shop pays in its own currency (company.currency) when the plan has a price for it, otherwise in USD. MYR is paid through Billplz (FPX or card); every other currency through Stripe by card. yearly = the year's price.",
+  "graceDays": 7,
+  "plans": {
+    "starter": {
+      "name": "Starter",
+      "note": "1 till, all features",
+      "prices": { "MYR": { "month": 79, "year": 790 }, "SGD": { "month": 29, "year": 290 }, "IDR": { "month": 299000, "year": 2990000 }, "USD": { "month": 19, "year": 190 } }
+    },
+    "business": {
+      "name": "Business",
+      "note": "Up to 5 tills",
+      "prices": { "MYR": { "month": 199, "year": 1990 }, "SGD": { "month": 69, "year": 690 }, "IDR": { "month": 749000, "year": 7490000 }, "USD": { "month": 49, "year": 490 } }
+    },
+    "enterprise": {
+      "name": "Enterprise",
+      "note": "Many branches, priority support",
+      "prices": { "MYR": { "month": 449, "year": 4490 }, "SGD": { "month": 149, "year": 1490 }, "IDR": { "month": 1690000, "year": 16900000 }, "USD": { "month": 109, "year": 1090 } }
+    }
+  }
+}

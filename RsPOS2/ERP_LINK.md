@@ -49,3 +49,26 @@ data and is not.
 
 Tests: `tests/unit/erplink.cjs` here; `tests/rspos-link.test.js` in the ERP
 repository.
+
+## One login from the ERP
+ERP staff click **Apps → 🧾 Open RsPOS ↗** in the ERP and are signed in here,
+with no second password:
+
+1. The ERP writes a one-time ticket into `ssoTickets/{ticket}`. No Firestore
+   rule opens that collection. The ticket lasts 2 minutes and holds the
+   company, the person's e-mail and their ERP role.
+2. It opens `/sso#t=<ticket>` here (`src/pages/Sso.jsx`).
+3. `redeemSsoTicket` (`functions/sso.js`) deletes the ticket, so it can be used
+   once. It checks that it has not expired and that `erpLinks/{company}` is still
+   enabled. It then signs in the shop member with the same e-mail, or the shop
+   owner if the person is the ERP's super admin. Anyone else is refused.
+
+**Setup:**
+- Give this project's functions' service account the role **Service Account
+  Token Creator**, because it signs custom tokens.
+- In the ERP, set Settings → RsPOS → *RsPOS web address* to this site's
+  address. Companies set up by the STSB SaaS get this, and the whole link, by
+  themselves.
+
+**Note:** in this design every linked ERP has Datastore access to this whole
+project. Only link ERPs that you run yourself.

@@ -8,6 +8,7 @@
 import React, { useEffect, useState } from "react";
 import { useCompany } from "../lib/useCompany.jsx";
 import { subscriptionState } from "../lib/subscription.js";
+import { companyBrand, rememberBrand } from "../lib/brand.js";
 import "../styles/onboarding.css";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useSession, Session } from "../lib/session.jsx";
@@ -101,8 +102,18 @@ function SubscriptionBanner({ session }) {
   const company = useCompany(session?.companyId);
   if (!company) return null;
   const st = subscriptionState(company);
-  if (!st.message) return null;
   const manager = ["owner", "manager"].includes(session?.role);
+  // A renewal bill or a failed card payment: owners get "Pay now".
+  const payUrl = /^https:\/\//.test(company.subscription?.payUrl || "") ? company.subscription.payUrl : "";
+  if (payUrl && session?.role === "owner" && st.state !== "suspended") {
+    return (
+      <div className={`sub-banner ${st.canSell ? "" : "bad"}`} role="status">
+        <span>{st.message || "Your next payment is due."}</span>
+        <a href={payUrl} target="_blank" rel="noopener noreferrer">Pay now</a>
+      </div>
+    );
+  }
+  if (!st.message) return null;
   if ((st.state === "trial" || st.state === "active") && !manager) return null;
   const cls = st.state === "expired" || st.state === "suspended" ? "bad" : st.state === "trial" ? "trial" : "";
   return (
@@ -166,6 +177,15 @@ export function Shell({ title, children }) {
     }).catch(() => {});
   }, [session?.companyId]);
 
+  // A shop sold with the STSB platform shows its own name and logo (lib/brand.js).
+  const company = useCompany(session?.companyId);
+  const brand = companyBrand(company);
+  useEffect(() => {
+    if (!brand.own) return;
+    rememberBrand(brand);
+    document.title = brand.name;
+  }, [brand.own, brand.name, brand.logoUrl, brand.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const role = session?.role;
   const sections = visibleSections(session);
   const topbarStyle = headerColor
@@ -182,8 +202,8 @@ export function Shell({ title, children }) {
     <div className={`shell ${sidebarOpen ? "sidebar-open" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
-          <div><div className="name">RsPos</div><div className="tag">Smart POS</div></div>
+          <div className="mark"><img src={brand.logoUrl} alt={brand.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/icons/icon-192.png"; }} /></div>
+          <div><div className="name">{brand.name}</div><div className="tag">{brand.own ? "POS · RsPos" : "Smart POS"}</div></div>
         </div>
         {sections.map((s) => (
           <React.Fragment key={s.label}>

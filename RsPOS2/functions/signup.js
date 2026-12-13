@@ -42,9 +42,24 @@ exports.createMyCompany = onCall(async (request) => {
   const already = await db.collectionGroup("members").where("uid", "==", uid).limit(1).get();
   if (!already.empty) throw new HttpsError("already-exists", "This login already belongs to a company. Sign in instead.");
 
+  const { companyId } = await createCompanyDocs(db, {
+    uid, email, username, companyName, ownerName, phone, currency, businessType,
+    subscription: { status: "trial", plan: "trial", trialEndsAt: Timestamp.fromMillis(Date.now() + TRIAL_DAYS * 86400000), startedAt: Timestamp.now() },
+    legal: { termsVersion: TERMS_VERSION, acceptedAt: FieldValue.serverTimestamp(), acceptedBy: uid, marketingConsent: d.marketingConsent === true },
+    createdVia: "signup",
+  });
+  return { companyId, username, trialDays: TRIAL_DAYS };
+});
+
+/**
+ * The company, the owner's membership and username, and the main branch, in
+ * one transaction. Used by self sign-up (above) and by the STSB platform when
+ * a company buys RsPOS with its plan (payments.js, platform "create").
+ * Throws already-exists if the username is taken.
+ */
+async function createCompanyDocs(db, { uid, email, username, companyName, ownerName, phone, currency, businessType = "other", subscription, legal, createdVia, extra = {} }) {
   const companyId = crypto.randomUUID();
   const branchId = crypto.randomUUID();
-  const now = Date.now();
   await db.runTransaction(async (tx) => {
     const unameRef = db.doc(`usernames/${username}`);
     if ((await tx.get(unameRef)).exists) throw new HttpsError("already-exists", "That username is taken — try another.");
@@ -52,9 +67,7 @@ exports.createMyCompany = onCall(async (request) => {
     tx.set(db.doc(`companies/${companyId}`), {
       name: companyName, currency, salesTaxRate: 0, serviceTaxRate: 0, address: "", phone, logoUrl: null,
       businessType, einvoice: { enabled: false }, setupDone: false,
-      subscription: { status: "trial", plan: "trial", trialEndsAt: Timestamp.fromMillis(now + TRIAL_DAYS * 86400000), startedAt: Timestamp.fromMillis(now) },
-      legal: { termsVersion: TERMS_VERSION, acceptedAt: FieldValue.serverTimestamp(), acceptedBy: uid, marketingConsent: d.marketingConsent === true },
-      createdVia: "signup", ...stamp,
+      subscription, ...(legal ? { legal } : {}), createdVia, ...extra, ...stamp,
     });
     tx.set(unameRef, { email, uid, companyId, ...stamp });
     tx.set(db.doc(`companies/${companyId}/members/${uid}`), {
@@ -65,5 +78,9 @@ exports.createMyCompany = onCall(async (request) => {
       name: `${companyName} - Main Branch`, address: "", phone, isActive: true, companyId, ...stamp,
     });
   });
-  return { companyId, username, trialDays: TRIAL_DAYS };
-});
+  return { companyId, branchId };
+}
+
+exports.createCompanyDocs = createCompanyDocs;
+exports.USERNAME_RE = USERNAME_RE;
+exports.CURRENCIES = CURRENCIES;
