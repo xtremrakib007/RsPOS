@@ -18,6 +18,87 @@ import { saleOnEinvoice, submitRefundNote } from "../lib/einvoice.js";
 import { refundableLines, planRefund, saleNet } from "../lib/saleMath.js";
 import { useOpenTill, TillGuardBlock } from "../lib/tillGuard.jsx";
 import { attachWedge, CameraScannerModal } from "../lib/barcode.jsx";
+import { returnWithoutReceipt } from "../lib/storeOps.js";
+import { returnAmount, noReceiptProblem } from "../lib/storeExtras.js";
+import { verifyManagerApproval } from "../lib/managerApproval.js";
+import { useSession } from "../lib/session.jsx";
+import { useCompany } from "../lib/useCompany.jsx";
+
+/** Goods back without a receipt: items, a reason, cash or store credit,
+ * and an owner/manager typing their login — up to the company's limit
+ * (Settings, default RM 100). */
+function NoReceiptModal({ limit, onClose, onDone }) {
+  const toast = useToast();
+  const [products, setProducts] = useState([]);
+  const [find, setFind] = useState("");
+  const [lines, setLines] = useState([]);
+  const [reason, setReason] = useState("");
+  const [method, setMethod] = useState("store_credit");
+  const [mgrUser, setMgrUser] = useState("");
+  const [mgrPass, setMgrPass] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { TenantDB.listDocs("products").then(setProducts).catch(() => setProducts([])); }, []);
+  const hits = find.trim().length < 2 ? [] : products.filter((p) => (p.name || "").toLowerCase().includes(find.toLowerCase()) || (p.barcode || "") === find.trim()).slice(0, 8);
+  const amount = returnAmount(lines);
+  const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+
+  async function submit() {
+    const problem = noReceiptProblem({ lines, reason, approvedBy: "pending", method, limit });
+    if (problem) { toast.err(problem); return; }
+    setBusy(true);
+    try {
+      const ok = await verifyManagerApproval(mgrUser, mgrPass);
+      if (!ok.ok) { toast.err(ok.error); setBusy(false); return; }
+      const res = await returnWithoutReceipt({ lines, reason, approvedBy: ok.name, method, limit });
+      onDone(res);
+    } catch (e) {
+      toast.err(e.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Return without a receipt" wide onClose={onClose}>
+      <p className="hint">The items go back into stock. Limit {fmtMoney(limit)} per return; an owner or manager approves with their login.</p>
+      <div className="field"><label>Add item</label>
+        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or barcode" />
+        {hits.map((p) => (
+          <button key={p.id} className="btn btn-sm btn-ghost" type="button" style={{ display: "block" }}
+            onClick={() => { setLines([...lines, { productId: p.id, name: p.name, qty: 1, price: Number(p.price || 0) }]); setFind(""); }}>
+            {p.name} — {fmtMoney(p.price || 0)}
+          </button>
+        ))}
+      </div>
+      {lines.length > 0 && (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">Price</th><th></th></tr></thead>
+          <tbody>{lines.map((l, i) => (
+            <tr key={i}>
+              <td>{l.name}</td>
+              <td className="num" style={{ width: 90 }}><input type="number" min="0" step="1" value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) || 0 })} /></td>
+              <td className="num" style={{ width: 110 }}><input type="number" min="0" step="0.01" value={l.price} onChange={(e) => setLine(i, { price: Number(e.target.value) || 0 })} /></td>
+              <td><button className="btn btn-sm btn-ghost" type="button" onClick={() => setLines(lines.filter((_, j) => j !== i))}>&#10005;</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      <div className="field"><label>Reason</label><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. gift, receipt lost" /></div>
+      <div className="field"><label>Give back as</label>
+        <select value={method} onChange={(e) => setMethod(e.target.value)}>
+          <option value="store_credit">Store credit (a gift card code)</option>
+          <option value="cash">Cash from this drawer</option>
+        </select>
+      </div>
+      <div className="field-row">
+        <div className="field"><label>Manager username</label><input value={mgrUser} onChange={(e) => setMgrUser(e.target.value)} autoComplete="off" /></div>
+        <div className="field"><label>Password</label><input type="password" value={mgrPass} onChange={(e) => setMgrPass(e.target.value)} autoComplete="new-password" /></div>
+      </div>
+      <button className="btn btn-danger btn-block" type="button" disabled={busy || !lines.length} onClick={submit}>
+        {busy ? "Working…" : `Return ${fmtMoney(amount)}`}
+      </button>
+    </Modal>
+  );
+}
 
 /** Pick which items (and how many of each) to refund. Every line starts
  * at its full remaining quantity, so "Refund" with no changes refunds the
@@ -28,6 +109,7 @@ function RefundModal({ sale, exchange, onClose, onDone }) {
   const [qtys, setQtys] = useState(() => Object.fromEntries(rows.map((r) => [r.index, r.remaining])));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [asCredit, setAsCredit] = useState(false);
 
   const selections = rows.map((r) => ({ index: r.index, qty: Number(qtys[r.index]) || 0 })).filter((x) => x.qty > 0);
   let plan = null;
@@ -38,7 +120,7 @@ function RefundModal({ sale, exchange, onClose, onDone }) {
     if (!plan) { toast.err(planError || "Choose at least one item to refund."); return; }
     setBusy(true);
     try {
-      const res = await refundSaleLines(sale.id, selections, { reason });
+      const res = await refundSaleLines(sale.id, selections, { reason, storeCredit: asCredit && !exchange });
       onDone(res);
     } catch (e) {
       toast.err("Refund failed: " + e.message);
@@ -68,6 +150,12 @@ function RefundModal({ sale, exchange, onClose, onDone }) {
         </tbody>
       </table></div>
       <div className="field" style={{ marginTop: 12 }}><label>Reason (optional)</label><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. damaged, wrong size" /></div>
+      {!exchange && (
+        <label className="hint" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
+          <input type="checkbox" checked={asCredit} onChange={(e) => setAsCredit(e.target.checked)} />
+          Give it back as store credit (a gift card code) instead of cash / card
+        </label>
+      )}
       {planError && <div className="error-banner">{planError}</div>}
       {plan && (
         <div className="info-banner">
@@ -92,6 +180,10 @@ function RefundsInner() {
   const [termInput, setTermInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [refunding, setRefunding] = useState(null); // { sale, exchange }
+  const [noReceipt, setNoReceipt] = useState(false);
+  const { session } = useSession();
+  const company = useCompany(session?.companyId);
+  const noReceiptLimit = Number(company?.noReceiptReturnLimit ?? 100);
   const searchInputRef = useRef(null);
 
   useEffect(() => {
@@ -135,6 +227,7 @@ function RefundsInner() {
       navigate("/pos");
     } else {
       toast.ok(`Refunded ${fmtMoney(res.amount)}${res.closesSale ? " — sale fully refunded" : ""}.${note}`);
+      if (res.storeCredit) toast.ok(`Store credit ${res.storeCredit.code} — ${fmtMoney(res.storeCredit.amount)}. Write the code on the receipt.`);
     }
   }
 
@@ -155,6 +248,7 @@ function RefundsInner() {
           <input ref={searchInputRef} className="search-input mono" placeholder="Search by receipt ID or customer, or scan the receipt barcode…"
             value={termInput} onChange={onSearchChange} />
           <button className="btn" type="button" title="Scan the receipt's barcode with the camera" onClick={() => setScanning(true)}>&#128247; Scan receipt</button>
+          <button className="btn" type="button" title="Goods back with no receipt — needs a manager" onClick={() => setNoReceipt(true)}>No receipt…</button>
         </div>
         {!filtered.length ? (
           <div className="empty-state"><h3>No matching sales</h3></div>
@@ -190,6 +284,13 @@ function RefundsInner() {
       {refunding && (
         <RefundModal sale={refunding.sale} exchange={refunding.exchange}
           onClose={() => setRefunding(null)} onDone={(res) => refundDone(res, refunding)} />
+      )}
+      {noReceipt && (
+        <NoReceiptModal limit={noReceiptLimit} onClose={() => setNoReceipt(false)}
+          onDone={(res) => {
+            setNoReceipt(false);
+            toast.ok(res.credit ? `Returned ${fmtMoney(res.amount)} as store credit ${res.credit.code}.` : `Returned ${fmtMoney(res.amount)} in cash.`);
+          }} />
       )}
       {scanning && (
         <CameraScannerModal

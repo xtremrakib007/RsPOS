@@ -54,6 +54,8 @@ const NAV_SECTIONS = [
     { path: "/held-sales", label: "Held Sales", ico: "\u23F8", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "held-sales" },
     { path: "/order-history", label: "Order History", ico: "\u{1F4DC}", roles: ["owner","manager","supervisor","cashier","sales_rep","accountant","auditor","viewer"], key: "order-history" },
     { path: "/refunds", label: "Refunds", ico: "\u21A9", roles: ["owner","manager","supervisor"], key: "refunds" },
+    { path: "/gift-cards", label: "Gift Cards & Credit", ico: "\u{1F381}", roles: ["owner","manager","supervisor","cashier","accountant","auditor"], key: "gift-cards" },
+    { path: "/laybys", label: "Layby", ico: "\u{1F4E5}", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "laybys" },
     { path: "/deliveries", label: "Deliveries", ico: "\u{1F69A}", roles: ["owner","manager","supervisor","cashier","delivery_driver"], key: "deliveries" },
     { path: "/quotations", label: "Quotations", ico: "\u{1F4CB}", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "quotations" },
   ]},
@@ -71,6 +73,7 @@ const NAV_SECTIONS = [
   ]},
   { label: "People", items: [
     { path: "/customers", label: "Customers", ico: "\u{1F464}", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "customers" },
+    { path: "/attendance", label: "Clock In / Out", ico: "\u23F1", roles: ["owner","manager","supervisor","cashier","sales_rep","storekeeper","delivery_driver","accountant","auditor"], key: "attendance" },
     { path: "/employees", label: "Employees & Access", ico: "\u{1F465}", roles: ["owner","manager"], key: "employees" },
     { path: "/loyalty", label: "Loyalty", ico: "\u2B50", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "loyalty" },
     { path: "/promotions", label: "Promotions", ico: "\u{1F3F7}\uFE0F", roles: ["owner","manager","supervisor","cashier","sales_rep"], key: "promotions" },

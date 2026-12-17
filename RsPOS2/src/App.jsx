@@ -33,6 +33,9 @@ const CompanySwitch = lazy(() => import("./pages/CompanySwitch.jsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const Pos = lazy(() => import("./pages/Pos.jsx"));
 const HeldSales = lazy(() => import("./pages/HeldSales.jsx"));
+const GiftCards = lazy(() => import("./pages/GiftCards.jsx"));
+const Laybys = lazy(() => import("./pages/Laybys.jsx"));
+const Attendance = lazy(() => import("./pages/Attendance.jsx"));
 const OrderHistory = lazy(() => import("./pages/OrderHistory.jsx"));
 const Refunds = lazy(() => import("./pages/Refunds.jsx"));
 const Suppliers = lazy(() => import("./pages/Suppliers.jsx"));
@@ -101,6 +104,9 @@ export default function App() {
                 anyone with the old route bookmarked instead of 404ing. */}
             <Route path="/checkout" element={<Navigate to="/pos" replace />} />
             <Route path="/held-sales" element={<HeldSales />} />
+            <Route path="/gift-cards" element={<GiftCards />} />
+            <Route path="/laybys" element={<Laybys />} />
+            <Route path="/attendance" element={<Attendance />} />
             <Route path="/order-history" element={<OrderHistory />} />
             <Route path="/refunds" element={<Refunds />} />
             <Route path="/quotations" element={<Quotations />} />

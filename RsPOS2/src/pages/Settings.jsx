@@ -44,6 +44,8 @@ function CompanyTab({ company, setCompany, isOwner }) {
   const [serviceTaxRate, setServiceTaxRate] = useState(() => resolveCompanyTax(company).serviceTaxRate);
   const [floatTarget, setFloatTarget] = useState(company.openingFloatTarget ?? 200);
   const [cashRounding, setCashRounding] = useState(company.cashRounding !== false);
+  const [noReceiptLimit, setNoReceiptLimit] = useState(company.noReceiptReturnLimit ?? 100);
+  const [laybyDepositPct, setLaybyDepositPct] = useState(company.laybyDepositPct ?? 20);
   const [logoFile, setLogoFile] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -56,6 +58,8 @@ function CompanyTab({ company, setCompany, isOwner }) {
       salesTaxRate: Number(salesTaxRate || 0), serviceTaxRate: Number(serviceTaxRate || 0),
       openingFloatTarget: Number(floatTarget || 200),
       cashRounding,
+      noReceiptReturnLimit: Math.max(0, Number(noReceiptLimit || 0)),
+      laybyDepositPct: Math.min(100, Math.max(0, Number(laybyDepositPct || 0))),
     };
     if (!payload.name) { setError("Company name is required."); return; }
     if (!(payload.openingFloatTarget > 0)) { setError("Opening float target must be greater than 0."); return; }
@@ -105,6 +109,10 @@ function CompanyTab({ company, setCompany, isOwner }) {
         <span>Round cash bills to the nearest 5 sen <span className="hint">(Bank Negara rounding — card/e-wallet stay exact)</span></span>
       </label>
       <div className="field"><label>Opening float target (RM) <span className="hint">— the exact amount a cashier must count at Open Day</span></label><input type="number" step="0.01" min="0" value={floatTarget} onChange={(e) => setFloatTarget(e.target.value)} disabled={!isOwner} /></div>
+      <div className="field-row">
+        <div className="field"><label>Return without a receipt — limit (RM) <span className="hint">— per return, with a manager's approval; 0 turns it off</span></label><input type="number" step="1" min="0" value={noReceiptLimit} onChange={(e) => setNoReceiptLimit(e.target.value)} disabled={!isOwner} /></div>
+        <div className="field"><label>Layby minimum deposit (%)</label><input type="number" step="1" min="0" max="100" value={laybyDepositPct} onChange={(e) => setLaybyDepositPct(e.target.value)} disabled={!isOwner} /></div>
+      </div>
       <div className="field">
         <label>Company logo</label>
         <input type="file" accept="image/*" disabled={!isOwner} onChange={(e) => setLogoFile(e.target.files[0] || null)} />

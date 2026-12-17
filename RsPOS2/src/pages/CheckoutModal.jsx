@@ -23,6 +23,32 @@ import { HardwareManager } from "../lib/hardwareManager.js";
 import { QrInline } from "../lib/qrInline.jsx";
 import { applyCashRounding } from "../lib/rounding.js";
 import { t } from "../lib/i18n.jsx";
+import { findGiftCard } from "../lib/storeOps.js";
+import { cleanGiftCode, giftCardProblem } from "../lib/storeExtras.js";
+
+/** A gift card / store credit code with its balance looked up. */
+function GiftCodeInput({ value, onChange, amount }) {
+  const [info, setInfo] = useState(null);
+  async function check() {
+    const code = cleanGiftCode(value);
+    if (!code) { setInfo({ err: "Not a gift card code (GC-XXXX-XXXX)." }); return; }
+    onChange(code);
+    try {
+      const card = await findGiftCard(code);
+      setInfo(card ? { card, err: giftCardProblem(card, amount) } : { err: "No gift card with that code." });
+    } catch (e) { setInfo({ err: e.message }); }
+  }
+  return (
+    <div className="field"><label>{t("Gift card / store credit code")}</label>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input className="mono" placeholder="GC-XXXX-XXXX" style={{ flex: 1 }} value={value} onChange={(e) => { onChange(e.target.value); setInfo(null); }} onBlur={check} />
+        <button className="btn btn-sm" type="button" onClick={check}>{t("Check")}</button>
+      </div>
+      {info?.card && <p className="hint">Balance: <span className="money">{fmtMoney(info.card.balance)}</span>{info.card.customerName ? ` — ${info.card.customerName}` : ""}</p>}
+      {info?.err && <p className="hint text-danger">{info.err}</p>}
+    </div>
+  );
+}
 
 const METHODS = [
   { id: "cash", label: "Cash" },
@@ -30,6 +56,7 @@ const METHODS = [
   { id: "ewallet", label: "E-Wallet" },
   { id: "duitnow", label: "DuitNow QR" },
   { id: "credit", label: "Credit" },
+  { id: "giftcard", label: "Gift card" },
   { id: "split", label: "Split" },
 ];
 
@@ -88,6 +115,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
   const { total, roundingAdj } = applyCashRounding(exactTotal, payMethod, cashRounding);
   const [cashGiven, setCashGiven] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
+  const [giftCode, setGiftCode] = useState("");
   const [splits, setSplits] = useState([{ method: "cash", amount: 0 }, { method: "card", amount: 0 }]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -147,8 +175,15 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
       if (payment.amountTendered < total) { setError(t("Cash received is less than the total due.")); return; }
     } else if (payMethod === "split") {
       if (splitRemaining !== 0) { setError(splitRemaining > 0 ? "Split payments don't add up to the total yet." : "Split payments add up to more than the total."); return; }
-      payment.splits = splits.filter((s) => (Number(s.amount) || 0) > 0).map((s) => ({ method: s.method, amount: Number(s.amount) }));
+      const used = splits.filter((s) => (Number(s.amount) || 0) > 0);
+      if (used.some((s) => s.method === "giftcard" && !cleanGiftCode(s.code))) { setError("Type the gift card code for the gift card part."); return; }
+      payment.splits = used.map((s) => ({ method: s.method, amount: Number(s.amount), ...(s.method === "giftcard" ? { code: cleanGiftCode(s.code) } : {}) }));
       payment.amountTendered = splitSum;
+    } else if (payMethod === "giftcard") {
+      const code = cleanGiftCode(giftCode);
+      if (!code) { setError("Type the gift card code."); return; }
+      payment.giftCardCode = code;
+      payment.amountTendered = total;
     } else if (payMethod === "credit" && !customerId) {
       setError("Select a customer above before charging to credit.");
       return;
@@ -252,9 +287,14 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
                 <div className="field-row" key={i}>
                   <div className="field"><label>{t("Method")}</label>
                     <select value={s.method} onChange={(e) => updateSplit(i, { method: e.target.value })}>
-                      {["cash", "card", "ewallet"].map((m) => <option key={m} value={m}>{m}</option>)}
+                      {["cash", "card", "ewallet", "giftcard"].map((m) => <option key={m} value={m}>{m === "giftcard" ? "gift card" : m}</option>)}
                     </select>
                   </div>
+                  {s.method === "giftcard" && (
+                    <div className="field"><label>{t("Code")}</label>
+                      <input className="mono" placeholder="GC-XXXX-XXXX" value={s.code || ""} onChange={(e) => updateSplit(i, { code: e.target.value })} />
+                    </div>
+                  )}
                   <div className="field"><label>{t("Amount")}</label>
                     <input type="number" step="0.01" value={s.amount || ""} onChange={(e) => updateSplit(i, { amount: parseFloat(e.target.value) || 0 })} />
                   </div>
@@ -266,6 +306,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
               </p>
             </>
           )}
+          {payMethod === "giftcard" && <GiftCodeInput value={giftCode} onChange={setGiftCode} amount={total} />}
           {(payMethod === "card" || payMethod === "ewallet") && (
             <div className="field"><label>Reference / approval code <span className="hint">(optional)</span></label>
               <input value={paymentReference} placeholder="e.g. last 4 digits or approval code" onChange={(e) => setPaymentReference(e.target.value)} />

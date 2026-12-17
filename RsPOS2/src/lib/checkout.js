@@ -37,6 +37,7 @@ import { planRefund, refundableLines } from "./saleMath.js";
 import { newEinvoiceToken } from "./einvoice.js";
 import { applyCashRounding, cashRoundingOn } from "./rounding.js";
 import { termsDays } from "./receivables.js";
+import { giftCardUses, giftCardProblem, laybyBalance, laybyPaid, newGiftCode } from "./storeExtras.js";
 
 /** The product variant a cart line draws stock from, or null for the
  * product's own stock. Weight-label lines carry a synthetic "wb-…" id
@@ -270,6 +271,8 @@ export async function completeCheckout(payment, redeemedReward = null) {
     amountTendered: payment.amountTendered ?? total,
     splits: payment.splits ?? null,
     paymentReference: payment.paymentReference ?? null,
+    ...(giftUses.length ? { giftCards: giftUses } : {}),
+    ...(laybyRef ? { laybyId: payment.laybyId } : {}),
     pointsAwarded,
     // 'not_required' until Settings > E-Invoice (LHDN) is enabled for
     // this company — see src/lib/einvoice.js / EINVOICE_SST_UPDATE.md.
@@ -292,9 +295,19 @@ export async function completeCheckout(payment, redeemedReward = null) {
     });
   };
 
+  // Gift card / store credit parts of the payment (storeExtras.js), and a
+  // layby being collected (its stock was set aside when it was made).
+  const giftUses = giftCardUses(payment, total);
+  if (giftUses.some((u) => !u.code)) throw new Error("Enter a valid gift card code (GC-XXXX-XXXX).");
+  const giftRefs = giftUses.map((u) => doc(db, "companies", companyId, "giftCards", u.code));
+  const laybyRef = payment.laybyId ? doc(db, "companies", companyId, "laybys", payment.laybyId) : null;
+  if (payment.paymentMethod === "layby" && !laybyRef) throw new Error("No layby to collect.");
+
   const runOnline = () => TenantDB.runTransaction(db, async (tx) => {
     // --- READS FIRST (Firestore transaction rule: all reads precede all writes) ---
     const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+    const giftSnaps = await Promise.all(giftRefs.map((ref) => tx.get(ref)));
+    const laybySnap = laybyRef ? await tx.get(laybyRef) : null;
     const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
     const customerSnap = customerRef ? await tx.get(customerRef) : null;
     const counterSnap = await tx.get(counterRef);
@@ -321,15 +334,38 @@ export async function completeCheckout(payment, redeemedReward = null) {
       }
     }
 
-    const plan = planStockChanges(lines, dataById, -1, where);
+    giftUses.forEach((u, i) => {
+      const problem = giftCardProblem(giftSnaps[i].exists() ? giftSnaps[i].data() : null, u.amount);
+      if (problem) throw new Error(`${u.code}: ${problem}`);
+    });
+    if (laybyRef) {
+      const l = laybySnap?.exists() ? laybySnap.data() : null;
+      if (!l || l.status !== "open") throw new Error("This layby is not open.");
+      if (laybyBalance(l) > 0.005) throw new Error(`This layby still has ${laybyBalance(l).toFixed(2)} to pay.`);
+      if (Math.abs(laybyPaid(l) - total) > 0.05) throw new Error(`The layby was paid ${laybyPaid(l).toFixed(2)} but the sale comes to ${total.toFixed(2)} — prices changed; take the difference on the layby first.`);
+    }
+
+    // A layby's goods already left stock when it was made.
+    const plan = laybyRef ? { work: new Map(), insufficient: [], resulting: lines.map(() => null) } : planStockChanges(lines, dataById, -1, where);
     if (plan.insufficient.length) throw new Error("Insufficient stock — " + plan.insufficient.join("; "));
     snapshotUnitCosts(dataById);
 
     // --- WRITES ---
-    writeStockPlan(tx, plan, productRefs, productIds, session.uid);
-    lines.forEach((l, i) => {
-      tx.set(movementRefs[i], movementDoc(l, i, plan.resulting[i]));
+    if (!laybyRef) {
+      writeStockPlan(tx, plan, productRefs, productIds, session.uid);
+      lines.forEach((l, i) => {
+        tx.set(movementRefs[i], movementDoc(l, i, plan.resulting[i]));
+      });
+    }
+    giftUses.forEach((u, i) => {
+      const bal = Number(giftSnaps[i].data().balance || 0);
+      tx.update(giftRefs[i], { balance: +(bal - u.amount).toFixed(2), lastUsedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: session.uid });
+      tx.set(doc(TenantDB.companyCollection("giftCardMoves")), {
+        companyId, code: u.code, type: "spend", amount: -u.amount, balanceAfter: +(bal - u.amount).toFixed(2), saleId: saleRef.id,
+        createdAt: serverTimestamp(), createdBy: session.uid, byName: session.name,
+      });
     });
+    if (laybyRef) tx.update(laybyRef, { status: "collected", saleId: saleRef.id, collectedAt: serverTimestamp(), collectedBy: session.uid, updatedAt: serverTimestamp(), updatedBy: session.uid });
 
     let pointsAwarded = 0;
     if (customerSnap && customerSnap.exists()) {
@@ -380,6 +416,7 @@ export async function completeCheckout(payment, redeemedReward = null) {
       throw new Error("Credit sales need an internet connection — take another payment method, or wait until the till is back online.");
     }
     if (redeemedReward) throw new Error("Redeeming points needs an internet connection — remove the reward, or wait until the till is back online.");
+    if (giftUses.length || laybyRef) throw new Error("Gift cards and laybys need an internet connection — take another payment method, or wait until the till is back online.");
     const snaps = await Promise.all(productRefs.map((ref) => getDocFromCache(ref).catch(() => null)));
     const dataById = new Map(snaps.filter((sn) => sn && sn.exists()).map((sn) => [sn.id, sn.data()]));
     const plan = planStockChanges(lines, dataById, -1, where);
@@ -465,7 +502,11 @@ export async function refundSale(saleId, opts = {}) {
  * sale was rung up in a different till session, and appends the refund to
  * the sale's `refunds` history. The sale stays "completed" until every
  * unit is back, then becomes "refunded".
- * Returns { amount, byMethod, closesSale, cashOutRecorded }.
+ * Gift card money goes back on the card it came from; money paid through a
+ * layby comes back as store credit. opts.storeCredit gives the rest
+ * (everything but the customer-credit part) as store credit too, on a new
+ * gift card (storeExtras.js), instead of cash/card.
+ * Returns { amount, byMethod, closesSale, cashOutRecorded, storeCredit }.
  */
 export async function refundSaleLines(saleId, selections, opts = {}) {
   const session = Session.get();
@@ -492,6 +533,28 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
     const customerSnap = customerRef ? await tx.get(customerRef) : null;
     const tillRef = till?.id ? doc(db, "companies", companyId, "cashRegisterSessions", till.id) : null;
     const tillSnap = tillRef ? await tx.get(tillRef) : null;
+    const usedCards = Array.isArray(sale.giftCards) ? sale.giftCards : [];
+    const cardRefs = usedCards.map((u) => doc(db, "companies", companyId, "giftCards", u.code));
+    const cardSnaps = await Promise.all(cardRefs.map((ref) => tx.get(ref)));
+
+    // Where the money goes back: gift card parts onto their cards (up to
+    // what each paid, less what earlier refunds put back), layby and — when
+    // asked — cash/card/e-wallet parts as store credit on a new card.
+    const byMethod = { ...plan.byMethod };
+    let cardBack = Number(byMethod.giftcard || 0);
+    const cardTopUps = [];
+    usedCards.forEach((u, i) => {
+      if (!(cardBack > 0) || !cardSnaps[i].exists()) return;
+      const back = Math.min(cardBack, Number(u.amount || 0) - Number(u.refunded || 0));
+      if (back > 0) { cardTopUps.push({ i, back: +back.toFixed(2) }); cardBack = +(cardBack - back).toFixed(2); }
+    });
+    let credit = cardBack > 0 ? cardBack : 0; // a card that is gone: store credit instead
+    if (byMethod.layby) { credit += Number(byMethod.layby); delete byMethod.layby; }
+    if (opts.storeCredit) for (const m of Object.keys(byMethod)) if (!["credit", "giftcard"].includes(m)) { credit += Number(byMethod[m] || 0); delete byMethod[m]; }
+    if (credit > 0) { byMethod.giftcard = +(Number(byMethod.giftcard || 0) - (cardBack > 0 ? cardBack : 0)).toFixed(2); if (!byMethod.giftcard) delete byMethod.giftcard; byMethod.store_credit = +credit.toFixed(2); }
+    // `plan.byMethod` stays what each payment method gave back (for the
+    // sale's refundedByMethod); `payout` is how the money actually left.
+    const payout = byMethod;
 
     const dataById = new Map(productSnaps.filter((sn) => sn.exists()).map((sn) => [sn.id, sn.data()]));
     // Returned goods go back on the shelf of the branch doing the refund.
@@ -520,7 +583,7 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
     // Cash handed back. In the sale's own till session, cash-up nets it off
     // the sale itself (saleMath.refundedInSession); from any other session
     // the cash leaves THIS drawer, so it's recorded as a cash-out here.
-    const cashBack = Number(plan.byMethod.cash || 0);
+    const cashBack = Number(payout.cash || 0);
     const sameSession = !!till?.id && sale.cashSessionId === till.id;
     let cashOutRecorded = false;
     if (cashBack > 0 && !sameSession && tillSnap?.exists() && tillSnap.data().status === "open") {
@@ -539,7 +602,7 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
     for (const [m, v] of Object.entries(plan.byMethod)) refundedByMethod[m] = +((refundedByMethod[m] || 0) + v).toFixed(2);
     const entry = {
       at: new Date().toISOString(), by: session.uid, byName: session.name,
-      lines: plan.lines, amount: plan.amount, byMethod: plan.byMethod,
+      lines: plan.lines, amount: plan.amount, byMethod: payout,
       cashSessionId: sameSession ? till.id : (till?.id || null), cashOutRecorded, reason,
     };
     tx.update(saleRef, {
@@ -549,8 +612,30 @@ export async function refundSaleLines(saleId, selections, opts = {}) {
       refundedPoints: Number(sale.refundedPoints || 0) + plan.pointsToReverse,
       refunds: [...(sale.refunds || []), entry],
       lastRefundAt: serverTimestamp(),
+      ...(cardTopUps.length ? { giftCards: usedCards.map((u, i) => ({ ...u, refunded: +(Number(u.refunded || 0) + (cardTopUps.find((x) => x.i === i)?.back || 0)).toFixed(2) })) } : {}),
       ...(plan.closesSale ? { status: "refunded", refundedAt: serverTimestamp(), refundedBy: session.uid, refundCashSessionId: till?.id || null } : {}),
     });
-    return { amount: plan.amount, byMethod: plan.byMethod, closesSale: plan.closesSale, cashOutRecorded };
+    cardTopUps.forEach(({ i, back }) => {
+      const bal = Number(cardSnaps[i].data().balance || 0);
+      tx.update(cardRefs[i], { balance: +(bal + back).toFixed(2), updatedAt: serverTimestamp(), updatedBy: session.uid });
+      tx.set(doc(TenantDB.companyCollection("giftCardMoves")), {
+        companyId, code: usedCards[i].code, type: "refund", amount: back, balanceAfter: +(bal + back).toFixed(2), saleId,
+        createdAt: serverTimestamp(), createdBy: session.uid, byName: session.name,
+      });
+    });
+    let storeCredit = null;
+    if (payout.store_credit) {
+      storeCredit = { code: newGiftCode(), amount: payout.store_credit };
+      tx.set(doc(db, "companies", companyId, "giftCards", storeCredit.code), {
+        companyId, code: storeCredit.code, balance: storeCredit.amount, initialValue: storeCredit.amount, status: "active", source: "refund",
+        saleId, receiptNo: sale.receiptNo || null, customerId: sale.customerId || null, customerName: sale.customerName || null,
+        createdAt: serverTimestamp(), createdBy: session.uid, updatedAt: serverTimestamp(), updatedBy: session.uid,
+      });
+      tx.set(doc(TenantDB.companyCollection("giftCardMoves")), {
+        companyId, code: storeCredit.code, type: "issue", amount: storeCredit.amount, balanceAfter: storeCredit.amount, saleId, reason: reason || "Refund as store credit",
+        createdAt: serverTimestamp(), createdBy: session.uid, byName: session.name,
+      });
+    }
+    return { amount: plan.amount, byMethod: payout, closesSale: plan.closesSale, cashOutRecorded, storeCredit };
   });
 }
