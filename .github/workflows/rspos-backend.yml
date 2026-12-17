@@ -66,7 +66,7 @@ jobs:
       - name: Lint functions
         run: npx eslint functions --quiet
       - name: Unit and security rules tests
-        run: bash tests/run.sh mathtest erplink payments sso rules-test rules-sub
+        run: bash tests/run.sh mathtest erplink payments sso storeextras rules-test rules-sub rules-store
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v4

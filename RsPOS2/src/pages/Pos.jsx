@@ -40,6 +40,7 @@ import { useSession } from "../lib/session.jsx";
 import { db } from "../firebase.js";
 import { doc, getDoc } from "firebase/firestore";
 import { CheckoutModal } from "./CheckoutModal.jsx";
+import { LaybyModal } from "../components/LaybyModal.jsx";
 import { cashRoundingOn } from "../lib/rounding.js";
 import { policyFor, useApproval } from "../lib/approvals.jsx";
 import { t } from "../lib/i18n.jsx";
@@ -415,6 +416,7 @@ function PosInner() {
   const { checking, openTill } = useOpenTill();
   const { lines, subtotal, customerId, delivery } = useCart();
   const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [laybyOpen, setLaybyOpen] = useState(false);
   const { session } = useSession();
   const liveCompany = useCompany(session?.companyId);
 
@@ -1005,6 +1007,7 @@ function PosInner() {
           <div className="ps-quick-row" style={{ marginTop: 10 }}>
             <button className="btn btn-sm" type="button" onClick={noSale}>{t("No Sale")}</button>
             <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={holdSale}>{t("Hold")}</button>
+            <button className="btn btn-sm" type="button" disabled={!hasLines} onClick={() => setLaybyOpen(true)} title={t("Deposit now, collect when paid in full")}>{t("Layby")}</button>
           </div>
         </div>
       </div>
@@ -1090,6 +1093,15 @@ function PosInner() {
           customerId={customerId}
           customers={customers}
           onClose={() => setCheckoutOpen(false)}
+        />
+      )}
+      {laybyOpen && (
+        <LaybyModal
+          total={grandTotal}
+          customerId={customerId}
+          customers={customers}
+          depositPct={Number(companyInfo.laybyDepositPct) > 0 ? Number(companyInfo.laybyDepositPct) : 20}
+          onClose={() => setLaybyOpen(false)}
         />
       )}
       {/* Last, so it sits above any window that asked for it. */}

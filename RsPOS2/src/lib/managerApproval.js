@@ -61,3 +61,34 @@ export async function verifyManagerApproval(username, password) {
     try { await deleteApp(tempApp); } catch { /* ignore */ }
   }
 }
+
+/** Verifies any active member's own username and password (staff
+ * clocking in at a shared till, storeExtras.js). Returns
+ * { ok: true, uid, name, role } or { ok: false, error }. Like
+ * verifyManagerApproval, it never touches the till's signed-in session. */
+export async function verifyStaffLogin(username, password) {
+  const companyId = Session.get()?.companyId;
+  if (!companyId) return { ok: false, error: "No active company session." };
+  const pointer = await Session.resolveUsername((username || "").trim().toLowerCase());
+  if (!pointer) return { ok: false, error: "We couldn't find that username." };
+  if (pointer.companyId !== companyId) return { ok: false, error: "That account isn't a member of this company." };
+  const tempApp = initializeApp(firebaseConfigObject, `clock-${Date.now()}`);
+  const tempAuth = withAuthEmulator(getAuth(tempApp));
+  try {
+    const cred = await signInWithEmailAndPassword(tempAuth, pointer.email, password);
+    const memberSnap = await getDoc(doc(db, "companies", companyId, "members", cred.user.uid));
+    if (!memberSnap.exists() || memberSnap.data().active !== true) {
+      return { ok: false, error: "That account isn't an active member of this company." };
+    }
+    const m = memberSnap.data();
+    return { ok: true, uid: cred.user.uid, name: m.name || username, role: m.role };
+  } catch (e) {
+    if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found"].includes(e.code)) {
+      return { ok: false, error: "Incorrect username or password." };
+    }
+    return { ok: false, error: "Verification failed: " + e.message };
+  } finally {
+    try { await signOut(tempAuth); } catch { /* ignore */ }
+    try { await deleteApp(tempApp); } catch { /* ignore */ }
+  }
+}

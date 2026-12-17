@@ -22,9 +22,9 @@
 //   3. members/{uid}.permissionOverrides       — admin's per-user override
 
 export const PAGE_KEYS = [
-  "pos", "held-sales", "order-history", "refunds", "quotations", "deliveries",
+  "pos", "held-sales", "order-history", "refunds", "gift-cards", "laybys", "quotations", "deliveries",
   "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels",
-  "customers", "employees", "loyalty", "promotions",
+  "customers", "attendance", "employees", "loyalty", "promotions",
   "reports", "audit-log",
   "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice",
   "settings", "hardware", "backup",
@@ -35,6 +35,9 @@ export const PAGE_LABELS = {
   "held-sales": "Held Sales",
   "order-history": "Order History",
   "refunds": "Refunds",
+  "gift-cards": "Gift Cards & Credit",
+  "laybys": "Layby",
+  "attendance": "Clock In / Out",
   "quotations": "Quotations",
   "deliveries": "Deliveries",
   "products": "Products",
@@ -70,15 +73,15 @@ export const PAGE_LABELS = {
 // Owner isn't listed here — an owner always has every page, full stop, so
 // they can never accidentally lock themselves out.
 const ROLE_BASELINE = {
-  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "settings", "hardware"],
-  supervisor: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "cash-register", "customers", "loyalty", "promotions"],
-  cashier: ["pos", "held-sales", "order-history", "quotations", "deliveries", "cash-register", "customers", "loyalty", "promotions"],
-  sales_rep: ["pos", "held-sales", "order-history", "quotations", "customers", "loyalty", "promotions"],
-  storekeeper: ["products", "inventory", "purchase-orders", "grn", "suppliers", "purchase-returns", "barcode-labels"],
-  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
-  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice"],
+  manager: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "purchase-orders", "grn", "suppliers", "supplier-invoices", "purchase-returns", "branches", "cash-register", "barcode-labels", "customers", "employees", "loyalty", "promotions", "reports", "audit-log", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "settings", "hardware", "gift-cards", "laybys", "attendance"],
+  supervisor: ["pos", "held-sales", "order-history", "refunds", "quotations", "deliveries", "products", "inventory", "cash-register", "customers", "loyalty", "promotions", "gift-cards", "laybys", "attendance"],
+  cashier: ["pos", "held-sales", "order-history", "quotations", "deliveries", "cash-register", "customers", "loyalty", "promotions", "gift-cards", "laybys", "attendance"],
+  sales_rep: ["pos", "held-sales", "order-history", "quotations", "customers", "loyalty", "promotions", "laybys", "attendance"],
+  storekeeper: ["products", "inventory", "purchase-orders", "grn", "suppliers", "purchase-returns", "barcode-labels", "attendance"],
+  accountant: ["order-history", "suppliers", "supplier-invoices", "grn", "cash-register", "reports", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "gift-cards", "attendance"],
+  auditor: ["order-history", "inventory", "reports", "audit-log", "grn", "supplier-invoices", "purchase-returns", "invoices", "customer-ledger", "supplier-ledger", "cash-book", "petty-cash", "expenses", "einvoice", "gift-cards", "attendance"],
   viewer: ["order-history", "inventory", "reports"],
-  delivery_driver: ["deliveries"],
+  delivery_driver: ["deliveries", "attendance"],
 };
 
 function baselineFor(role) {

@@ -470,6 +470,89 @@ service cloud.firestore {
         allow update, delete: if false; // append-only ledger
       }
 
+      // ---- Gift cards / store credit, layby, clock-in, returns without a
+      // receipt (src/lib/storeExtras.js, src/lib/storeOps.js) ----
+      // A card's balance only goes down at the till (never below 0), goes up
+      // on a top-up or a refund back onto it, and a card is cancelled by an
+      // owner/manager. Goodwill cards (no money taken) are owner/manager only.
+      match /giftCards/{code} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier']) && stampedOnCreate(companyId) &&
+          code.matches('^GC-[A-Z2-9]{4}-[A-Z2-9]{4}$') && request.resource.data.code == code &&
+          request.resource.data.status == 'active' &&
+          request.resource.data.balance is number && request.resource.data.balance > 0 &&
+          request.resource.data.balance == request.resource.data.initialValue &&
+          (request.resource.data.get('source', '') != 'goodwill' || isOwnerOrManager(companyId));
+        allow update: if preservesAuditFields() && resource.data.status == 'active' && (
+          (hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) &&
+            onlyTouches(['balance', 'lastUsedAt', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.balance is number &&
+            request.resource.data.balance >= 0 && request.resource.data.balance <= resource.data.balance) ||
+          (hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier']) &&
+            onlyTouches(['balance', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.balance is number && request.resource.data.balance > resource.data.balance) ||
+          (isOwnerOrManager(companyId) && request.resource.data.status == 'void' &&
+            onlyTouches(['status', 'voidReason', 'voidedAt', 'voidedBy', 'updatedAt', 'updatedBy'])));
+        allow delete: if false;
+      }
+      // Every change to a card: append-only.
+      match /giftCardMoves/{moveId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId);
+        allow update, delete: if false;
+      }
+      // Layby: made with a deposit, one payment at a time after that,
+      // collected by a sale, cancelled by a supervisor or above (keeping
+      // the money: owner/manager). Never deleted.
+      match /laybys/{laybyId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) && stampedOnCreate(companyId) &&
+          request.resource.data.status == 'open' &&
+          request.resource.data.total is number && request.resource.data.total > 0 &&
+          request.resource.data.payments is list && request.resource.data.payments.size() == 1;
+        allow update: if preservesAuditFields() && resource.data.status == 'open' && (
+          (hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) &&
+            request.resource.data.status == 'open' && onlyTouches(['payments', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.payments.size() == resource.data.payments.size() + 1) ||
+          (hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']) &&
+            request.resource.data.status == 'collected' &&
+            onlyTouches(['status', 'saleId', 'collectedAt', 'collectedBy', 'updatedAt', 'updatedBy'])) ||
+          (hasRole(companyId, ['owner', 'manager', 'supervisor']) && request.resource.data.status == 'cancelled' &&
+            onlyTouches(['status', 'cancelReason', 'refund', 'refundAmount', 'storeCredit', 'cancelledAt', 'cancelledBy', 'updatedAt', 'updatedBy']) &&
+            (request.resource.data.refund != 'keep' || isOwnerOrManager(companyId))));
+        allow delete: if false;
+      }
+      // Clock-in at the till: a person clocks themselves in (or is clocked
+      // in at the till after typing their own password). The clock-in and
+      // clock-out times are the server's. Owner/manager correct a record
+      // with a reason. Never deleted.
+      match /attendance/{recId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant', 'auditor']) ||
+          (isMember(companyId) && resource.data.uid == request.auth.uid);
+        allow create: if isMember(companyId) && stampedOnCreate(companyId) &&
+          request.resource.data.inAt == request.time && request.resource.data.outAt == null &&
+          (request.resource.data.uid == request.auth.uid || hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier']));
+        allow update: if preservesAuditFields() && (
+          (resource.data.outAt == null && request.resource.data.outAt == request.time &&
+            onlyTouches(['outAt', 'outTerminalId', 'updatedAt', 'updatedBy']) &&
+            (resource.data.uid == request.auth.uid || hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier']))) ||
+          (isOwnerOrManager(companyId) &&
+            onlyTouches(['inAt', 'outAt', 'status', 'editReason', 'editedBy', 'editedAt', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.editReason is string && request.resource.data.editReason.size() > 0));
+        allow delete: if false;
+      }
+      // Returns without a receipt: a reason, a manager's name, and no more
+      // than the company's limit (Settings, default 100). Append-only.
+      match /noReceiptReturns/{returnId} {
+        allow read: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'accountant', 'auditor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier']) && stampedOnCreate(companyId) &&
+          request.resource.data.amount is number && request.resource.data.amount > 0 &&
+          request.resource.data.amount <= get(/databases/$(database)/documents/companies/$(companyId)).data.get('noReceiptReturnLimit', 100) &&
+          request.resource.data.reason is string && request.resource.data.reason.size() > 0 &&
+          request.resource.data.approvedBy is string && request.resource.data.approvedBy.size() > 0;
+        allow update, delete: if false;
+      }
+
       match /heldSales/{holdId} {
         allow read, create, update, delete: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'sales_rep']);
       }
