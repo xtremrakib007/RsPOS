@@ -34,9 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Node 22: the hosting deploy action runs the latest Firebase CLI,
+      # which refuses to start on Node 20.
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: RsPOS2/package-lock.json
       - name: Install dependencies
