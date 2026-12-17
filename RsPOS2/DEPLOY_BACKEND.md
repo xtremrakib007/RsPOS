@@ -44,6 +44,7 @@ In Google Cloud → IAM for `rs-pos-sls`, give its service account these roles:
 | Firebase Rules Admin | Firestore and Storage rules |
 | Cloud Datastore Index Admin | Firestore indexes |
 | Firebase Extensions Viewer | the CLI checks extensions on every deploy |
+| Service Usage Consumer | the CLI checks the APIs it needs are on (Storage rules stop with a 403 without it) |
 
 ### 2. Secrets
 The functions read six secrets from Secret Manager. Set each one once:
