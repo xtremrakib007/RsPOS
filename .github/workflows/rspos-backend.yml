@@ -23,7 +23,7 @@ on:
       only:
         description: What to deploy
         type: choice
-        options: [all, functions, rules]
+        options: [all, functions, rules, firestore]
         default: all
 
 permissions:
@@ -106,6 +106,9 @@ jobs:
           fi
           printf '%s' "$SA_KEY" > "$RUNNER_TEMP/sa.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+          # Which account the key is for (not secret), so the roles in
+          # DEPLOY_BACKEND.md can be given to the right one.
+          node -e 'const k=require(process.argv[1]); console.log("Deploying as " + k.client_email + " (key for project " + k.project_id + ")")' "$RUNNER_TEMP/sa.json"
 
       - uses: google-github-actions/setup-gcloud@v2
 
@@ -115,6 +118,7 @@ jobs:
           case "${{ github.event.inputs.only || 'all' }}" in
             functions) only="functions" ;;
             rules)     only="firestore:rules,firestore:indexes,storage" ;;
+            firestore) only="firestore:rules,firestore:indexes" ;;
             *)         only="functions,firestore:rules,firestore:indexes,storage" ;;
           esac
           echo "only=$only" >> "$GITHUB_OUTPUT"
