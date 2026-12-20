@@ -80,6 +80,9 @@ service cloud.firestore {
     }
 
     // A field-scoped update: caller may only be touching the given keys.
+    // (It also keeps companyId / createdBy / createdAt as they were, so it
+    // needs no preservesAuditFields() — which errors on older records saved
+    // without those fields.)
     // Used for the handful of cases where a transaction started by a
     // lower-privileged role (completing a sale, receiving a PO) needs to
     // patch one or two specific fields on a doc it can't otherwise edit —
@@ -246,7 +249,6 @@ service cloud.firestore {
         // quantity received, expiry and cost stay as they were booked in,
         // so a modified client can't quietly rewrite stock history.
         allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
-          preservesAuditFields() &&
           onlyTouches(['writtenOff', 'updatedAt', 'updatedBy']) &&
           request.resource.data.get('writtenOff', 0) is number &&
           request.resource.data.get('writtenOff', 0) >= resource.data.get('writtenOff', 0) &&
@@ -264,7 +266,6 @@ service cloud.firestore {
         // Only the status moves (in stock / sold / damaged). The serial
         // number and the product it belongs to never change.
         allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
-          preservesAuditFields() &&
           onlyTouches(['status', 'updatedAt', 'updatedBy']) &&
           request.resource.data.status in ['in_stock', 'sold', 'damaged'];
         allow delete: if false;
@@ -641,7 +642,7 @@ service cloud.firestore {
         // added, never edited away. Closing records the count once — the
         // variance must be the real counted minus expected — and a closed
         // day can't be reopened or changed afterwards.
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && preservesAuditFields() &&
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) &&
           resource.data.status == 'open' &&
           request.resource.data.status in ['open', 'closed'] &&
           onlyTouches(['status', 'cashIn', 'cashOut', 'closingCountedAmount', 'closingBreakdown', 'expectedAmount',
@@ -662,7 +663,7 @@ service cloud.firestore {
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
         // A petty-cash expense is part of the tin's ledger (which is itself
         // add-only), so it is locked once recorded. Others can be corrected.
-        allow update: if isOwnerOrManager(companyId) && preservesAuditFields() &&
+        allow update: if isOwnerOrManager(companyId) &&
           resource.data.get('paymentMethod', 'cash') != 'pettyCash' &&
           onlyTouches(['category', 'amount', 'paymentMethod', 'note', 'updatedAt', 'updatedBy']) &&
           request.resource.data.amount is number && request.resource.data.amount > 0;
@@ -700,7 +701,7 @@ service cloud.firestore {
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
         // Only the status moves (unpaid to paid); the supplier, amount and
         // invoice number stay as booked, so a payable can't be shrunk.
-        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']) && preservesAuditFields() &&
+        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']) &&
           onlyTouches(['status', 'updatedAt', 'updatedBy']);
         allow delete: if isOwnerOrManager(companyId);
       }
