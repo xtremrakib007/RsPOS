@@ -28,7 +28,7 @@ SUITES=(
   b12:e2e b36:e2e b7:e2e c:e2e adjust:e2e
   test:e2e hwui:e2e ble:e2e epos:e2e blesale:e2e offline:e2e emp:e2e po:e2e misc:e2e
   povariants:e2e:LEGACY_STOCK=1 branchstock:e2e:LEGACY_STOCK=1
-  rules-test:rules rules-sub:rules rules-store:rules
+  rules-test:rules rules-sub:rules rules-store:rules rules-hardening:rules
   mathtest:unit erplink:unit payments:unit sso:unit storeextras:unit
 )
 
