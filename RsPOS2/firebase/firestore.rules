@@ -80,6 +80,9 @@ service cloud.firestore {
     }
 
     // A field-scoped update: caller may only be touching the given keys.
+    // (It also keeps companyId / createdBy / createdAt as they were, so it
+    // needs no preservesAuditFields() — which errors on older records saved
+    // without those fields.)
     // Used for the handful of cases where a transaction started by a
     // lower-privileged role (completing a sale, receiving a PO) needs to
     // patch one or two specific fields on a doc it can't otherwise edit —
@@ -240,7 +243,17 @@ service cloud.firestore {
       // it came in as.
       match /stockBatches/{batchId} {
         allow read: if isMember(companyId);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        // Once received, only the running write-off count may change, and
+        // only upwards, never past what was received. Product, branch,
+        // quantity received, expiry and cost stay as they were booked in,
+        // so a modified client can't quietly rewrite stock history.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+          onlyTouches(['writtenOff', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.get('writtenOff', 0) is number &&
+          request.resource.data.get('writtenOff', 0) >= resource.data.get('writtenOff', 0) &&
+          request.resource.data.get('writtenOff', 0) <= resource.data.get('qtyReceived', 0);
+        allow delete: if false;
       }
 
       // Individually tracked serial numbers (PRD "Inventory: Serial number
@@ -249,7 +262,13 @@ service cloud.firestore {
       // note) — a serial's status is set manually here for now.
       match /productSerials/{serialId} {
         allow read: if isMember(companyId);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) && stampedOnCreate(companyId);
+        // Only the status moves (in stock / sold / damaged). The serial
+        // number and the product it belongs to never change.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'supervisor']) &&
+          onlyTouches(['status', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.status in ['in_stock', 'sold', 'damaged'];
+        allow delete: if false;
       }
 
       // Branch-to-branch stock transfer log (PRD "Inventory: Stock
@@ -409,7 +428,23 @@ service cloud.firestore {
         // Cashiers and delivery drivers may only move a home delivery along
         // (assign driver, out / delivered / not delivered) — the `delivery`
         // map and nothing else, and only on a sale that already is a delivery.
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor']) ||
+        // Managers may record refunds (checkout.js processRefund), e-invoice
+        // progress (EInvoice.jsx) and delivery moves — those fields only.
+        // What was sold, the prices, the total, the payment and who sold it
+        // can never be rewritten after the sale, a refunded sale can't be
+        // un-refunded, and refunds can't add up to more than the sale.
+        allow update: if (hasRole(companyId, ['owner', 'manager', 'supervisor']) &&
+            onlyTouches(['status', 'refundedAt', 'refundedBy', 'refundCashSessionId',
+              'refundedQty', 'refundedTotal', 'refundedByMethod', 'refundedPoints', 'refunds',
+              'lastRefundAt', 'giftCards',
+              'einvoiceStatus', 'einvoiceConsolidation', 'einvoiceUuid', 'einvoiceError',
+              'einvoiceIssuedManually', 'einvoiceValidatedAt',
+              'delivery', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.status in ['completed', 'refunded'] &&
+            !(resource.data.status == 'refunded' && request.resource.data.status == 'completed') &&
+            request.resource.data.get('refundedTotal', 0) is number &&
+            request.resource.data.get('refundedTotal', 0) >= resource.data.get('refundedTotal', 0) &&
+            request.resource.data.get('refundedTotal', 0) <= resource.data.total + 0.01) ||
           (hasRole(companyId, ['cashier', 'delivery_driver']) &&
             resource.data.get('delivery', null) != null &&
             request.resource.data.delivery is map &&
@@ -603,19 +638,48 @@ service cloud.firestore {
             // Open Day for a company that hadn't saved this setting yet.
             request.resource.data.openingFloat ==
               get(/databases/$(database)/documents/companies/$(companyId)).data.get('openingFloatTarget', 200));
-        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) && preservesAuditFields();
+        // While the day is open, cash in / cash out entries are only ever
+        // added, never edited away. Closing records the count once — the
+        // variance must be the real counted minus expected — and a closed
+        // day can't be reopened or changed afterwards.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) &&
+          resource.data.status == 'open' &&
+          request.resource.data.status in ['open', 'closed'] &&
+          onlyTouches(['status', 'cashIn', 'cashOut', 'closingCountedAmount', 'closingBreakdown', 'expectedAmount',
+            'variance', 'closedAt', 'closedByName', 'approvedByName', 'approvedAt', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.get('cashIn', []).size() >= resource.data.get('cashIn', []).size() &&
+          request.resource.data.get('cashOut', []).size() >= resource.data.get('cashOut', []).size() &&
+          (request.resource.data.status == 'open' ||
+            (request.resource.data.closingCountedAmount is number &&
+              request.resource.data.expectedAmount is number &&
+              request.resource.data.variance is number &&
+              math.abs(request.resource.data.variance -
+                (request.resource.data.closingCountedAmount - request.resource.data.expectedAmount)) < 0.01));
         allow delete: if false;
       }
 
       match /expenses/{expenseId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'accountant', 'auditor', 'viewer']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
-        allow update, delete: if isOwnerOrManager(companyId);
+        // A petty-cash expense is part of the tin's ledger (which is itself
+        // add-only), so it is locked once recorded. Others can be corrected.
+        allow update: if isOwnerOrManager(companyId) &&
+          resource.data.get('paymentMethod', 'cash') != 'pettyCash' &&
+          onlyTouches(['category', 'amount', 'paymentMethod', 'note', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.amount is number && request.resource.data.amount > 0;
+        allow delete: if isOwnerOrManager(companyId) && resource.data.get('paymentMethod', 'cash') != 'pettyCash';
       }
 
       match /purchaseOrders/{poId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor', 'viewer']);
-        allow write: if hasRole(companyId, ['owner', 'manager', 'storekeeper']);
+        allow create: if hasRole(companyId, ['owner', 'manager', 'storekeeper']) && stampedOnCreate(companyId);
+        // An order is placed, then received once. What was ordered, from
+        // whom and at what cost stays fixed; receiving only marks it done.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'storekeeper']) &&
+          resource.data.status != 'received' &&
+          request.resource.data.status == 'received' &&
+          onlyTouches(['status', 'receivedAt', 'receivedBy', 'updatedAt', 'updatedBy']);
+        allow delete: if isOwnerOrManager(companyId) && resource.data.status != 'received';
       }
 
       // Goods Received Note — written by purchase-orders.js's receiveOrder()
@@ -635,7 +699,10 @@ service cloud.firestore {
       match /supplierInvoices/{invoiceId} {
         allow read: if hasRole(companyId, ['owner', 'manager', 'storekeeper', 'accountant', 'auditor']);
         allow create: if hasRole(companyId, ['owner', 'manager', 'accountant']) && stampedOnCreate(companyId);
-        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']);
+        // Only the status moves (unpaid to paid); the supplier, amount and
+        // invoice number stay as booked, so a payable can't be shrunk.
+        allow update: if hasRole(companyId, ['owner', 'manager', 'accountant']) &&
+          onlyTouches(['status', 'updatedAt', 'updatedBy']);
         allow delete: if isOwnerOrManager(companyId);
       }
 
@@ -724,9 +791,25 @@ service cloud.firestore {
 
     // Fail-safe default: any unlisted/forgotten collection defaults to
     // member-read / owner-manager-write rather than open access (2.6).
+    //
+    // Firestore allows a write if ANY matching rule allows it, so without
+    // the exclusion below this default would also let an owner or manager
+    // write the collections that have their own, stricter rules above —
+    // rewriting a sale, editing an append-only ledger, deleting the audit
+    // log. Those collections are listed here so only their own rules apply.
+    function hasOwnStrictRules(collection) {
+      return collection in [
+        'sales', 'stockBatches', 'productSerials', 'cashRegisterSessions', 'expenses',
+        'purchaseOrders', 'supplierInvoices', 'goodsReceivedNotes', 'purchaseReturns',
+        'pettyCashTransactions', 'supplierPayments', 'creditTransactions', 'inventoryMovements',
+        'activityLogs', 'voidEvents', 'noSaleEvents', 'priceChanges', 'counters',
+        'giftCards', 'giftCardMoves', 'laybys', 'noReceiptReturns', 'attendance',
+        'creditLimitRequests', 'stockTransfers', 'stockTakes'
+      ];
+    }
     match /{path=**}/companies/{companyId}/{collection}/{docId} {
       allow read: if isMember(companyId);
-      allow write: if isOwnerOrManager(companyId);
+      allow write: if isOwnerOrManager(companyId) && !hasOwnStrictRules(collection);
     }
   }
 }
