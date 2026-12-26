@@ -96,7 +96,7 @@ function BackupRestoreInner() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      if (!parsed.collections || typeof parsed.collections !== "object") throw new Error("Not a recognized RsPos backup file");
+      if (!parsed.collections || typeof parsed.collections !== "object") throw new Error("Not a recognized RsSmart POS backup file");
       setPendingParsed(parsed);
       const totalDocs = Object.values(parsed.collections).reduce((s, arr) => s + (arr?.length || 0), 0);
       setPreview(`Backup from ${parsed.exportedAt ? new Date(parsed.exportedAt).toLocaleString() : "an unknown date"}${parsed.companyName ? ` (${parsed.companyName})` : ""} — ${totalDocs} record(s) across ${Object.keys(parsed.collections).length} collections.`);

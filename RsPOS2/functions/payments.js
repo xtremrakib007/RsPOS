@@ -46,8 +46,8 @@ function create({ db, http, env: rawEnv, prices, today = () => new Date().toISOS
 
   async function billplzBill({ cid, name, email, phone }, q, dueAt, returnUrl) {
     const body = form({
-      collection_id: env.BILLPLZ_COLLECTION_ID, email: email || "", mobile: phone || "", name: String(name || "RsPOS shop").slice(0, 255),
-      amount: q.minor, due_at: dueAt, description: `RsPOS ${q.name} (${q.period === "year" ? "yearly" : "monthly"}) — ${name}`.slice(0, 200),
+      collection_id: env.BILLPLZ_COLLECTION_ID, email: email || "", mobile: phone || "", name: String(name || "RsSmart POS shop").slice(0, 255),
+      amount: q.minor, due_at: dueAt, description: `RsSmart POS ${q.name} (${q.period === "year" ? "yearly" : "monthly"}) — ${name}`.slice(0, 200),
       callback_url: `${env.PAY_API_URL}/billplz`, redirect_url: returnUrl, reference_1_label: "Shop", reference_1: cid,
     });
     const r = await http(`${billplzBase()}/api/v3/bills`, { method: "POST", headers: { Authorization: "Basic " + Buffer.from(`${env.BILLPLZ_API_KEY}:`).toString("base64"), "Content-Type": "application/x-www-form-urlencoded" }, body });
@@ -70,11 +70,11 @@ function create({ db, http, env: rawEnv, prices, today = () => new Date().toISOS
     const company = await db.get(`companies/${cid}`);
     if (!company) throw new UserError("Shop not found.");
     const s = company.subscription || {};
-    if (s.billedBy === "platform") throw new UserError("RsPOS is paid together with your STSB plan — pay there.");
+    if (s.billedBy === "platform") throw new UserError("RsSmart POS is paid together with your RsSmart plan — pay there.");
     let q;
     try { q = B.quote(prices, String(data.plan || ""), company.currency || "MYR", data.period === "year" ? "year" : "month"); } catch (e) { throw new UserError(e.message); }
     const returnUrl = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(String(data.returnUrl || "")) ? `${data.returnUrl}/settings?paid=1` : "";
-    if (!returnUrl) throw new UserError("Open RsPOS from its https address to pay online.");
+    if (!returnUrl) throw new UserError("Open RsSmart POS from its https address to pay online.");
     const billing = (await db.get(`billing/${cid}`)) || {};
     const who = { cid, name: company.name, email: member.email, phone: member.phone || company.phone };
 
@@ -84,7 +84,7 @@ function create({ db, http, env: rawEnv, prices, today = () => new Date().toISOS
       const meta = { product: B.PRODUCT, company: cid, plan: q.planId };
       const body = form({
         mode: "subscription", customer_email: member.email || "", success_url: returnUrl, cancel_url: returnUrl.replace("?paid=1", ""),
-        line_items: { 0: { quantity: 1, price_data: { currency: q.currency.toLowerCase(), unit_amount: q.minor, recurring: { interval: q.period }, product_data: { name: `RsPOS ${q.name} — ${company.name}` } } } },
+        line_items: { 0: { quantity: 1, price_data: { currency: q.currency.toLowerCase(), unit_amount: q.minor, recurring: { interval: q.period }, product_data: { name: `RsSmart POS ${q.name} — ${company.name}` } } } },
         metadata: meta, subscription_data: { metadata: meta },
       });
       const r = await http("https://api.stripe.com/v1/checkout/sessions", { method: "POST", headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" }, body });
@@ -170,7 +170,7 @@ function create({ db, http, env: rawEnv, prices, today = () => new Date().toISOS
     }
     if (v.action === "create") {
       const pc = String(v.platformCompany || "");
-      if (!/^[a-z][a-z0-9-]{2,19}$/.test(pc)) return { status: 400, json: { error: "platformCompany: the STSB company id" } };
+      if (!/^[a-z][a-z0-9-]{2,19}$/.test(pc)) return { status: 400, json: { error: "platformCompany: the RsSmart company id" } };
       const had = await db.find("companies", "platformCompany", pc);
       if (had) return { status: 200, json: { companyId: had.id, existed: true } };
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v.email || ""))) return { status: 400, json: { error: "email" } };

@@ -139,7 +139,7 @@ export function mountShell(activePath, opts = {}) {
   frame.className = "shell";
   frame.innerHTML = `
     <aside class="sidebar">
-      <div class="sidebar-brand"><div class="mark"><img src="/public/icons/icon-192.png" alt="RsPos" /></div><div><div class="name">RsPos</div><div class="tag">Smart POS</div></div></div>
+      <div class="sidebar-brand"><div class="mark"><img src="/public/icons/icon-192.png" alt="RsSmart POS" /></div><div><div class="name">RsSmart POS</div><div class="tag">Smart POS</div></div></div>
       ${sections}
       <div style="flex:1"></div>
       <div id="branch-switcher"></div>

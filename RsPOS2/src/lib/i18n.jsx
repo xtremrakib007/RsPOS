@@ -57,10 +57,10 @@ const MS = {
   "Cash received is less than the total due.": "Tunai diterima kurang daripada jumlah perlu dibayar.",
   // login
   "New shop?": "Kedai baharu?", "Start a free 14-day trial": "Cuba percuma 14 hari", "Free 14-day trial": "Percubaan percuma 14 hari",
-  "Start selling with RsPos": "Mula berniaga dengan RsPos", "No card needed. Set up your shop in a few minutes.": "Tiada kad diperlukan. Sediakan kedai anda dalam beberapa minit.",
+  "Start selling with RsSmart POS": "Mula berniaga dengan RsSmart POS", "No card needed. Set up your shop in a few minutes.": "Tiada kad diperlukan. Sediakan kedai anda dalam beberapa minit.",
   "Shop / company name": "Nama kedai / syarikat", "Type of business": "Jenis perniagaan", "Your name": "Nama anda", "Mobile number": "No. telefon bimbit",
   "to sign in": "untuk log masuk", "Creating your shop…": "Menyediakan kedai anda…", "Create my shop": "Cipta kedai saya", "Already have an account?": "Sudah ada akaun?",
-  "Welcome back": "Selamat kembali", "Sign in to RsPos": "Log masuk ke RsPos", "Sign in to": "Log masuk ke", "Point of sale by RsPos": "Sistem jualan oleh RsPos", "Username": "Nama pengguna", "Password": "Kata laluan",
+  "Welcome back": "Selamat kembali", "Sign in to RsSmart POS": "Log masuk ke RsSmart POS", "Sign in to": "Log masuk ke", "Point of sale by RsSmart POS": "Sistem jualan oleh RsSmart POS", "Username": "Nama pengguna", "Password": "Kata laluan",
   "Sign in": "Log masuk", "Signing in…": "Sedang log masuk…",
   "Enter the username and password provided by your admin.": "Masukkan nama pengguna dan kata laluan daripada admin anda.",
 };
@@ -94,10 +94,10 @@ const ZH = {
   "Method": "方式", "Amount": "金额", "+ Add payment": "+ 添加付款", "Fully allocated.": "已全部分配。",
   "Cash received is less than the total due.": "收到的现金少于应付金额。",
   "New shop?": "新店？", "Start a free 14-day trial": "免费试用 14 天", "Free 14-day trial": "免费试用 14 天",
-  "Start selling with RsPos": "用 RsPos 开始营业", "No card needed. Set up your shop in a few minutes.": "无需信用卡，几分钟即可开店。",
+  "Start selling with RsSmart POS": "用 RsSmart POS 开始营业", "No card needed. Set up your shop in a few minutes.": "无需信用卡，几分钟即可开店。",
   "Shop / company name": "店铺 / 公司名称", "Type of business": "业务类型", "Your name": "您的姓名", "Mobile number": "手机号码",
   "to sign in": "用于登录", "Creating your shop…": "正在创建店铺…", "Create my shop": "创建我的店铺", "Already have an account?": "已有账号？",
-  "Welcome back": "欢迎回来", "Sign in to RsPos": "登录 RsPos", "Sign in to": "登录", "Point of sale by RsPos": "收银系统由 RsPos 提供", "Username": "用户名", "Password": "密码", "Sign in": "登录",
+  "Welcome back": "欢迎回来", "Sign in to RsSmart POS": "登录 RsSmart POS", "Sign in to": "登录", "Point of sale by RsSmart POS": "收银系统由 RsSmart POS 提供", "Username": "用户名", "Password": "密码", "Sign in": "登录",
   "Signing in…": "登录中…", "Enter the username and password provided by your admin.": "请输入管理员提供的用户名和密码。",
 };
 

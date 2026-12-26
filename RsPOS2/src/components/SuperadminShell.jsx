@@ -27,7 +27,7 @@ export function SuperadminShell({ title, children }) {
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <div className="topbar" style={{ position: "static" }}>
-        <div className="topbar-title">RsPos &middot; Superadmin console{title ? ` — ${title}` : ""}</div>
+        <div className="topbar-title">RsSmart POS &middot; Superadmin console{title ? ` — ${title}` : ""}</div>
         <nav style={{ display: "flex", gap: 4 }}>
           {TABS.map((t) => (
             <Link

@@ -53,7 +53,7 @@ async function createPlatformCompany({ platformCompany, companyName, ownerName, 
     user = await auth.createUser({ email, password: crypto.randomBytes(24).toString("base64url"), displayName: ownerName });
   }
   const already = await db.collectionGroup("members").where("uid", "==", user.uid).limit(1).get();
-  if (!already.empty) throw new UserError("This email already belongs to an RsPOS shop.");
+  if (!already.empty) throw new UserError("This email already belongs to an RsSmart POS shop.");
   // The username is the STSB company id (what the sign-up page tells the owner), else "<id>-pos".
   const names = [platformCompany, `${platformCompany}-pos`, ...Array.from({ length: 4 }, () => `${platformCompany}-${crypto.randomInt(100, 9999)}`)];
   for (const username of names) {

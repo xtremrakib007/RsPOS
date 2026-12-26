@@ -13,7 +13,7 @@ const SAFE_KEY = /^[a-z][a-z0-9-]{2,29}$/;
 const httpsUrl = (u) => (/^https:\/\/[^\s"'<>]{4,300}$/.test(String(u || "")) ? String(u) : "");
 
 /** The plain look: RsPOS's own. */
-export const DEFAULT_BRAND = { key: "", name: "RsPos", logoUrl: "/icons/icon-192.png", own: false };
+export const DEFAULT_BRAND = { key: "", name: "RsSmart POS", logoUrl: "/icons/icon-192.png", own: false };
 
 /** A brand record → what the screens show; RsPOS's own look when there is nothing usable. */
 export function brandOf(raw, key = "") {

@@ -1,4 +1,6 @@
-# RsPos — Web (React/JSX rebuild)
+# RsSmart POS (RsPos) — Web (React/JSX rebuild)
+
+RsSmart POS is part of **RsSmart** by **RS SMART SOLUTIONS** (RsSmart Sales, RsSmart ERP, RsSmart POS, WhatsApp Automation). Code names (RsPOS2, rspos, RSPOS_*) stay as they are.
 
 React + Vite rebuild of the original vanilla-JS multi-page RsPos web app.
 Same Firebase/Firestore backend, same design tokens, same SRS-driven

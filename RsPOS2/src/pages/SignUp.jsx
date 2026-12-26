@@ -49,7 +49,7 @@ export default function SignUp() {
       // Don't leave a login behind with no company if setup failed.
       if (created) await deleteUser(created).catch(() => {});
       const code = err.code || "";
-      setError(code === "auth/email-already-in-use" ? "That email already has an RsPOS login — sign in instead, or use another email."
+      setError(code === "auth/email-already-in-use" ? "That email already has an RsSmart POS login — sign in instead, or use another email."
         : code === "auth/invalid-email" ? "Enter a valid email address."
         : code === "auth/weak-password" ? "Choose a stronger password (at least 8 characters)."
         : err.message || "Sign-up failed. Please try again.");
@@ -61,14 +61,14 @@ export default function SignUp() {
     <div className="auth-page">
       <aside className="auth-visual">
         <div className="auth-visual-top">
-          <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
-          <div className="name">RsPos</div>
+          <div className="mark"><img src="/icons/icon-192.png" alt="RsSmart POS" /></div>
+          <div className="name">RsSmart POS</div>
         </div>
       </aside>
       <main className="auth-form-pane">
         <div className="auth-form-card">
           <div className="auth-form-eyebrow" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>{t("Free 14-day trial")}<LanguageSelect className="login-lang" /></div>
-          <h1>{t("Start selling with RsPos")}</h1>
+          <h1>{t("Start selling with RsSmart POS")}</h1>
           <p className="auth-form-sub">{t("No card needed. Set up your shop in a few minutes.")}</p>
           <form onSubmit={submit}>
             <label htmlFor="su-company">{t("Shop / company name")}</label>

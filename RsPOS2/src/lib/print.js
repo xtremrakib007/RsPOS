@@ -207,7 +207,7 @@ async function loadReceiptContext(opts) {
 export async function printReceipt(sale, opts = {}) {
   const { cfg, profile } = await loadReceiptContext(opts);
   const paperWidth = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
-  const companyName = opts.companyName || profile.name || "RsPos";
+  const companyName = opts.companyName || profile.name || "RsSmart POS";
   const branchName = opts.branchName || "";
   const lang = ["ms", "en-ms"].includes(cfg.receiptLanguage) ? cfg.receiptLanguage : "en";
   const L = (x) => rt(x, lang);
@@ -294,7 +294,7 @@ export async function printReceipt(sale, opts = {}) {
 }
 
 function buildReceiptText(sale, opts = {}) {
-  const companyName = opts.companyName || "RsPos";
+  const companyName = opts.companyName || "RsSmart POS";
   const branchName = opts.branchName || "";
   const lines = (sale.lines || []).map((l) =>
     `${l.qty} x ${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""} - ${fmtMoney(l.lineTotal ?? (l.qty * l.price))}`
@@ -346,7 +346,7 @@ export function sendWhatsAppReceipt(sale, phone, opts = {}) {
 }
 
 function buildPaymentReminderText(customer, opts = {}) {
-  const companyName = opts.companyName || "RsPos";
+  const companyName = opts.companyName || "RsSmart POS";
   const balance = Number(customer.creditBalance || 0);
   const limit = Number(customer.creditLimit || 0);
   const lines = [
@@ -430,7 +430,7 @@ export async function printTestReceipt(opts = {}) {
   }
   const body = `
     <div class="roll">
-      <div class="center bold">${escapeHtml(opts.companyName || "RsPos")}</div>
+      <div class="center bold">${escapeHtml(opts.companyName || "RsSmart POS")}</div>
       <div class="center">Printer test</div>
       <div class="rule"></div>
       <div class="row"><span>Paper width</span><span>${paperWidth}</span></div>
@@ -447,7 +447,7 @@ export async function printTestLabel(opts = {}) {
   const [wMm, hMm] = parseLabelSize(opts.sizeMm);
   const body = `
     <div class="price-tag">
-      <div class="pt-company">${escapeHtml(opts.companyName || "RsPos")}</div>
+      <div class="pt-company">${escapeHtml(opts.companyName || "RsSmart POS")}</div>
       <div class="pt-name">Label printer test</div>
       <div class="pt-barcode">${barcodeSvg("TEST0000", { height: 32, width: 1.2 })}</div>
       <div class="pt-code">TEST0000 · ${wMm}×${hMm}mm</div>
@@ -507,7 +507,7 @@ export async function printDayClosingReport(session, meta = {}) {
 
   const body = `
     <div class="roll">
-      <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="center bold">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">Z Report — Day Closing</div>
       <div class="rule"></div>
@@ -567,7 +567,7 @@ export async function printShiftReadingReport(session, meta = {}) {
 
   const body = `
     <div class="roll">
-      <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="center bold">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">X Report — Shift Reading</div>
       <div class="center" style="font-size:11px;color:#888">Session still open — not a Close Day</div>
@@ -606,7 +606,7 @@ export async function printQuotation(quote, meta = {}) {
 
   const body = `
     <div style="width:100%; max-width:480px; margin:0 auto;">
-      <div class="bold" style="font-size:16px">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="bold" style="font-size:16px">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div>${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="bold" style="margin-top:10px;font-size:14px">QUOTATION</div>
       <div class="rule"></div>
@@ -669,7 +669,7 @@ async function loadDocContext(opts = {}) {
 }
 
 function companyBlock(profile, opts) {
-  const name = opts.companyName || profile.name || "RsPos";
+  const name = opts.companyName || profile.name || "RsSmart POS";
   return `<div class="a4-co">
     ${profile.logoUrl ? `<img src="${escapeHtml(profile.logoUrl)}" style="max-height:48px;max-width:180px;margin-bottom:4px" /><br/>` : ""}
     <div class="name">${escapeHtml(name)}</div>

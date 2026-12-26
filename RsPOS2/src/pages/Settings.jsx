@@ -181,7 +181,7 @@ function AccountTab() {
   const label = { active: "Active", trial: "Free trial", grace: "Payment overdue", expired: "Expired", suspended: "Suspended" }[st.state];
   const ref = doc(db, "companies", session.companyId);
   async function requestClosure(on) {
-    if (on && !confirm("Ask RsPOS to close this account and delete its data? Export a backup first — this can't be undone once processed. You can cancel the request until then.")) return;
+    if (on && !confirm("Ask RsSmart POS to close this account and delete its data? Export a backup first — this can't be undone once processed. You can cancel the request until then.")) return;
     try {
       await updateDoc(ref, { closureRequestedAt: on ? new Date().toISOString() : null });
       toast.ok(on ? "Closure requested — we'll contact you to confirm." : "Closure request cancelled");
@@ -193,9 +193,9 @@ function AccountTab() {
       <p><span className={`badge ${st.canSell ? "badge-ok" : "badge-bad"}`}>{label}</span>{company.subscription?.plan && company.subscription.plan !== "trial" ? ` · ${company.subscription.plan}` : ""}{st.endsAt ? ` · until ${new Date(st.endsAt).toLocaleDateString("en-MY", { dateStyle: "medium" })}` : ""}</p>
       {st.message && <p className="hint">{st.message}</p>}
       {company.subscription?.billedBy === "platform"
-        ? <p>RsPOS is paid together with your STSB plan{company.platformCompany ? ` (${company.platformCompany})` : ""}. Pay and change the plan there.</p>
+        ? <p>RsSmart POS is paid together with your RsSmart plan{company.platformCompany ? ` (${company.platformCompany})` : ""}. Pay and change the plan there.</p>
         : <PayOnline company={company} companyId={session.companyId} />}
-      {company.subscription?.billedBy !== "platform" && <p className="hint" style={{ whiteSpace: "pre-line" }}><b>Or pay by bank transfer</b> to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsPOS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>}
+      {company.subscription?.billedBy !== "platform" && <p className="hint" style={{ whiteSpace: "pre-line" }}><b>Or pay by bank transfer</b> to:{"\n"}{BILLING.payTo}{"\n"}and send the receipt with your shop name to {BILLING.email}{BILLING.whatsapp ? <> or <a href={`https://wa.me/${BILLING.whatsapp}?text=${encodeURIComponent(`RsSmart POS payment — ${company.name}`)}`} target="_blank" rel="noreferrer">WhatsApp us</a></> : null}. Your account is updated within one working day.</p>}
 
       <h2 style={{ marginTop: 20 }}>Your data</h2>
       <p className="hint">Your shop's data belongs to you. Download everything any time as a backup file.</p>

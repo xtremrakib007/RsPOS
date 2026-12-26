@@ -12,7 +12,7 @@ const t = (name, cond, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"}  
   t("a fresh ticket is usable", S.ticketProblem(ok, now) === "");
   t("a used / unknown ticket is refused", /already used/.test(S.ticketProblem(null, now)));
   t("an expired ticket is refused", /expired/.test(S.ticketProblem({ ...ok, expiresAtMs: now - 1 }, now)));
-  t("a ticket without a shop is refused", /not for an RsPOS shop/.test(S.ticketProblem({ ...ok, companyId: "../x" }, now)));
+  t("a ticket without a shop is refused", /not for an RsSmart POS shop/.test(S.ticketProblem({ ...ok, companyId: "../x" }, now)));
   t("tickets are 64 hex characters", S.TICKET.test("a".repeat(64)) && !S.TICKET.test("a".repeat(63)) && !S.TICKET.test("G".repeat(64)));
 
   const members = [
