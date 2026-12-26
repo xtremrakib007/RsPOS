@@ -68,7 +68,7 @@ const CODES = {
 /** Reads the printer's answer: { ok, code, status, message }. */
 export function parseResponse(xml) {
   const m = /<response\b([^>]*)\/?>/i.exec(String(xml || ""));
-  if (!m) return { ok: false, code: "", status: 0, message: "The printer gave an answer RsPOS doesn't recognise — is this an Epson ePOS-Print printer?" };
+  if (!m) return { ok: false, code: "", status: 0, message: "The printer gave an answer RsSmart POS doesn't recognise — is this an Epson ePOS-Print printer?" };
   const attr = (name) => (new RegExp(`\\b${name}="([^"]*)"`, "i").exec(m[1]) || [])[1] || "";
   const ok = attr("success") === "true";
   const code = attr("code");
@@ -89,7 +89,7 @@ function unreachable(url, why) {
     + (base.startsWith("https:")
       ? `If it still fails, this device hasn't trusted the printer's certificate yet: open ${base}/ in the browser once and accept it (HARDWARE_SETUP.md, "Wi-Fi printer on iPad"), and check ePOS-Print is turned on in the printer.`
       : pageIsHttps
-        ? "RsPOS is opened over https, so it can only reach the printer over https — turn on \"Use HTTPS\" (Configure)."
+        ? "RsSmart POS is opened over https, so it can only reach the printer over https — turn on \"Use HTTPS\" (Configure)."
         : "Check ePOS-Print is turned on in the printer."),
   );
 }

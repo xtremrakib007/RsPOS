@@ -52,7 +52,7 @@ export async function printReceipt(sale, opts = {}) {
   const cfg = settings || {};
   const profile = companyProfile || {};
   const width = cfg.paperWidth === "58mm" ? "58mm" : "80mm";
-  const companyName = opts.companyName || profile.name || "RsPos";
+  const companyName = opts.companyName || profile.name || "RsSmart POS";
   const branchName = opts.branchName || "";
   // Receipt customization (Settings > Receipt & printer): footer message,
   // and whether to show the logo / address / tax number block — these used
@@ -179,7 +179,7 @@ export function printDayClosingReport(session, meta = {}) {
 
   const body = `
     <div style="width:80mm; margin:0 auto;">
-      <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="center bold">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">Z Report — Day Closing</div>
       <div class="rule"></div>
@@ -224,7 +224,7 @@ export function printDayClosingReport(session, meta = {}) {
  * WhatsApp's `text=` query param renders as a plain chat message. Mirrors
  * printReceipt()'s content/order so the two never drift apart. */
 function buildReceiptText(sale, opts = {}) {
-  const companyName = opts.companyName || "RsPos";
+  const companyName = opts.companyName || "RsSmart POS";
   const branchName = opts.branchName || "";
   const lines = (sale.lines || []).map((l) =>
     `${l.qty} x ${l.name}${l.variantLabel ? ` (${l.variantLabel})` : ""} - ${fmtMoney(l.lineTotal ?? (l.qty * l.price))}`
@@ -296,7 +296,7 @@ export function printShiftReadingReport(session, meta = {}) {
 
   const body = `
     <div style="width:80mm; margin:0 auto;">
-      <div class="center bold">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="center bold">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div class="center">${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="center bold" style="margin-top:6px">X Report — Shift Reading</div>
       <div class="center" style="font-size:11px;color:#888">Session still open — not a Close Day</div>
@@ -335,7 +335,7 @@ export function printQuotation(quote, meta = {}) {
 
   const body = `
     <div style="width:100%; max-width:480px; margin:0 auto;">
-      <div class="bold" style="font-size:16px">${escapeHtml(meta.companyName || "RsPos")}</div>
+      <div class="bold" style="font-size:16px">${escapeHtml(meta.companyName || "RsSmart POS")}</div>
       ${meta.branchName ? `<div>${escapeHtml(meta.branchName)}</div>` : ""}
       <div class="bold" style="margin-top:10px;font-size:14px">QUOTATION</div>
       <div class="rule"></div>

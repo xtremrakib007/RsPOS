@@ -101,7 +101,7 @@ fileInput.addEventListener("change", async (e) => {
   try {
     const text = await file.text();
     const parsed = JSON.parse(text);
-    if (!parsed.collections || typeof parsed.collections !== "object") throw new Error("Not a recognized RsPos backup file");
+    if (!parsed.collections || typeof parsed.collections !== "object") throw new Error("Not a recognized RsSmart POS backup file");
     pendingParsed = parsed;
     const totalDocs = Object.values(parsed.collections).reduce((s, arr) => s + (arr?.length || 0), 0);
     previewEl.hidden = false;

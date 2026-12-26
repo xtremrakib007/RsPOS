@@ -1,5 +1,5 @@
 {
-  "_note": "RsPOS plans and prices for paying online (functions/payments.js, Settings → Account & plan). PLACEHOLDER PRICES: change them before going live. A shop pays in its own currency (company.currency) when the plan has a price for it, otherwise in USD. MYR is paid through Billplz (FPX or card); every other currency through Stripe by card. yearly = the year's price.",
+  "_note": "RsSmart POS plans and prices for paying online (functions/payments.js, Settings → Account & plan). PLACEHOLDER PRICES: change them before going live. A shop pays in its own currency (company.currency) when the plan has a price for it, otherwise in USD. MYR is paid through Billplz (FPX or card); every other currency through Stripe by card. yearly = the year's price.",
   "graceDays": 7,
   "plans": {
     "starter": {

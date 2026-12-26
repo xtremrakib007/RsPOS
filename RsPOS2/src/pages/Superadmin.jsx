@@ -83,7 +83,7 @@ function SuperadminInner() {
   return (
     <div className="auth-shell">
       <div className="auth-card" style={{ maxWidth: 520 }}>
-        <div className="auth-brand"><div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div><div><div className="name">RsPos</div><div className="tag">Superadmin console</div></div></div>
+        <div className="auth-brand"><div className="mark"><img src="/icons/icon-192.png" alt="RsSmart POS" /></div><div><div className="name">RsSmart POS</div><div className="tag">Superadmin console</div></div></div>
         <div style={{ textAlign: "right", marginTop: -14, marginBottom: 8 }}>
           <Link to="/superadmin/crash-logs" style={{ fontSize: 12 }}>View crash logs &rarr;</Link>
         </div>

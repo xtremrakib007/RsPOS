@@ -27,8 +27,8 @@ export default function PasswordReset() {
     <div className="auth-page">
       <aside className="auth-visual">
         <div className="auth-visual-top">
-          <div className="mark"><img src="/icons/icon-192.png" alt="RsPos" /></div>
-          <div className="name">RsPos</div>
+          <div className="mark"><img src="/icons/icon-192.png" alt="RsSmart POS" /></div>
+          <div className="name">RsSmart POS</div>
         </div>
       </aside>
       <main className="auth-form-pane">

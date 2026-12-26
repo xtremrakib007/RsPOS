@@ -103,7 +103,7 @@ export function colsForPaper(paperWidth) {
 export function buildReceiptEscPos(sale, info = {}) {
   const b = new EscPosBuilder(colsForPaper(info.paperWidth));
   const L = (x) => rt(x, info.lang || "en");
-  b.align("center").bold(true).big(true).line(info.companyName || "RsPos").big(false).bold(false);
+  b.align("center").bold(true).big(true).line(info.companyName || "RsSmart POS").big(false).bold(false);
   if (info.branchName) b.line(info.branchName);
   if (info.showTaxInfo !== false) {
     if (info.address) b.line(info.address);
@@ -166,7 +166,7 @@ export function buildReceiptEscPos(sale, info = {}) {
 /** Short sample slip for the Hardware page's "Test print" button. */
 export function buildTestSlipEscPos(info = {}) {
   const b = new EscPosBuilder(colsForPaper(info.paperWidth));
-  b.align("center").bold(true).line(info.companyName || "RsPos").bold(false).line("Printer test").align("left").rule();
+  b.align("center").bold(true).line(info.companyName || "RsSmart POS").bold(false).line("Printer test").align("left").rule();
   b.row("Paper width", info.paperWidth || "80mm");
   b.row("Printed", fmtDate(Date.now()));
   b.rule().align("center").line("If this looks right, your").line("receipt printer is ready.");

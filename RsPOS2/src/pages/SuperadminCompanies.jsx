@@ -70,7 +70,7 @@ function CompaniesInner() {
               <tr key={c.id}>
                 <td>{c.name}<div className="hint">{c.businessType || ""}{c.phone ? ` · ${c.phone}` : ""}{c.closureRequestedAt ? " · closure requested" : ""}</div></td>
                 <td><span className={`badge ${STATE_CLASS[st.state] || ""}`}>{st.state}</span>{st.state === "grace" ? <div className="hint">{st.daysLeft} days grace left</div> : null}</td>
-                <td>{c.subscription?.plan || "—"}{c.subscription?.billedBy === "platform" ? <div className="hint">billed with STSB plan ({c.platformCompany})</div> : c.subscription?.lastPaymentAt && !c.subscription?.lastPaymentMonths ? <div className="hint">paid online</div> : null}{c.subscription?.payUrl ? <div className="hint">payment due (Pay now shown)</div> : null}</td>
+                <td>{c.subscription?.plan || "—"}{c.subscription?.billedBy === "platform" ? <div className="hint">billed with RsSmart plan ({c.platformCompany})</div> : c.subscription?.lastPaymentAt && !c.subscription?.lastPaymentMonths ? <div className="hint">paid online</div> : null}{c.subscription?.payUrl ? <div className="hint">payment due (Pay now shown)</div> : null}</td>
                 <td>{st.endsAt ? fmtDateOnly(st.endsAt) : "—"}</td>
                 <td>{c.createdAt ? fmtDateOnly(c.createdAt) : "—"}{c.createdVia === "signup" ? <div className="hint">self sign-up</div> : null}</td>
                 <td style={{ whiteSpace: "nowrap" }}>

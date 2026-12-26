@@ -206,7 +206,7 @@ export function Shell({ title, children }) {
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="mark"><img src={brand.logoUrl} alt={brand.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/icons/icon-192.png"; }} /></div>
-          <div><div className="name">{brand.name}</div><div className="tag">{brand.own ? "POS · RsPos" : "Smart POS"}</div></div>
+          <div><div className="name">{brand.name}</div><div className="tag">{brand.own ? "by RsSmart POS" : "RS SMART SOLUTIONS"}</div></div>
         </div>
         {sections.map((s) => (
           <React.Fragment key={s.label}>

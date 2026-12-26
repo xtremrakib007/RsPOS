@@ -123,7 +123,7 @@ export function CheckoutModal({ lines, subtotal, companyTax, cashRounding = fals
   const change = payMethod === "cash" ? Math.max(0, (parseFloat(cashGiven) || 0) - total) : 0;
   const splitSum = splits.reduce((s, x) => s + (Number(x.amount) || 0), 0);
   const splitRemaining = +(total - splitSum).toFixed(2);
-  const qrPayload = `DUITNOW|${session?.companyName || "RsPos"}|AMT:${total.toFixed(2)}|REF:${customerId || "walkin"}-${Date.now()}`;
+  const qrPayload = `DUITNOW|${session?.companyName || "RsSmart POS"}|AMT:${total.toFixed(2)}|REF:${customerId || "walkin"}-${Date.now()}`;
 
   function updateSplit(i, patch) {
     setSplits(splits.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));

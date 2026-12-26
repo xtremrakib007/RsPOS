@@ -86,7 +86,7 @@ function renderMethodBody() {
     // reference, the same trust model as a card/e-wallet terminal slip.
     // A real DuitNow QR acquiring integration is a legitimate next step,
     // but it's a payment-gateway decision, not a UI change.
-    const qrPayload = `DUITNOW|${Session.get()?.companyName || "RsPos"}|AMT:${total.toFixed(2)}|REF:${Cart.getState().customerId || "walkin"}-${Date.now()}`;
+    const qrPayload = `DUITNOW|${Session.get()?.companyName || "RsSmart POS"}|AMT:${total.toFixed(2)}|REF:${Cart.getState().customerId || "walkin"}-${Date.now()}`;
     body.innerHTML = `
       <p class="hint">Ask the customer to scan with their banking / e-wallet app.</p>
       <div id="co-duitnow-qr" style="display:flex;justify-content:center;padding:12px 0"></div>
@@ -173,7 +173,7 @@ function showReceiptStep(result) {
     <div class="card" style="max-width:420px">
       <div class="badge badge-ok" style="margin-bottom:10px">Sale complete</div>
       <div class="receipt-tape">
-        <div class="row"><strong>${Session.get()?.companyName || "RsPos"}</strong></div>
+        <div class="row"><strong>${Session.get()?.companyName || "RsSmart POS"}</strong></div>
         <div class="row">${Session.get()?.branchName || ""}</div>
         <div class="rule"></div>
         <div class="row"><span>Receipt</span><span>${sale.id}</span></div>

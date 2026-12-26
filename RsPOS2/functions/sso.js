@@ -21,9 +21,9 @@ const COMPANY = /^[\w-]{6,128}$/;
 
 /** Why the ticket cannot be used, or "". */
 function ticketProblem(t, now = Date.now()) {
-  if (!t) return "This sign-in link was already used or is not valid. Open RsPOS from the ERP again.";
-  if (!(Number(t.expiresAtMs) > now)) return "This sign-in link has expired. Open RsPOS from the ERP again.";
-  if (!COMPANY.test(String(t.companyId || ""))) return "This sign-in link is not for an RsPOS shop.";
+  if (!t) return "This sign-in link was already used or is not valid. Open RsSmart POS from the ERP again.";
+  if (!(Number(t.expiresAtMs) > now)) return "This sign-in link has expired. Open RsSmart POS from the ERP again.";
+  if (!COMPANY.test(String(t.companyId || ""))) return "This sign-in link is not for an RsSmart POS shop.";
   return "";
 }
 
@@ -71,6 +71,6 @@ module.exports.redeemSsoTicket = onCall({ timeoutSeconds: 30 }, async (request) 
   if (!link || link.enabled !== true) throw new HttpsError("failed-precondition", "This shop is not linked to the ERP any more.");
   const members = (await db.collection(`companies/${t.companyId}/members`).get()).docs.map((d) => ({ uid: d.id, ...d.data() }));
   const m = pickMember(members, t);
-  if (!m) throw new HttpsError("permission-denied", `There is no RsPOS account for ${t.email || "you"} in this shop. Ask the owner to add you in RsPOS → Employees with this email.`);
+  if (!m) throw new HttpsError("permission-denied", `There is no RsSmart POS account for ${t.email || "you"} in this shop. Ask the owner to add you in RsSmart POS → Employees with this email.`);
   return { token: await getAuth().createCustomToken(m.uid, { stsbSso: true }), companyId: t.companyId };
 });

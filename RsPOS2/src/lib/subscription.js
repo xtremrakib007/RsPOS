@@ -18,7 +18,7 @@ export function subscriptionState(company, now = Date.now()) {
   const s = company?.subscription;
   if (!s) return { state: "active", canSell: true, daysLeft: null, endsAt: null, message: "" };
   if (s.status === "suspended") {
-    return { state: "suspended", canSell: false, daysLeft: 0, endsAt: null, message: "This account is suspended. Contact RsPOS support to reactivate it." };
+    return { state: "suspended", canSell: false, daysLeft: 0, endsAt: null, message: "This account is suspended. Contact RsSmart POS support to reactivate it." };
   }
   const endsAt = s.status === "trial" ? ms(s.trialEndsAt) : ms(s.paidUntil);
   if (!endsAt) return { state: "active", canSell: true, daysLeft: null, endsAt: null, message: "" };
@@ -32,7 +32,7 @@ export function subscriptionState(company, now = Date.now()) {
   }
   const graceLeft = Math.ceil((endsAt + GRACE_DAYS * DAY - now) / DAY);
   if (graceLeft > 0) {
-    return { state: "grace", canSell: true, daysLeft: graceLeft, endsAt, message: `${s.status === "trial" ? "Your free trial has ended" : "Your subscription has lapsed"} — selling stops in ${graceLeft} day${graceLeft === 1 ? "" : "s"}. Subscribe to keep using RsPOS.` };
+    return { state: "grace", canSell: true, daysLeft: graceLeft, endsAt, message: `${s.status === "trial" ? "Your free trial has ended" : "Your subscription has lapsed"} — selling stops in ${graceLeft} day${graceLeft === 1 ? "" : "s"}. Subscribe to keep using RsSmart POS.` };
   }
   return { state: "expired", canSell: false, daysLeft: 0, endsAt, message: `${s.status === "trial" ? "Your free trial has ended" : "Your subscription has expired"}. New sales are paused — reports, data export and settings still work. Subscribe to continue selling.` };
 }

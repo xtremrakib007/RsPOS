@@ -11,12 +11,12 @@ const rootEl = document.getElementById("root");
  * often a build made without a .env (missing Firebase config). Plain DOM,
  * since React itself may be what failed to load. */
 function showStartupError(err) {
-  console.error("RsPos failed to start", err);
+  console.error("RsSmart POS failed to start", err);
   const message = String(err?.message || err || "Unknown error");
   const missingConfig = /Missing Firebase config/i.test(message);
   rootEl.innerHTML = `
     <div style="max-width:520px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.5;color:#1b2420">
-      <h1 style="font-size:22px;margin:0 0 12px">RsPos couldn't start</h1>
+      <h1 style="font-size:22px;margin:0 0 12px">RsSmart POS couldn't start</h1>
       ${missingConfig
         ? `<p>This copy of the app was built without its Firebase settings.</p>
            <p>In the <code>RsPOS2</code> folder, copy <code>.env.example</code> to <code>.env</code>, fill in the values from

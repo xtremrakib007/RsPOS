@@ -19,7 +19,7 @@ function LegalShell({ title, children }) {
   return (
     <div className="einv-page">
       <div className="einv-card legal-card" style={{ maxWidth: 820 }}>
-        <div className="einv-eyebrow">RsPOS · version {TERMS_VERSION}</div>
+        <div className="einv-eyebrow">RsSmart POS · version {TERMS_VERSION}</div>
         <h1>{title}</h1>
         {children}
         <p className="hint" style={{ marginTop: 24 }}>
@@ -34,9 +34,9 @@ export function Terms() {
   const e = LEGAL_ENTITY;
   return (
     <LegalShell title="Terms of Service">
-      <p>These terms are between you (the business that signs up, "you") and {e.name}, {e.address} ("we"), for the RsPOS point-of-sale service ("the Service").</p>
+      <p>These terms are between you (the business that signs up, "you") and {e.name}, {e.address} ("we"), for the RsSmart POS point-of-sale service ("the Service").</p>
       <h2>1. The Service</h2>
-      <p>RsPOS is a cloud point-of-sale and back-office system: selling, inventory, purchasing, customers, accounting reports and LHDN e-Invoice tools. It runs in a web browser and needs an internet connection for most features; selling continues offline for a limited time and syncs when the connection returns.</p>
+      <p>RsSmart POS is a cloud point-of-sale and back-office system: selling, inventory, purchasing, customers, accounting reports and LHDN e-Invoice tools. It runs in a web browser and needs an internet connection for most features; selling continues offline for a limited time and syncs when the connection returns.</p>
       <h2>2. Your account</h2>
       <ul>
         <li>You must give true details about your business and keep your login details secret. You are responsible for everything done under your company's accounts, including by staff you add.</li>
@@ -55,7 +55,7 @@ export function Terms() {
         <li>You are responsible for having the right to collect and use personal data of your own customers and staff (for example consent for marketing) under the Personal Data Protection Act 2010.</li>
       </ul>
       <h2>5. Tax and e-Invoice</h2>
-      <p>RsPOS helps you calculate SST, round cash bills and prepare LHDN e-Invoices, but you remain responsible for your tax registrations, the rates you set, and what you submit to LHDN and the Royal Malaysian Customs Department. Check your settings with your accountant.</p>
+      <p>RsSmart POS helps you calculate SST, round cash bills and prepare LHDN e-Invoices, but you remain responsible for your tax registrations, the rates you set, and what you submit to LHDN and the Royal Malaysian Customs Department. Check your settings with your accountant.</p>
       <h2>6. Acceptable use</h2>
       <p>Do not use the Service for anything illegal, to sell prohibited goods, to attack or overload the Service, or to access other companies' data.</p>
       <h2>7. Availability and changes</h2>
@@ -76,11 +76,11 @@ export function Privacy() {
   const e = LEGAL_ENTITY;
   return (
     <LegalShell title="Privacy Notice (PDPA 2010)">
-      <p>This notice explains how {e.name} ("we") handles personal data in RsPOS, as required by the Personal Data Protection Act 2010 (PDPA). <i>Notis ini juga boleh didapati dalam Bahasa Melayu — ringkasan di bawah.</i></p>
+      <p>This notice explains how {e.name} ("we") handles personal data in RsSmart POS, as required by the Personal Data Protection Act 2010 (PDPA). <i>Notis ini juga boleh didapati dalam Bahasa Melayu — ringkasan di bawah.</i></p>
       <h2>Two kinds of personal data</h2>
       <ol>
         <li><b>Your account data</b> — the business owner's and staff's names, usernames, email, phone, role and sign-in activity. We are the data user for this.</li>
-        <li><b>Data you keep in RsPOS about your customers, suppliers and staff</b> — for example customer names, phone numbers, addresses, MyKad / TIN for e-Invoices, purchase history. <b>You</b> are the data user for this; we process it for you only to provide the Service.</li>
+        <li><b>Data you keep in RsSmart POS about your customers, suppliers and staff</b> — for example customer names, phone numbers, addresses, MyKad / TIN for e-Invoices, purchase history. <b>You</b> are the data user for this; we process it for you only to provide the Service.</li>
       </ol>
       <h2>What we use it for</h2>
       <ul>
@@ -102,7 +102,7 @@ export function Privacy() {
       <h2>Your rights</h2>
       <p>You may ask to access or correct your personal data, withdraw consent, or limit how it is used, by contacting us. The business owner can export all company data (Backup &amp; Restore) and ask us to close the account and delete the data. Customers of a shop should contact that shop first.</p>
       <h2>Ringkasan (Bahasa Melayu)</h2>
-      <p>Kami memproses data peribadi dalam RsPOS untuk menyediakan perkhidmatan POS, sokongan, keselamatan dan bil. Data pelanggan kedai anda adalah milik anda; kami hanya memprosesnya bagi pihak anda. Kami tidak menjual data peribadi. Anda boleh meminta akses, pembetulan atau pemadaman data dengan menghubungi kami.</p>
+      <p>Kami memproses data peribadi dalam RsSmart POS untuk menyediakan perkhidmatan POS, sokongan, keselamatan dan bil. Data pelanggan kedai anda adalah milik anda; kami hanya memprosesnya bagi pihak anda. Kami tidak menjual data peribadi. Anda boleh meminta akses, pembetulan atau pemadaman data dengan menghubungi kami.</p>
       <h2>Contact</h2>
       <p>{e.email} · {e.phone} · {e.address}</p>
     </LegalShell>

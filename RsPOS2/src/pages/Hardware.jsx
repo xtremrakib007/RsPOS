@@ -417,7 +417,7 @@ function EposPrinterFields({ form, setForm }) {
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, padding: "6px 4px" }}>
         <input type="checkbox" checked={https} onChange={(e) => setForm({ ...form, eposHttps: e.target.checked })} />
-        <span>Use HTTPS (needed when RsPOS is opened at an https:// address — normally on)</span>
+        <span>Use HTTPS (needed when RsSmart POS is opened at an https:// address — normally on)</span>
       </label>
       {host && https && (
         <p className="hint">

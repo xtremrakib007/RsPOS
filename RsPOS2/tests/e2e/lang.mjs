@@ -8,7 +8,7 @@ const { browser, page: P, errors } = await launch({ viewport: { width: 390, heig
 await P.addInitScript(() => { window.__printed = []; window.print = () => { const r = document.getElementById("rspos-print-root"); window.__printed.push(r ? r.innerHTML : ""); }; });
 await P.goto(BASE + "/login"); await P.waitForTimeout(1500);
 await P.locator(".login-lang").selectOption("ms"); await P.waitForTimeout(2000);
-ok("sign-in page switches to Bahasa Melayu", /Log masuk ke RsPos/.test(await P.locator("body").innerText()));
+ok("sign-in page switches to Bahasa Melayu", /Log masuk ke RsSmart POS/.test(await P.locator("body").innerText()));
 await P.fill("#li-username", "cashier1"); await P.fill("#li-password", "Passw0rd!");
 await P.getByRole("button", { name: "Log masuk" }).click();
 await P.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 });

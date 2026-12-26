@@ -78,8 +78,8 @@ export default function Login() {
       <main className="auth-form-pane">
         <div className="auth-form-card">
           <div className="auth-form-eyebrow" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>{t("Welcome back")}<LanguageSelect className="login-lang" /></div>
-          <h1>{brand.own ? `${t("Sign in to")} ${brand.name}` : t("Sign in to RsPos")}</h1>
-          {brand.own && <p className="hint" style={{ marginTop: -6 }}>{t("Point of sale by RsPos")}</p>}
+          <h1>{brand.own ? `${t("Sign in to")} ${brand.name}` : t("Sign in to RsSmart POS")}</h1>
+          {brand.own && <p className="hint" style={{ marginTop: -6 }}>{t("Point of sale by RsSmart POS")}</p>}
           <p className="auth-form-sub">{t("Enter the username and password provided by your admin.")}</p>
 
           <form onSubmit={handleSubmit}>

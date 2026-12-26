@@ -41,13 +41,13 @@ android {
             dimension = "environment"
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "RsPos (Dev)")
+            resValue("string", "app_name", "RsSmart POS (Dev)")
             buildConfigField("String", "ENVIRONMENT", "\"development\"")
             buildConfigField("String", "FCM_TOPIC_ALL", "\"rspos_dev_all\"")
         }
         create("prod") {
             dimension = "environment"
-            resValue("string", "app_name", "RsPos")
+            resValue("string", "app_name", "RsSmart POS")
             buildConfigField("String", "ENVIRONMENT", "\"production\"")
             buildConfigField("String", "FCM_TOPIC_ALL", "\"rspos_prod_all\"")
         }
